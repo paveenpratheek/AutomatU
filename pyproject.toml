@@ -15,8 +15,6 @@ dependencies = [
     "fastapi>=0.115",
     "pydantic>=2.7",
     "mcp>=2.3",
-    "langgraph>=1.2",
-    "langgraph-checkpoint-postgres>=3.2",
     "uvicorn>=0.30",
     "httpx>=0.27",
     "agent-client-protocol>=1.0,<2",
@@ -26,6 +24,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
+gcp = [
+    "google-genai>=1.0",
+    "opentelemetry-sdk>=1.27",
+    "opentelemetry-exporter-otlp>=1.27",
+]
 
 [project.scripts]
 automatu = "automatu.cli:main"

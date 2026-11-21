@@ -10,6 +10,7 @@ notices, agents and timeline answers are typed, and their schema is served at
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -23,6 +24,23 @@ from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasA
 WEB = Path(__file__).resolve().parent.parent / "web"
 
 app = FastAPI(title="AutomatU map view", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+
+
+def mode() -> str:
+    """'local' on the user's PC (default); 'cloud' on Cloud Run, where pre-built
+    maps and cloud desks are served read-only without local git folders, NoteX
+    or ACP desk-agent subprocesses (t-0dd4deabe3)."""
+    return "cloud" if (os.environ.get("AUTOMATU_MODE") or "local").strip().lower() == "cloud" else "local"
+
+
+def _local_only(what: str) -> None:
+    if mode() == "cloud":
+        raise HTTPException(403, f"cloud showcase mode is read-only: cannot {what}")
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"status": "ok", "service": "automatu", "mode": mode()}
 
 
 @app.get("/api/repos")
@@ -63,6 +81,7 @@ def canvases_available() -> dict:
 def canvases_add(ask: CanvasAsk, request: Request) -> dict:
     """The user adds a canvas from CanvasX, through NoteX - from this page only."""
     _own_page(request, "add a canvas")
+    _local_only("add a canvas")
     from .canvases import add
     try:
         return add(ask.canvas)
@@ -74,6 +93,7 @@ def canvases_add(ask: CanvasAsk, request: Request) -> dict:
 def canvases_remove(ask: CanvasAsk, request: Request) -> dict:
     """The user takes a canvas out of AutomatU - from this page only."""
     _own_page(request, "remove a canvas")
+    _local_only("remove a canvas")
     from .canvases import remove
     try:
         return remove(ask.canvas)
@@ -95,6 +115,7 @@ def bind_repo(ask: BindAsk, request: Request) -> dict:
     hex - from this page only. The same bind as the command line, so its checks
     and its log are the same (t-83634eede9, t-f9d9da8298)."""
     _own_page(request, "link a repository")
+    _local_only("link a repository")
     from . import binding
     from .sources import canvas as canvas_source
     try:
@@ -246,9 +267,15 @@ async def interrupt_desk(ask: InterruptAsk, request: Request) -> dict:
 
 def _own_page(request: Request, what: str) -> None:
     """A call that changes something is taken only from AutomatU's own page:
-    a browser names the page a request comes from, and no other page is this."""
-    origin, host = request.headers.get("origin"), request.headers.get("host", "")
-    if origin not in (f"http://{host}", f"https://{host}"):
+    a browser names the page a request comes from, and no other page is this.
+    On Cloud Run behind a TLS proxy, AUTOMATU_PUBLIC_URL is also trusted (t-0dd4deabe3)."""
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    host = request.headers.get("host", "")
+    allowed = {f"http://{host}", f"https://{host}"}
+    pub = (os.environ.get("AUTOMATU_PUBLIC_URL") or "").strip().rstrip("/")
+    if pub:
+        allowed.add(pub)
+    if not origin or origin not in allowed:
         raise HTTPException(403, f"only AutomatU's own page may {what}")
 
 
@@ -399,6 +426,8 @@ def _desk_agent(canvas: str):
 def desk_agent_view(canvas: str) -> dict:
     """What the Agents button on a canvas's hex opens: the agent placed at the
     desk whose Main canvas it is - or the choice of one - and the desk's chat."""
+    if mode() == "cloud":
+        return {"canvas": canvas, "note": "Cloud showcase mode is read-only: local ACP desk agents run on the user's PC."}
     from .desk_agents import ELSEWHERE, MANAGER, messages, missing, models, said_by
     if missing():
         return {"canvas": canvas, "note": missing()}
@@ -430,6 +459,7 @@ def desk_agent_choose(ask: DeskAgentChoose, request: Request) -> dict:
     """The user places an agent at the desk: agy or Claude, its model, and the
     folder it works in - only from AutomatU's own page."""
     _own_page(request, "place an agent at a desk")
+    _local_only("place an agent at a desk")
     desk = _desk_of(ask.canvas)
     if desk is None:
         raise HTTPException(409, "Knowledge Desk does not say this canvas is a desk's Main canvas")
@@ -442,6 +472,7 @@ def desk_agent_choose(ask: DeskAgentChoose, request: Request) -> dict:
 def desk_agent_send(ask: DeskAgentSend, request: Request) -> dict:
     """The user's message to the desk's agent: worked on now, or queued."""
     _own_page(request, "give an agent work")
+    _local_only("give an agent work")
     desk, m = _desk_agent(ask.canvas)
     _taken(m.give, desk["slug"], "user", ask.text)
     return desk_agent_view(ask.canvas)
@@ -451,6 +482,7 @@ def desk_agent_send(ask: DeskAgentSend, request: Request) -> dict:
 def desk_agent_answer(ask: DeskAgentAnswer, request: Request) -> dict:
     """The user's yes or no to a permission the agent asked for in the chat."""
     _own_page(request, "answer an agent")
+    _local_only("answer an agent")
     desk, m = _desk_agent(ask.canvas)
     if not m.answer(desk["slug"], ask.ask, ask.allow):
         raise HTTPException(409, "the agent is not waiting on that")
@@ -460,6 +492,7 @@ def desk_agent_answer(ask: DeskAgentAnswer, request: Request) -> dict:
 @app.post("/api/desk-agents/take-back", response_model=DeskAgentView)
 def desk_agent_take_back(ask: DeskAgentItem, request: Request) -> dict:
     _own_page(request, "take a message back")
+    _local_only("take a message back")
     desk, m = _desk_agent(ask.canvas)
     if ask.item is None or not m.take_back(desk["slug"], ask.item):
         raise HTTPException(409, "that message is not waiting in the queue")
@@ -469,6 +502,7 @@ def desk_agent_take_back(ask: DeskAgentItem, request: Request) -> dict:
 @app.post("/api/desk-agents/stop", response_model=DeskAgentView)
 def desk_agent_stop(ask: DeskAgentItem, request: Request) -> dict:
     _own_page(request, "stop an agent")
+    _local_only("stop an agent")
     desk, m = _desk_agent(ask.canvas)
     m.stop(desk["slug"])
     return desk_agent_view(ask.canvas)
@@ -478,6 +512,7 @@ def desk_agent_stop(ask: DeskAgentItem, request: Request) -> dict:
 def desk_agent_detach(ask: DeskAgentItem, request: Request) -> dict:
     """The user takes the agent off the desk: its process goes, with what it started."""
     _own_page(request, "detach an agent")
+    _local_only("detach an agent")
     desk, m = _desk_agent(ask.canvas)
     if not m.detach(desk["slug"]):
         raise HTTPException(409, "no agent is at this desk")
@@ -545,17 +580,23 @@ def _restore_agents() -> None:
 
 def serve(port: int = 7790, watch: bool = True, every: float = 4.0) -> None:
     import uvicorn
+    env_port = (os.environ.get("PORT") or os.environ.get("AUTOMATU_PORT") or "").strip()
+    if port == 7790 and env_port.isdigit():
+        port = int(env_port)
+    is_cloud = mode() == "cloud"
+    host = (os.environ.get("AUTOMATU_HOST") or ("0.0.0.0" if is_cloud else "127.0.0.1")).strip()
     watcher = None
-    if watch:
+    if watch and not is_cloud:
         # The live map: new maps are made as the work happens (t-5b98c27370).
         from .watch import Watcher
         watcher = Watcher(every=every)
         watcher.start()
     from . import desk_agents
     desk_agents.PORT = port
-    _restore_agents()
+    if not is_cloud:
+        _restore_agents()
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.run(app, host=host, port=port, log_level="warning")
     finally:
         # Closing AutomatU takes every desk's agent off, with what it started (t-232d5f3a9a).
         desk_agents.MANAGER.close_all()

@@ -30,7 +30,11 @@ def desk_urls() -> list[str]:
 
 
 def _token() -> str | None:
-    """AutomatU's own token for reading the desks, made by workdesks init."""
+    """AutomatU's own token for reading the desks, made by workdesks init or
+    injected via AUTOMATU_WORKDESKS_TOKEN on Cloud Run (t-0dd4deabe3)."""
+    direct = (os.environ.get("AUTOMATU_WORKDESKS_TOKEN") or "").strip()
+    if direct:
+        return direct
     f = Path(os.environ.get("AUTOMATU_WORKDESKS_TOKENS", r"E:\ter-manager\plugins\work-desks\secrets\tokens.json"))
     try:
         return json.loads(f.read_text(encoding="utf8")).get("automatu")

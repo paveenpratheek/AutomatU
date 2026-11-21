@@ -641,7 +641,10 @@ def _a2a_app(m: Manager, slug: str):
                 await u.failed(msg(f"The agent at the {desk.name} desk could not do it: {r.get('error') or 'no reason given'}"))
 
         async def cancel(self, context, event_queue):
-            pass   # only the user stops the agent, from the chat
+            u = TaskUpdater(event_queue, context.task_id, context.context_id)
+            await u.failed(new_text_message(
+                f"Only the user stops the agent at the {desk.name} desk, from AutomatU's chat.",
+                context_id=context.context_id, task_id=context.task_id))
 
     card = a2a_desk.card(desk, f"The agent AutomatU keeps at the {desk.name} desk: {a.desk.get('role') or ''}".strip(),
                          [AgentSkill(id="work", name="Work", tags=["desk"], description=(
@@ -650,7 +653,9 @@ def _a2a_app(m: Manager, slug: str):
                              examples=[f"Start the {desk.name} project's site on localhost:8080."])],
                          inputs=["text/plain"], outputs=["text/plain"], streaming=True)
     card.provider.organization = "AutomatU"
-    return a2a_desk.app(card, Executor())
+    use_db_tasks = (os.environ.get("AUTOMATU_A2A_DB_TASKS") or "").strip().lower() in ("1", "true", "yes")
+    task_store = a2a_desk.database_task_store() if use_db_tasks else None
+    return a2a_desk.app(card, Executor(), task_store=task_store)
 
 
 async def _give_and_wait(agent: DeskAgent, who: str, text: str, chain: list[str]) -> dict:
