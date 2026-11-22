@@ -3,8 +3,9 @@ psycopg. It holds what AutomatU itself makes - bindings, embeddings, placements
 and map snapshots - and never the code, commits, thoughts or canvas text they are
 about, which stay in GitX and on the canvas (t-8e84306eed).
 
-The schema is the files in migrations/, applied once each, in name order, so each
-table arrives with the code that uses it (t-4f6e9e91e5).
+The schema is the files in automatu/migrations/, applied once each, in name order,
+so each table arrives with the code that uses it (t-4f6e9e91e5). They are part of
+the package, so an installed AutomatU - the Cloud Run image - carries them too.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from pathlib import Path
 import psycopg
 from pgvector.psycopg import register_vector
 
-MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
+MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 DB_URL = os.environ.get("AUTOMATU_DB_URL", "postgresql://automatu:automatu@127.0.0.1:5433/automatu")
 CONNECT_TIMEOUT = 5  # seconds: a database that is not running is reported, not waited on
 
@@ -56,11 +57,16 @@ def close() -> None:
 def migrate() -> list[str]:
     """Applies every migration not yet applied, each in its own transaction, and
     returns the names it applied."""
+    files = sorted(MIGRATIONS.glob("*.sql"))
+    if not files:
+        # An install without them once applied nothing and started on an empty
+        # database, failing later on a missing vector type.
+        raise RuntimeError("AutomatU's migrations are missing: no .sql files in " + str(MIGRATIONS))
     conn = db()
     conn.execute("CREATE TABLE IF NOT EXISTS applied_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
     done = {r[0] for r in conn.execute("SELECT name FROM applied_migrations")}
     applied = []
-    for f in sorted(MIGRATIONS.glob("*.sql")):
+    for f in files:
         if f.name in done:
             continue
         try:

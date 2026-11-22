@@ -77,6 +77,22 @@ guard and policy, so Work Desks is installed beside AutomatU:
 Each agent keeps its folder under `AUTOMATU_DESK_AGENTS`
 (default `E:\ter-manager\plugins\automatu\desk-agents`).
 
+### A cloud showcase
+
+On Cloud Run there is no NoteX, git repository or GitX, so the cloud AutomatU
+(`AUTOMATU_MODE=cloud`, the `Dockerfile`) serves a showcase: the page for the
+canvases you choose, worked out on your PC. The export makes each repository's
+folder its name, hides other local paths, email addresses and phone numbers,
+and refuses the Resume and rules canvases; the ingest checks it again.
+
+```
+.venv\Scripts\automatu export-showcase --canvas AutomatU --out showcase.json
+automatu ingest-showcase showcase.json     with AUTOMATU_DB_URL set to the cloud database
+```
+
+It keeps every earlier map for the timeline's replay and the plan at each
+version (`--newest-only` keeps just the newest maps). Read it at `/api/showcase`.
+
 ## License
 
 Copyright (C) 2026 Paveen Pratheek.

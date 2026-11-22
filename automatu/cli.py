@@ -18,6 +18,11 @@
   automatu notices close ID --by NAME (--done | --still-right | --ignored) "what, or why"
                                   close a notice, saying what was done
   automatu mcp                    the MCP server over stdio, for agents on any platform (read-only)
+  automatu export-showcase --canvas NAME [--canvas NAME ...] --out FILE [--newest-only]
+                                  the page for those canvases, scrubbed, as one file
+                                  for a cloud AutomatU to serve (run on this PC)
+  automatu ingest-showcase FILE   check that file again and make it the showcase this
+                                  AutomatU serves in cloud mode
 """
 from __future__ import annotations
 
@@ -151,6 +156,22 @@ def _notices(a) -> None:
             print(f"  [{x['id']}] {x['name']} > {x['box'].split(' > ')[-1]}  {x['closed_how']} by {x['closed_by']}: {x['closed_note']}")
 
 
+def _export_showcase(a) -> None:
+    from .showcase import export
+    r = export(a.canvas, a.out, with_history=not a.newest_only)
+    print(f"showcase of {', '.join(r['canvases'])}: {r['answers']} answers, {r['bytes'] / 1e6:.1f} MB in {r['file']}")
+    for x in r["repos"]:
+        print(f"  {x['name']} at {x['head']}, map {x['map']}")
+    for p in r["problems"]:
+        print("  left out: " + p)
+
+
+def _ingest_showcase(a) -> None:
+    from .showcase import ingest
+    r = ingest(a.file)
+    print(f"showcase made {r['made_at']} of {', '.join(r['canvases'])}: {r['answers']} answers loaded")
+
+
 def _mcp(a) -> None:
     # stdout is the protocol from here on: nothing else may print to it.
     from .mcp_server import run
@@ -189,6 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--ignored", help="closed because the user asked; say so")
     n.set_defaults(fn=_notices)
     sub.add_parser("mcp", help="AutomatU's MCP server over stdio, for agents on any platform (read-only)").set_defaults(fn=_mcp)
+    ex = sub.add_parser("export-showcase", help="the page for the named canvases, scrubbed, as one file for a cloud AutomatU")
+    ex.add_argument("--canvas", action="append", required=True, help="a canvas to show; give it again for more")
+    ex.add_argument("--out", required=True, help="the file to write")
+    ex.add_argument("--newest-only", action="store_true", help="keep only each repository's newest map, not the timeline's replay")
+    ex.set_defaults(fn=_export_showcase)
+    ing = sub.add_parser("ingest-showcase", help="load a showcase file as the one this AutomatU serves in cloud mode")
+    ing.add_argument("file"); ing.set_defaults(fn=_ingest_showcase)
     a = p.parse_args(argv)
     try:
         if a.fn is not _mcp:  # the MCP server reaches the store on its first question, so it starts without Docker

@@ -37,7 +37,7 @@ automatu = "automatu.cli:main"
 packages = ["automatu", "automatu.sources"]
 
 [tool.setuptools.package-data]
-automatu = ["gitx_bridge.mjs"]
+automatu = ["gitx_bridge.mjs", "migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
