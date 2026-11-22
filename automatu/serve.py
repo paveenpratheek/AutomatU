@@ -10,6 +10,7 @@ notices, agents and timeline answers are typed, and their schema is served at
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -38,18 +39,48 @@ def _local_only(what: str) -> None:
         raise HTTPException(403, f"cloud showcase mode is read-only: cannot {what}")
 
 
+def _cloud() -> bool:
+    return mode() == "cloud"
+
+
+def _showcase(kind: str, *parts: str, what: str = "") -> Response:
+    """In cloud mode the page's reads answer from the showcase the user loaded
+    (t-0e91824235): NoteX, git and GitX are not there to ask (t-fb53874e90)."""
+    from .showcase import answer, key
+    try:
+        body = answer(key(kind, *parts))
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    if body is None:
+        raise HTTPException(404, "not in this showcase: " + (what or " ".join((kind, *parts))))
+    return Response(content=body, media_type="application/json")
+
+
 @app.get("/healthz")
 def healthz() -> dict:
     return {"status": "ok", "service": "automatu", "mode": mode()}
 
 
+@app.get("/api/showcase")
+def showcase_of() -> Response:
+    """What the cloud showcase is of: when it was made, its canvases, and each
+    repository's head and map."""
+    if not _cloud():
+        raise HTTPException(404, "AutomatU on this PC shows its maps live, not a showcase")
+    return _showcase("_meta", what="no showcase loaded yet: automatu ingest-showcase <file>")
+
+
 @app.get("/api/repos")
 def repos() -> dict:
+    if _cloud():
+        return _showcase("repos")
     return {"repos": mapped_repos()}
 
 
 @app.get("/api/map")
 def map_of(repo: str) -> dict:
+    if _cloud():
+        return _showcase("code", repo, what="a map of " + repo)
     try:
         m = latest_map(repo)
     except ValueError as e:
@@ -62,6 +93,8 @@ def map_of(repo: str) -> dict:
 @app.get("/api/canvases")
 def canvases() -> dict:
     """The canvases the user added, for the Main map (t-87c7947c95, box 24)."""
+    if _cloud():
+        return _showcase("canvases")
     from .views import canvases_view
     return canvases_view()
 
@@ -70,6 +103,7 @@ def canvases() -> dict:
 def canvases_available() -> dict:
     """Every canvas NoteX has, each saying whether it is in AutomatU, for the
     Add canvas sheet (box 24, t-4fb5a8ff46)."""
+    _local_only("add a canvas")
     from .canvases import listing
     try:
         return listing()
@@ -105,6 +139,7 @@ def canvases_remove(ask: CanvasAsk, request: Request) -> dict:
 def bind_repos() -> dict:
     """The git repositories beside the ones AutomatU knows, for a canvas's hex to
     link (box 31)."""
+    _local_only("link a repository")
     from .binding import repositories_near
     return {"repos": repositories_near()}
 
@@ -136,6 +171,8 @@ def _added(canvas: str) -> None:
 def canvas_image_of(canvas: str, id: str) -> Response:
     """One image on an added canvas, read where File Fabric keeps it (t-94fa849705).
     Only canvases in AutomatU serve images (t-8a3b5b9f93)."""
+    if _cloud():
+        raise HTTPException(404, "not in this showcase: images stay in File Fabric's folder")
     from .sources.canvas import canvas_image
     _added(canvas)
     try:
@@ -150,6 +187,8 @@ def canvas_image_of(canvas: str, id: str) -> Response:
 @app.get("/api/relations")
 def relations_of(canvas: str) -> dict:
     """Which boxes on an added canvas are related, and why (t-5d0347338f)."""
+    if _cloud():
+        return _showcase("relations", canvas, what="the relations of " + canvas)
     from .relations import relations
     _added(canvas)
     try:
@@ -161,6 +200,8 @@ def relations_of(canvas: str) -> dict:
 @app.get("/api/region-thoughts")
 def region_thoughts(repo: str, region: str) -> dict:
     """One code region's thoughts as a graph (t-b2c1b5bfcc)."""
+    if _cloud():
+        return _showcase("region-thoughts", repo, region, what="the thoughts of " + region)
     from .binding import all_bindings
     from .thoughtnet import region_net
     from .views import _repo
@@ -179,6 +220,16 @@ def region_thoughts(repo: str, region: str) -> dict:
 def code(repo: str, run: int | None = None) -> dict:
     """A repository's newest map - or, with run, an earlier one - with what the
     traffic search reads, for the Code map."""
+    if _cloud():
+        got = _showcase("code", repo, what="a map of " + repo)
+        if run is None:
+            return got
+        newest = json.loads(got.body)
+        if newest["run"]["id"] == run:
+            return got
+        from .showcase import past_view
+        part = _showcase("code-at", repo, str(run), what=f"map {run} of {repo}")
+        return past_view(json.loads(part.body), newest)
     from .views import code_view
     try:
         v = code_view(repo, run)
@@ -200,6 +251,8 @@ def timeline_of(repo: str) -> dict:
     """A bound repository in time: its phases, plan versions, commits, thoughts
     and maps, and the boxes whose code moved on while their words did not
     (t-25f10ce5fd, t-e8ed35d743)."""
+    if _cloud():
+        return _showcase("timeline", repo, what="the timeline of " + repo)
     from .timeline import timeline
     _bound(repo)
     try:
@@ -211,6 +264,8 @@ def timeline_of(repo: str) -> dict:
 @app.get("/api/plan-at")
 def plan_at_of(repo: str, when: str) -> dict:
     """The plan as it stood at a moment, and what the version before it said."""
+    if _cloud():
+        return _showcase("plan-at", repo, when, what=f"the plan of {repo} at {when} - only the timeline's plan versions are")
     from .timeline import plan_at
     _bound(repo)
     try:
@@ -226,6 +281,8 @@ def notices_of(repo: str | None = None) -> dict:
     """The boxes the code has moved past, work in progress, and the newest
     closed notices, for the bell (t-026702a111). Closing is an agent's
     command, never this API (t-9b8317f00e)."""
+    if _cloud():
+        return _showcase("notices")
     from .notices import notices
     return notices(repo)
 
@@ -233,6 +290,8 @@ def notices_of(repo: str | None = None) -> dict:
 @app.get("/api/agents", response_model=AgentsAnswer)
 def agents_of() -> dict:
     """The agents that answer for each repository, for the Agents button (t-268908a2b1)."""
+    if _cloud():
+        return _showcase("agents")
     from .notices import agents
     return {"agents": agents()}
 
