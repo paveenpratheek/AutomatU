@@ -55,7 +55,7 @@ export const S = {
   repos: [], repo: null, code: {}, codeFailed: '', cg: null, cc: null, cview: null, fresh: new Set(),
   notices: null, agents: null, drop: null, noticesFailed: '',
   canvasList: null, canvasBusy: '', canvasSaid: '', canvasFailed: '',
-  kdSec: 'ask', kd: null, ask: { q: '', only: true }, kdForm: null, kdSaid: '', kf: null, kdMon: null,
+  kdSec: 'ask', kd: null, ask: { q: '', only: true }, pass: null, kdForm: null, kdSaid: '', kf: null, kdMon: null,
 };
 
 /* The Knowledge Desk tab and its sections (box 25): Agents and Workflows live inside it. */
@@ -1230,7 +1230,7 @@ for (const ev of ['input', 'change']) {
 }
 
 function renderKd() {
-  if (S.kdSec === 'ask') { if (typingIn('.askbox')) return renderChrome(); return kdStage(askHtml(S.ask, addedCanvases())); }
+  if (S.kdSec === 'ask') { if (typingIn('.askbox, [data-passform]')) return renderChrome(); return kdStage(askHtml(S.ask, addedCanvases(), S.pass)); }
   if (S.kdSec === 'flows') return renderWorkflows();
   if (S.kdSec === 'tracking') return kdStage(kdTrackingHtml(S.kd, addedCanvases()));
   if (S.kdSec === 'monitoring') return kdStage(monitoringHtml(S.kdMon));
@@ -1276,9 +1276,41 @@ function askNow(q, only) {
   S.tab = 'kd'; S.kdSec = 'ask';
   render();
   getJson('/api/kd/ask?q=' + encodeURIComponent(q) + '&only=' + (A.only ? 'built' : 'all'))
-    .then((j) => { if (S.ask !== A) return; if (j.error) A.err = j.error; else { A.a = j; A.cite = (j.sentences || []).length ? 1 : null; } })
+    .then((j) => {
+      if (j && j.pass) S.pass = j.pass;
+      if (S.ask !== A) return;
+      if (j.error) A.err = j.error;
+      else { A.a = j; A.cite = (j.sentences || []).length ? 1 : null; }
+    })
     .catch((e) => { if (S.ask === A) A.err = 'AutomatU could not ask: ' + e.message; })
     .then(() => { if (S.ask === A) { A.busy = false; if (inKd('ask')) render(); } });
+}
+
+function loadPass() {
+  const url = new URL(location.href);
+  const code = (url.searchParams.get('pass') || '').trim();
+  if (code) {
+    url.searchParams.delete('pass');
+    try { history.replaceState(null, '', url.pathname + url.search + url.hash); } catch (_) {}
+    redeemPass(code);
+    return;
+  }
+  getJson('/api/pass').then((p) => { S.pass = p; if (inKd('ask')) render(); }).catch(() => {});
+}
+
+function redeemPass(code) {
+  code = String(code || '').trim();
+  if (!code) return;
+  S.pass = { ...(S.pass || { required: true }), busy: true, err: '' };
+  if (inKd('ask')) render();
+  fetch('/api/pass/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })
+    .then((r) => r.json())
+    .then((j) => {
+      if (j && j.ok) S.pass = j;
+      else S.pass = { ...(S.pass || { required: true }), active: false, busy: false, err: (j && j.error) || 'Could not redeem pass' };
+    })
+    .catch((e) => { S.pass = { ...(S.pass || { required: true }), active: false, busy: false, err: 'Could not redeem pass: ' + e.message }; })
+    .then(() => { if (inKd('ask')) render(); });
 }
 
 function askClick(el) {
@@ -1293,6 +1325,14 @@ function askClick(el) {
 }
 
 document.addEventListener('submit', (e) => {
+  const pf = e.target.closest('[data-passform]');
+  if (pf) {
+    e.preventDefault();
+    const code = new FormData(pf).get('code');
+    document.activeElement && document.activeElement.blur && document.activeElement.blur();
+    redeemPass(code);
+    return;
+  }
   const f = e.target.closest('[data-askform]');
   if (!f) return;
   e.preventDefault();
@@ -2000,6 +2040,7 @@ async function start() {
   if (inKd('flows')) openWorkflows();
   loadNotices();
   loadDesks();
+  loadPass();
   loadKd(); loadPlaced();
   if (inKd('monitoring')) loadMon();
   if (S.pendingAsk) { askNow(S.pendingAsk.q, S.pendingAsk.only); S.pendingAsk = null; }

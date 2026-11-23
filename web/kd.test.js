@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addFlowStep, askHtml, askText, citations, deskFormHtml, flowReadHtml, formBody, hexParts, kdBarHtml, kdDesksHtml, kdTrackingHtml, kfHtml, mergeOverview, monitoringHtml, moveFlowStep,
-  removeFlowStep, runsHtml, setFlowField, starterFlow, toneOf, trackMark, trackedOn } from './kd.js';
+  passBarHtml, removeFlowStep, runsHtml, setFlowField, starterFlow, toneOf, trackMark, trackedOn } from './kd.js';
 import { model, boxesUnder } from './hexmain.js';
 
 const ROWS = [
@@ -196,3 +196,17 @@ test('a slow Knowledge Desk keeps the page as last read and says so; only one th
   assert.match(kdTrackingHtml(merged), /Tracking did not answer in time - showing the tracked boxes as last read/);
   assert.equal(mergeOverview(OV, OV), OV, 'a full answer is taken as it is');
 });
+
+test('the cloud demo pass bar stays hidden locally, asks for a code when needed, and counts remaining runs', () => {
+  assert.equal(passBarHtml(null), '');
+  assert.equal(passBarHtml({ required: false, active: true }), '');
+  const ask = passBarHtml({ required: true, active: false });
+  assert.match(ask, /data-passform="1"/);
+  assert.match(ask, /The hexagon maps are open to explore; enter your one-time demo pass code/);
+  const ok = askHtml({}, ['AutomatU'], { required: true, active: true, label: 'Google Recruiter', remaining: 2, max_runs: 3 });
+  assert.match(ok, /class="passbar ok".*<b>Google Recruiter<\/b>.*2 of 3 live runs left/);
+  const done = passBarHtml({ required: true, active: false, exhausted: true, label: 'Google Recruiter', max_runs: 3, err: 'all 3 used' });
+  assert.match(done, /used all 3 live runs/);
+  assert.match(done, /<p class="said">all 3 used<\/p>/);
+});
+

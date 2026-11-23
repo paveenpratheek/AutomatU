@@ -84,8 +84,30 @@ export function citations(answer) {
   return { num, sources, read };
 }
 
+/* P: { required, active, exhausted, revoked, label, hint, remaining, max_runs, busy, err } -
+   the cloud showcase's one-time demo pass (box 34, t-e19876826c). On the PC
+   (P.required false) nothing is drawn; in cloud mode the read-only maps stay
+   open while live Ask queries show this bar. */
+export function passBarHtml(P) {
+  if (!P || !P.required) return '';
+  if (P.active) {
+    return `<div class="passbar ok"><span class="asktag">Demo pass</span><b>${esc(P.label)}</b>` +
+      `<span class="mt">${P.remaining} of ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} left</span></div>`;
+  }
+  const lead = P.exhausted
+    ? `<b>${esc(P.label)}</b> used all ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} — enter another pass code to ask more (the maps remain open)`
+    : P.revoked
+      ? 'This demo pass was revoked — enter another pass code to run a live query'
+      : 'The hexagon maps are open to explore; enter your one-time demo pass code to run live queries';
+  return `<form class="passbar" data-passform="1"><div class="passlead">${lead}</div>` +
+    `<div class="kdrow"><label class="vh" for="passcode">Demo pass code</label>` +
+    `<input id="passcode" name="code" autocomplete="off" placeholder="e.g. AU-7F4K-9M2P" required${P.busy ? ' disabled' : ''}>` +
+    `<button type="submit" class="kbtn"${P.busy ? ' disabled' : ''}>${P.busy ? 'Checking…' : 'Unlock live demo'}</button></div>` +
+    (P.err ? `<p class="said">${esc(P.err)}</p>` : '') + `</form>`;
+}
+
 /* A: { q, only, busy, a, err, cite } - the question asked, and what came of it. */
-export function askHtml(A, names) {
+export function askHtml(A, names, P) {
   A = A || {};
   const C = citations(A.a);
   let thread;
@@ -109,7 +131,7 @@ export function askHtml(A, names) {
           `<div class="kdrow"><button type="button" class="kbtn quiet" data-ask="copy">Copy with citations</button>` +
           (A.a.only === 'built' ? `<button type="button" class="kbtn quiet" data-ask="plans">Include plans</button>` : `<button type="button" class="kbtn quiet" data-ask="built">Built work only</button>`) + `</div>`
           : `<p class="mt">Nothing on your canvases answers that${A.a.only === 'built' ? ' among built work: try Include plans' : ''}.</p>` +
-            (A.a.only === 'built' ? `<div class="kdrow"><button type="button" class="kbtn quiet" data-ask="plans">Include plans</button></div>` : '')) + `</div>`;
+            (A.a.only === 'built' ? `<div class="kdrow"><button type="button" class="kbtn quiet" data-ask="plans">Include plans</button>` : '')) + `</div>`;
     }
   }
   const box = `<form class="askbox" data-askform="1"><label class="vh" for="askq">Ask about your projects</label>` +
@@ -124,7 +146,7 @@ export function askHtml(A, names) {
       `<span class="mt">${esc(s.canvas)}${s.under ? ' › ' + esc(s.under) : ''}</span><span class="hexid">${esc(s.id)}</span></span></button>`).join('') +
     (C.read.length ? `<span class="kxh">Also read</span>` + C.read.map((r) => `<div class="asksrc read"><span class="hexn">${hexIcon(r.canvas, names, 22)}</span>` +
       `<span class="tx"><b>${esc(r.box)}</b><span class="mt">${esc(r.canvas)}${r.under ? ' › ' + esc(r.under) : ''}</span></span></div>`).join('') : '') + `</aside>` : '';
-  return `<div class="kx"><section class="kxmain askmain">${thread}${box}</section>${src}</div>`;
+  return `<div class="kx"><section class="kxmain askmain">${passBarHtml(P)}${thread}${box}</section>${src}</div>`;
 }
 
 /* The answer as text to paste: each sentence with its number, the boxes under it. */

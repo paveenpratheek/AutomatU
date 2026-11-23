@@ -838,3 +838,12 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .panel .bindform select, .panel .bindform input { width: 100%; box-sizing: border-box; font-size: 13px; }
 .panel .bindform input { font-family: var(--mono); font-size: 12px; }
 .panel .bindform + .said { margin-top: 8px; }
+
+/* One-time demo pass bar in the cloud showcase's Ask section (box 34). */
+.passbar { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border: 1px solid #E4E4E4; border-radius: 16px; background: var(--paper-2); font-size: 13.5px; }
+.passbar.ok { flex-direction: row; align-items: center; gap: 10px; background: #FFFFFF; }
+.passbar.ok b { font-weight: 500; }
+.passbar.ok .mt { margin-left: auto; }
+.passbar input { flex: 1 1 180px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; font-family: var(--mono); font-size: 13px; color: var(--ink); }
+.passbar .said { margin: 0; }
+

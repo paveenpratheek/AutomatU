@@ -383,12 +383,70 @@ async def kd_run_answer(request: Request) -> dict:
     return await answer_run(str(b.get("run") or ""), bool(b.get("yes")))
 
 
+@app.get("/api/pass")
+def pass_of(request: Request) -> dict:
+    """Whether a demo pass is needed (in cloud showcase mode) and how many live
+    runs remain on this browser's redeemed pass (box 34, t-e19876826c)."""
+    from .passes import COOKIE_NAME, pass_status
+    return pass_status(request.cookies.get(COOKIE_NAME), cloud=_cloud())
+
+
+@app.post("/api/pass/redeem")
+async def pass_redeem(request: Request, response: Response) -> dict:
+    """Redeems a one-time demo pass code from the Ask section or ?pass=CODE,
+    sets an HttpOnly session cookie, and sends the user an email alert
+    (box 34, t-e19876826c)."""
+    _own_page(request, "redeem a demo pass")
+    from .passes import COOKIE_NAME, redeem_pass
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    code = str((body or {}).get("code") or "")
+    try:
+        status, token = redeem_pass(code, request.cookies.get(COOKIE_NAME))
+    except ValueError as e:
+        return {"ok": False, "required": _cloud(), "active": False, "error": str(e)}
+    is_https = (
+        request.url.scheme == "https"
+        or (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower() == "https"
+    )
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+    return status
+
+
 @app.get("/api/kd/ask")
-async def kd_ask(q: str, only: str | None = "built") -> dict:
+async def kd_ask(q: str, request: Request, only: str | None = "built") -> dict:
     """A question from the Ask section, put to Knowledge Desk over A2A: its
-    cited sentences back, built work only unless the user turns that off."""
+    cited sentences back, built work only unless the user turns that off.
+    In cloud showcase mode, running a live query requires a redeemed demo pass
+    with remaining runs (t-e19876826c, t-b4091b773e)."""
+    q = (q or "").strip()
+    if not q:
+        return {"error": "ask a question"}
+    scope = "built" if only == "built" else None
+    pass_info = None
+      # Read-only hexagon maps stay open to everyone; live queries require a pass in cloud mode.
+    if _cloud():
+        from .passes import COOKIE_NAME, consume_run, pass_status
+        tok = request.cookies.get(COOKIE_NAME)
+        try:
+            pass_info = consume_run(tok, q, scope)
+        except ValueError as e:
+            return {"error": str(e), "need_pass": True, "pass": pass_status(tok, cloud=True)}
     from .knowledge import ask
-    return await ask(q, "built" if only == "built" else None)
+    ans = await ask(q, scope)
+    if pass_info is not None:
+        ans = {**ans, "pass": pass_info}
+    return ans
 
 
 @app.get("/api/kd/monitoring")

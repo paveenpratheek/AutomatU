@@ -23,6 +23,11 @@
                                   for a cloud AutomatU to serve (run on this PC)
   automatu ingest-showcase FILE   check that file again and make it the showcase this
                                   AutomatU serves in cloud mode
+  automatu pass create --label "who it is for" [--runs 3]
+                                  make a one-time demo pass for the cloud showcase
+  automatu pass list              the demo passes and how many runs each has used
+  automatu pass revoke <code-or-hint>
+                                  revoke a demo pass
 """
 from __future__ import annotations
 
@@ -172,6 +177,26 @@ def _ingest_showcase(a) -> None:
     print(f"showcase made {r['made_at']} of {', '.join(r['canvases'])}: {r['answers']} answers loaded")
 
 
+def _pass(a) -> None:
+    import os
+    from .passes import create_pass, list_passes, revoke_pass
+    if a.pass_action == "create":
+        r = create_pass(a.label, max_runs=a.runs)
+        print(f"demo pass for {r['label']}: {r['code']}  ({r['max_runs']} runs, hint {r['hint']})")
+        pub = (os.environ.get("AUTOMATU_PUBLIC_URL") or "<your-cloud-url>").rstrip("/")
+        print(f"  share link: {pub}/?pass={r['code']}")
+    elif a.pass_action == "list":
+        rows = list_passes()
+        if not rows:
+            print("no demo passes yet: automatu pass create --label \"Recruiter\"")
+            return
+        for r in rows:
+            print(f"  {r['hint']}  {r['status']:9s}  {r['used_runs']}/{r['max_runs']} runs  {r['label']}")
+    elif a.pass_action == "revoke":
+        r = revoke_pass(a.code)
+        print(f"revoked {r['hint']} ({r['label']})")
+
+
 def _mcp(a) -> None:
     # stdout is the protocol from here on: nothing else may print to it.
     from .mcp_server import run
@@ -217,6 +242,16 @@ def main(argv: list[str] | None = None) -> int:
     ex.set_defaults(fn=_export_showcase)
     ing = sub.add_parser("ingest-showcase", help="load a showcase file as the one this AutomatU serves in cloud mode")
     ing.add_argument("file"); ing.set_defaults(fn=_ingest_showcase)
+    ps = sub.add_parser("pass", help="manage one-time demo passes for the cloud showcase")
+    ps_sub = ps.add_subparsers(dest="pass_action", required=True)
+    ps_c = ps_sub.add_parser("create", help="create a demo pass code with a run cap")
+    ps_c.add_argument("--label", required=True, help="who this pass is for (e.g. 'Google Recruiter')")
+    ps_c.add_argument("--runs", type=int, default=3, help="how many live queries this pass allows (default 3)")
+    ps_c.set_defaults(fn=_pass)
+    ps_sub.add_parser("list", help="list all demo passes and their usage").set_defaults(fn=_pass)
+    ps_r = ps_sub.add_parser("revoke", help="revoke a demo pass by its code or hint")
+    ps_r.add_argument("code", help="the full pass code or its AU-XXXX-**** hint")
+    ps_r.set_defaults(fn=_pass)
     a = p.parse_args(argv)
     try:
         if a.fn is not _mcp:  # the MCP server reaches the store on its first question, so it starts without Docker
