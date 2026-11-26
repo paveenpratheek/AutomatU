@@ -69,12 +69,13 @@ def test_cloud_mode_keeps_maps_open_and_gates_live_ask_with_pass_runs(store, tmp
 
     c = TestClient(app)
 
-    # 1. Read-only hexagon maps stay open to everyone without a pass code (t-b4091b773e).
+    # 1. Without a pass, cloud routes serve the representation skeleton (HTTP 200) and pass status is locked.
     assert c.get("/api/canvases").status_code == 200
     assert c.get("/api/repos").status_code == 200
     assert c.get("/api/code", params={"repo": "Project R"}).status_code == 200
     assert c.get("/api/pass").json() == {
         "required": True,
+        "unlocked": False,
         "active": False,
         "label": "",
         "hint": "",
@@ -86,10 +87,10 @@ def test_cloud_mode_keeps_maps_open_and_gates_live_ask_with_pass_runs(store, tmp
     # 2. Live query without a pass is refused without calling Knowledge Desk.
     r0 = c.get("/api/kd/ask", params={"q": "How do hex citations work?"}).json()
     assert r0["need_pass"] is True
-    assert "demo pass" in r0["error"]
+    assert "pass code" in r0["error"].lower()
     assert asked == []
 
-    # 3. Redeeming from an untrusted origin is refused by _own_page; redeeming from own page succeeds.
+    # 3. Redeeming from an untrusted origin is refused by _own_page; redeeming from own page unlocks for 1 hour.
     p = create_pass("Recruiter Demo", max_runs=2)
     assert c.post("/api/pass/redeem", json={"code": p["code"]}, headers={"Origin": "https://evil.example"}).status_code == 403
     red = c.post(
@@ -98,20 +99,31 @@ def test_cloud_mode_keeps_maps_open_and_gates_live_ask_with_pass_runs(store, tmp
         headers={"Origin": "https://automatu-demo.a.run.app"},
     )
     assert red.status_code == 200 and red.json()["ok"] is True
-    assert red.json()["remaining"] == 2
+    assert red.json()["unlocked"] is True and red.json()["remaining"] == 2
+
+    # Another browser session cannot hijack an already-redeemed one-time pass code.
+    other = TestClient(app)
+    hijack = other.post(
+        "/api/pass/redeem",
+        json={"code": p["code"]},
+        headers={"Origin": "https://automatu-demo.a.run.app"},
+    ).json()
+    assert hijack["ok"] is False and "another session" in hijack["error"]
 
     # 4. Two live runs succeed and count down remaining runs 1 -> 0; the 3rd is refused.
     r1 = c.get("/api/kd/ask", params={"q": "First question"}).json()
-    assert len(r1["sentences"]) == 1 and r1["pass"]["remaining"] == 1
+    assert len(r1["sentences"]) == 1 and r1["pass"]["remaining"] == 1 and r1["pass"]["unlocked"] is True
     r2 = c.get("/api/kd/ask", params={"q": "Second question", "only": "all"}).json()
     assert len(r2["sentences"]) == 1 and r2["pass"]["remaining"] == 0 and r2["pass"]["exhausted"] is True
+    assert r2["pass"]["unlocked"] is True
     assert len(asked) == 2
 
     r3 = c.get("/api/kd/ask", params={"q": "Third question"}).json()
     assert r3["need_pass"] is True and "used all 2" in r3["error"]
     assert len(asked) == 2
 
-    # And the read-only hexagon maps remain open after all live runs are spent.
+    # Maps remain unlocked for the rest of the 1-hour session even after all live Ask runs are spent.
+    assert c.get("/api/pass").json()["unlocked"] is True
     assert c.get("/api/canvases").status_code == 200
 
 

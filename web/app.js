@@ -22,7 +22,7 @@ import { canvasListHtml } from './canvaslist.js';
 import { bindAsk, bindFormHtml, needsMove, plannedHtml, saidOf } from './bindrepo.js';
 import { AGENT_NAMES, agentsBoxHtml, agentsHtml as deskAgentHtml } from './agents.js';
 import { SECTIONS, HEADS, TONES, DEEP, addFlowStep, askHtml, askText, formBody, kdBarHtml, kdDesksHtml, kdTrackingHtml, kfHtml, mergeOverview, monitoringHtml, moveFlowStep,
-  removeFlowStep, setFlowField, starterFlow, trackMark, trackedOn } from './kd.js';
+  removeFlowStep, repBannerHtml, setFlowField, starterFlow, trackMark, trackedOn } from './kd.js';
 import { addStep, editorHtml, moveStep, normal, removeStep, setPlaced, toSave } from './workflows.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1053,6 +1053,12 @@ function sideListHtml() {
 function renderChrome() {
   const Q = search();
   document.querySelector('.app').dataset.tab = S.tab;
+  const rb = $('repbar');
+  if (rb && !typingIn('#repbar [data-passform]')) {
+    const rbHtml = repBannerHtml(S.pass);
+    rb.hidden = !rbHtml;
+    setHtml(rb, rbHtml);
+  }
   $('term').closest('.field').classList.toggle('on', !!S.query.trim());
   setHtml($('chips'), CHIPS.map((c) => `<button type="button" class="pill${S.query.trim().toLowerCase() === c.toLowerCase() ? ' on' : ''}" data-chip="${esc(c)}">${esc(c)}</button>`).join(''));
   const target = S.m ? boardTarget() : null;
@@ -1283,34 +1289,66 @@ function askNow(q, only) {
       else { A.a = j; A.cite = (j.sentences || []).length ? 1 : null; }
     })
     .catch((e) => { if (S.ask === A) A.err = 'AutomatU could not ask: ' + e.message; })
-    .then(() => { if (S.ask === A) { A.busy = false; if (inKd('ask')) render(); } });
+    .then(() => { if (S.ask === A) { A.busy = false; renderChrome(); if (inKd('ask')) render(); } });
 }
 
-function loadPass() {
+async function reloadAfterPassChange() {
+  S.rel = {}; S.code = {}; S.past = {}; S.tl = {};
+  S.net = null; S.netSel = null; S.netData = null; S.tMoment = null;
+  S.cr = null; S.cc = null; S.kd = null; S.kdMon = null; S.kdDrawn = '';
+  try {
+    const [, rp] = await Promise.all([rereadCanvases(), getJson('/api/repos')]);
+    S.repos = rp.repos;
+    if (!S.repo && S.repos[0]) S.repo = S.repos[0].repo;
+  } catch (_) {}
+  render();
+  if (S.repo) { loadCode(); if (S.tab === 'code') loadTimeline(true); }
+  loadNotices(); loadDesks(); loadKd();
+  if (inKd('flows')) openWorkflows();
+  if (inKd('monitoring')) loadMon();
+}
+
+async function initPass() {
   const url = new URL(location.href);
   const code = (url.searchParams.get('pass') || '').trim();
   if (code) {
     url.searchParams.delete('pass');
     try { history.replaceState(null, '', url.pathname + url.search + url.hash); } catch (_) {}
-    redeemPass(code);
+    await redeemPass(code, false);
     return;
   }
-  getJson('/api/pass').then((p) => { S.pass = p; if (inKd('ask')) render(); }).catch(() => {});
+  try { S.pass = await getJson('/api/pass'); } catch (_) {}
 }
 
-function redeemPass(code) {
+function checkPassExpiry() {
+  if (!S.pass || !S.pass.required) return;
+  const wasUnlocked = !!S.pass.unlocked;
+  getJson('/api/pass').then((p) => {
+    S.pass = p;
+    if (wasUnlocked && !p.unlocked) reloadAfterPassChange();
+    else renderChrome();
+  }).catch(() => {});
+}
+
+function redeemPass(code, reload = true) {
   code = String(code || '').trim();
-  if (!code) return;
+  if (!code) return Promise.resolve();
+  const wasUnlocked = !!(S.pass && S.pass.unlocked);
   S.pass = { ...(S.pass || { required: true }), busy: true, err: '' };
+  renderChrome();
   if (inKd('ask')) render();
-  fetch('/api/pass/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })
+  return fetch('/api/pass/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })
     .then((r) => r.json())
     .then((j) => {
       if (j && j.ok) S.pass = j;
-      else S.pass = { ...(S.pass || { required: true }), active: false, busy: false, err: (j && j.error) || 'Could not redeem pass' };
+      else S.pass = { ...(S.pass || { required: true }), unlocked: wasUnlocked, active: false, busy: false, err: (j && j.error) || 'Could not redeem pass' };
     })
-    .catch((e) => { S.pass = { ...(S.pass || { required: true }), active: false, busy: false, err: 'Could not redeem pass: ' + e.message }; })
-    .then(() => { if (inKd('ask')) render(); });
+    .catch((e) => { S.pass = { ...(S.pass || { required: true }), unlocked: wasUnlocked, active: false, busy: false, err: 'Could not redeem pass: ' + e.message }; })
+    .then(() => {
+      if (reload && S.pass && S.pass.unlocked && !wasUnlocked) return reloadAfterPassChange();
+      renderChrome();
+      if (inKd('ask')) render();
+    });
 }
 
 function askClick(el) {
@@ -2026,6 +2064,7 @@ function fromLink() {
 
 async function start() {
   render();
+  await initPass();
   try {
     const [cv, rp] = await Promise.all([getJson('/api/canvases'), getJson('/api/repos')]);
     S.m = model(cv.canvases);
@@ -2040,12 +2079,14 @@ async function start() {
   if (inKd('flows')) openWorkflows();
   loadNotices();
   loadDesks();
-  loadPass();
   loadKd(); loadPlaced();
   if (inKd('monitoring')) loadMon();
   if (S.pendingAsk) { askNow(S.pendingAsk.q, S.pendingAsk.only); S.pendingAsk = null; }
+  let pollTick = 0;
   setInterval(() => {
+    pollTick++;
     follow().catch(() => {}); loadNotices(); loadDesks(); loadKd();
+    if (pollTick % 7 === 0) checkPassExpiry();
     if (inKd('desks') && S.deskRun) loadDeskRun();
     if (inKd('monitoring')) loadMon();
     if (inKd('flows') && S.kf && S.kf.desk && S.kf.data && !S.kf.busy) loadKf(S.kf.desk);   // runs move on

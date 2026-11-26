@@ -839,7 +839,23 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .panel .bindform input { font-family: var(--mono); font-size: 12px; }
 .panel .bindform + .said { margin-top: 8px; }
 
-/* One-time demo pass bar in the cloud showcase's Ask section (box 34). */
+/* Representation skeleton banner across the top of the cloud showcase (box 36,
+   t-ffe932fcde, t-d7ad38cf69) and Ask pass bar (box 34). */
+.repbar[hidden] { display: none; }
+.repbar { flex: none; }
+.repbar-in { display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid #F0CDBF; border-radius: 14px; background: var(--hot-soft); color: var(--ink); font-size: 13px; line-height: 1.45; }
+.repbar-in.ok { border-color: #CFE5D7; background: #F3FAF5; padding: 8px 14px; }
+.rep-tx { flex: 1 1 360px; min-width: 0; }
+.rep-pill { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 999px; background: var(--hot); color: #FFFFFF; font-family: var(--mono); font-size: 11px; font-weight: 500; vertical-align: 1px; }
+.rep-pill.ok { background: var(--live); }
+.rep-err { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E8B4AD; color: #7A2A22; font-weight: 500; }
+.rep-act { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+.rep-act input { width: 210px; min-height: 34px; padding: 0 11px; border: 1px solid #E4C1B2; border-radius: 10px; background: #FFFFFF; font-family: var(--mono); font-size: 12.5px; color: var(--ink); }
+.rep-act input:focus { outline: 2px solid var(--hot); outline-offset: 1px; }
+.rep-btn { min-height: 34px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 10px; background: var(--ink); color: #FFFFFF; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.rep-btn:hover { background: var(--ink-2); }
+.rep-btn:disabled { opacity: 0.55; cursor: default; }
+
 .passbar { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border: 1px solid #E4E4E4; border-radius: 16px; background: var(--paper-2); font-size: 13.5px; }
 .passbar.ok { flex-direction: row; align-items: center; gap: 10px; background: #FFFFFF; }
 .passbar.ok b { font-weight: 500; }

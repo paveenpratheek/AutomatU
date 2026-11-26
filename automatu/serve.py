@@ -43,6 +43,27 @@ def _cloud() -> bool:
     return mode() == "cloud"
 
 
+def _unlocked(request: Request) -> bool:
+    """True locally, or in cloud mode when the caller holds an unrevoked
+    redeemed pass cookie within its 1-hour session window (t-ffe932fcde,
+    t-d7ad38cf69)."""
+    if not _cloud():
+        return True
+    from .passes import COOKIE_NAME, pass_status
+    return bool(pass_status(request.cookies.get(COOKIE_NAME), cloud=True).get("unlocked"))
+
+
+def _showcase_json(kind: str, *parts: str, what: str = "") -> dict:
+    from .showcase import answer, key
+    try:
+        body = answer(key(kind, *parts))
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    if body is None:
+        raise HTTPException(404, "not in this showcase: " + (what or " ".join((kind, *parts))))
+    return json.loads(body)
+
+
 def _showcase(kind: str, *parts: str, what: str = "") -> Response:
     """In cloud mode the page's reads answer from the showcase the user loaded
     (t-0e91824235): NoteX, git and GitX are not there to ask (t-fb53874e90)."""
@@ -62,25 +83,34 @@ def healthz() -> dict:
 
 
 @app.get("/api/showcase")
-def showcase_of() -> Response:
+def showcase_of(request: Request):
     """What the cloud showcase is of: when it was made, its canvases, and each
     repository's head and map."""
     if not _cloud():
         raise HTTPException(404, "AutomatU on this PC shows its maps live, not a showcase")
-    return _showcase("_meta", what="no showcase loaded yet: automatu ingest-showcase <file>")
+    if _unlocked(request):
+        return _showcase("_meta", what="no showcase loaded yet: automatu ingest-showcase <file>")
+    from .representation import represent_meta
+    return represent_meta(_showcase_json("_meta", what="no showcase loaded yet: automatu ingest-showcase <file>"))
 
 
 @app.get("/api/repos")
-def repos() -> dict:
+def repos(request: Request):
     if _cloud():
-        return _showcase("repos")
+        if _unlocked(request):
+            return _showcase("repos")
+        from .representation import represent_repos
+        return represent_repos(_showcase_json("repos"))
     return {"repos": mapped_repos()}
 
 
 @app.get("/api/map")
-def map_of(repo: str) -> dict:
+def map_of(repo: str, request: Request):
     if _cloud():
-        return _showcase("code", repo, what="a map of " + repo)
+        if _unlocked(request):
+            return _showcase("code", repo, what="a map of " + repo)
+        from .representation import represent_code_view
+        return represent_code_view(_showcase_json("code", repo, what="a map of " + repo))
     try:
         m = latest_map(repo)
     except ValueError as e:
@@ -91,10 +121,13 @@ def map_of(repo: str) -> dict:
 
 
 @app.get("/api/canvases")
-def canvases() -> dict:
+def canvases(request: Request):
     """The canvases the user added, for the Main map (t-87c7947c95, box 24)."""
     if _cloud():
-        return _showcase("canvases")
+        if _unlocked(request):
+            return _showcase("canvases")
+        from .representation import represent_canvases
+        return represent_canvases(_showcase_json("canvases"))
     from .views import canvases_view
     return canvases_view()
 
@@ -185,10 +218,13 @@ def canvas_image_of(canvas: str, id: str) -> Response:
 
 
 @app.get("/api/relations")
-def relations_of(canvas: str) -> dict:
+def relations_of(canvas: str, request: Request):
     """Which boxes on an added canvas are related, and why (t-5d0347338f)."""
     if _cloud():
-        return _showcase("relations", canvas, what="the relations of " + canvas)
+        if _unlocked(request):
+            return _showcase("relations", canvas, what="the relations of " + canvas)
+        from .representation import represent_relations
+        return represent_relations(_showcase_json("relations", canvas, what="the relations of " + canvas))
     from .relations import relations
     _added(canvas)
     try:
@@ -198,10 +234,18 @@ def relations_of(canvas: str) -> dict:
 
 
 @app.get("/api/region-thoughts")
-def region_thoughts(repo: str, region: str) -> dict:
+def region_thoughts(repo: str, region: str, request: Request):
     """One code region's thoughts as a graph (t-b2c1b5bfcc)."""
     if _cloud():
-        return _showcase("region-thoughts", repo, region, what="the thoughts of " + region)
+        if _unlocked(request):
+            return _showcase("region-thoughts", repo, region, what="the thoughts of " + region)
+        from .representation import represent_code_view, represent_region_thoughts
+        raw_code = _showcase_json("code", repo, what="a map of " + repo)
+        rep_code = represent_code_view(raw_code)
+        rep_net = represent_region_thoughts(repo, region, rep_code)
+        if not rep_net:
+            raise HTTPException(404, "not in this showcase: the thoughts of " + region)
+        return rep_net
     from .binding import all_bindings
     from .thoughtnet import region_net
     from .views import _repo
@@ -217,19 +261,28 @@ def region_thoughts(repo: str, region: str) -> dict:
 
 
 @app.get("/api/code")
-def code(repo: str, run: int | None = None) -> dict:
+def code(repo: str, request: Request, run: int | None = None):
     """A repository's newest map - or, with run, an earlier one - with what the
     traffic search reads, for the Code map."""
     if _cloud():
-        got = _showcase("code", repo, what="a map of " + repo)
-        if run is None:
-            return got
-        newest = json.loads(got.body)
-        if newest["run"]["id"] == run:
-            return got
+        unlocked = _unlocked(request)
+        if unlocked:
+            got = _showcase("code", repo, what="a map of " + repo)
+            if run is None:
+                return got
+            newest = json.loads(got.body)
+            if newest["run"]["id"] == run:
+                return got
+            from .showcase import past_view
+            part = _showcase("code-at", repo, str(run), what=f"map {run} of {repo}")
+            return past_view(json.loads(part.body), newest)
+        from .representation import represent_code_view
+        newest_raw = _showcase_json("code", repo, what="a map of " + repo)
+        if run is None or newest_raw.get("run", {}).get("id") == run:
+            return represent_code_view(newest_raw)
         from .showcase import past_view
-        part = _showcase("code-at", repo, str(run), what=f"map {run} of {repo}")
-        return past_view(json.loads(part.body), newest)
+        part_raw = _showcase_json("code-at", repo, str(run), what=f"map {run} of {repo}")
+        return represent_code_view(past_view(part_raw, newest_raw), ref=newest_raw)
     from .views import code_view
     try:
         v = code_view(repo, run)
@@ -247,12 +300,19 @@ def _bound(repo: str) -> None:
 
 
 @app.get("/api/timeline", response_model=Timeline)
-def timeline_of(repo: str) -> dict:
+def timeline_of(repo: str, request: Request):
     """A bound repository in time: its phases, plan versions, commits, thoughts
     and maps, and the boxes whose code moved on while their words did not
     (t-25f10ce5fd, t-e8ed35d743)."""
     if _cloud():
-        return _showcase("timeline", repo, what="the timeline of " + repo)
+        if _unlocked(request):
+            return _showcase("timeline", repo, what="the timeline of " + repo)
+        from .representation import represent_timeline
+        tl_raw = _showcase_json("timeline", repo, what="the timeline of " + repo)
+        from .showcase import answer, key
+        code_body = answer(key("code", repo))
+        newest_raw = json.loads(code_body) if code_body else None
+        return represent_timeline(tl_raw, newest_raw=newest_raw)
     from .timeline import timeline
     _bound(repo)
     try:
@@ -262,10 +322,13 @@ def timeline_of(repo: str) -> dict:
 
 
 @app.get("/api/plan-at")
-def plan_at_of(repo: str, when: str) -> dict:
+def plan_at_of(repo: str, when: str, request: Request):
     """The plan as it stood at a moment, and what the version before it said."""
     if _cloud():
-        return _showcase("plan-at", repo, when, what=f"the plan of {repo} at {when} - only the timeline's plan versions are")
+        if _unlocked(request):
+            return _showcase("plan-at", repo, when, what=f"the plan of {repo} at {when} - only the timeline's plan versions are")
+        from .representation import represent_plan_at
+        return represent_plan_at(_showcase_json("plan-at", repo, when, what=f"the plan of {repo} at {when} - only the timeline's plan versions are"))
     from .timeline import plan_at
     _bound(repo)
     try:
@@ -277,36 +340,47 @@ def plan_at_of(repo: str, when: str) -> dict:
 
 
 @app.get("/api/notices", response_model=NoticesAnswer)
-def notices_of(repo: str | None = None) -> dict:
+def notices_of(request: Request, repo: str | None = None):
     """The boxes the code has moved past, work in progress, and the newest
     closed notices, for the bell (t-026702a111). Closing is an agent's
     command, never this API (t-9b8317f00e)."""
     if _cloud():
-        return _showcase("notices")
+        if _unlocked(request):
+            return _showcase("notices")
+        from .representation import represent_notices
+        return represent_notices(_showcase_json("notices"))
     from .notices import notices
     return notices(repo)
 
 
 @app.get("/api/agents", response_model=AgentsAnswer)
-def agents_of() -> dict:
+def agents_of(request: Request):
     """The agents that answer for each repository, for the Agents button (t-268908a2b1)."""
     if _cloud():
-        return _showcase("agents")
+        if _unlocked(request):
+            return _showcase("agents")
+        from .representation import represent_agents
+        return represent_agents(_showcase_json("agents"))
     from .notices import agents
     return {"agents": agents()}
 
 
 @app.get("/api/desks", response_model=DesksAnswer)
-async def desks_of() -> dict:
+async def desks_of(request: Request) -> dict:
     """Each Work Desks desk as its Agent Card, with the job and step it is on
     and what waits on the user, for the Agents tab (box 22, t-2b6d9b3541)."""
+    if _cloud() and not _unlocked(request):
+        from .representation import represent_desks
+        return represent_desks()
     from .desks import desks
     return {"desks": await desks()}
 
 
 @app.get("/api/desks/run", response_model=DeskRunDetail)
-async def desk_run(desk: str, task: str) -> dict:
+async def desk_run(desk: str, task: str, request: Request) -> dict:
     """One run of a desk, step by step, for the run view (box 21, t-2ddbfdabb6)."""
+    if _cloud() and not _unlocked(request):
+        raise HTTPException(404, "enter a pass code to inspect desk runs")
     from .desks import run
     r = await run(desk, task)
     if r is None:
@@ -320,6 +394,7 @@ async def interrupt_desk(ask: InterruptAsk, request: Request) -> dict:
     desk, nothing decided here. Only AutomatU's own page may send it - a
     browser names the page a request comes from, and no other page is this."""
     _own_page(request, "interrupt an agent")
+    _local_only("interrupt an agent")
     from .desks import interrupt
     return await interrupt(ask.desk, ask.task)
 
@@ -341,9 +416,15 @@ def _own_page(request: Request, what: str) -> None:
 # ------------------------------------------------------------ the Knowledge Desk tab (box 25, t-8551b11d21)
 
 @app.get("/api/kd", response_model=KdOverview)
-async def kd_overview() -> dict:
+async def kd_overview(request: Request) -> dict:
     """The desks the user created with who sits at each, every tracked box, and
     what Knowledge Desk has indexed - read with AutomatU's token."""
+    if _cloud() and not _unlocked(request):
+        from .representation import represent_kd_overview
+        from .showcase import answer
+        meta_body = answer("_meta")
+        canvases = (json.loads(meta_body).get("canvases") if meta_body else None) or ["AutomatU", "Work Desks"]
+        return represent_kd_overview(canvases)
     from .knowledge import overview
     return await overview()
 
@@ -353,13 +434,17 @@ async def kd_desk_change(action: str, ask: KdDeskChange, request: Request) -> di
     """The user creates, changes or removes a desk - passed on to Knowledge
     Desk, which checks it; only from AutomatU's own page (t-d41a20184d)."""
     _own_page(request, "create, change or remove a desk")
+    _local_only("create, change or remove a desk")
     from .knowledge import change_desk
     return await change_desk(action, ask.model_dump(exclude_none=True))
 
 
 @app.get("/api/kd/flows")
-async def kd_flows(desk: str) -> dict:
+async def kd_flows(desk: str, request: Request) -> dict:
     """A created desk's flows, steps, rules and runs, from Knowledge Desk (K5)."""
+    if _cloud() and not _unlocked(request):
+        from .representation import represent_kd_flows
+        return represent_kd_flows(desk)
     from .knowledge import flows
     return await flows(desk)
 
@@ -368,6 +453,7 @@ async def kd_flows(desk: str) -> dict:
 async def kd_flow_save(request: Request) -> dict:
     """The user saves a desk's flow - passed on to Knowledge Desk; only from AutomatU's own page."""
     _own_page(request, "save a flow")
+    _local_only("save a flow")
     from .knowledge import save_flow
     b = await request.json()
     return await save_flow({"desk": str(b.get("desk") or ""), "name": str(b.get("name") or ""),
@@ -378,6 +464,7 @@ async def kd_flow_save(request: Request) -> dict:
 async def kd_run_answer(request: Request) -> dict:
     """The user's yes or no at a flow's stop - passed on; only from AutomatU's own page."""
     _own_page(request, "answer a flow's stop")
+    _local_only("answer a flow's stop")
     from .knowledge import answer_run
     b = await request.json()
     return await answer_run(str(b.get("run") or ""), bool(b.get("yes")))
@@ -450,8 +537,11 @@ async def kd_ask(q: str, request: Request, only: str | None = "built") -> dict:
 
 
 @app.get("/api/kd/monitoring")
-async def kd_monitoring(desk: str | None = None) -> dict:
+async def kd_monitoring(request: Request, desk: str | None = None) -> dict:
     """Each agent's traced calls at a desk, and the A2A tasks between desks (K6)."""
+    if _cloud() and not _unlocked(request):
+        from .representation import represent_kd_monitoring
+        return represent_kd_monitoring()
     from .knowledge import monitoring
     return await monitoring(desk)
 
@@ -459,9 +549,11 @@ async def kd_monitoring(desk: str | None = None) -> dict:
 # ------------------------------------------------------------ the desks' workflows (box 20, t-d966145acd)
 
 @app.get("/api/workflows")
-async def workflows_of(desk: str) -> dict:
+async def workflows_of(desk: str, request: Request) -> dict:
     """What the Workflows editor needs for a desk: its steps, jobs, rules and
     grants, what the user arranged for it, and every version before."""
+    if _cloud() and not _unlocked(request):
+        raise HTTPException(409, "enter a pass code to inspect hosted desk workflows")
     from .workflows import DeskError, of
     try:
         return await of(desk)
@@ -472,6 +564,7 @@ async def workflows_of(desk: str) -> dict:
 @app.post("/api/workflows/save", response_model=SaveAnswer)
 async def workflows_save(ask: ArrangementSave, request: Request) -> dict:
     _own_page(request, "save a workflow")
+    _local_only("save a workflow")
     from .workflows import DeskError, save
     try:
         return await save(ask.desk, ask.job, ask.steps, ask.note)
@@ -482,6 +575,7 @@ async def workflows_save(ask: ArrangementSave, request: Request) -> dict:
 @app.post("/api/workflows/grants", response_model=SaveAnswer)
 async def workflows_grants(ask: GrantsSave, request: Request) -> dict:
     _own_page(request, "change what a desk may do")
+    _local_only("change what a desk may do")
     from .workflows import DeskError, save_grants
     try:
         return await save_grants(ask.desk, ask.writes, ask.asks)
@@ -490,9 +584,11 @@ async def workflows_grants(ask: GrantsSave, request: Request) -> dict:
 
 
 @app.get("/api/arrangements/current")
-def arrangements_current(desk: str) -> dict:
+def arrangements_current(desk: str, request: Request) -> dict:
     """What a desk reads at the start of each run: the newest arrangement of
     each of its jobs, and its newest grants (Work Desks box 14)."""
+    if _cloud() and not _unlocked(request):
+        return {"desk": desk, "jobs": {}, "grants": None}
     from .workflows import current
     return current(desk)
 

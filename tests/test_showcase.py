@@ -147,10 +147,27 @@ def test_ingest_loads_a_showcase_and_cloud_mode_serves_it(store, tmp_path, monke
 
     c = TestClient(app)
     monkeypatch.setenv("AUTOMATU_MODE", "cloud")
+    monkeypatch.setenv("AUTOMATU_PUBLIC_URL", "https://automatu-demo.a.run.app")
+
+    # Without a pass code, cloud mode serves the representation skeleton (outer titles kept, real region ids hidden).
+    assert c.get("/api/showcase").json()["representation"] is True
     assert c.get("/api/showcase").json()["canvases"] == ["Plan"]
     assert c.get("/api/repos").json()["repos"][0]["repo"] == "Project R"
     assert c.get("/api/canvases").json()["canvases"][0]["name"] == "Plan"
     assert c.get("/api/relations", params={"canvas": "Plan"}).json()["canvas"] == "Plan"
+    rep_code = c.get("/api/code", params={"repo": "Project R"}).json()
+    assert rep_code["run"]["id"] == 7 and "a.py::f" not in rep_code["regions"]
+    rep_rid = next(iter(rep_code["regions"]))
+    assert c.get("/api/region-thoughts", params={"repo": "Project R", "region": rep_rid}).status_code == 200
+    assert c.get("/api/region-thoughts", params={"repo": "Project R", "region": "a.py::f"}).status_code == 404
+
+    # Redeeming a pass code unlocks the real showcase answers for the 1-hour session window (t-ffe932fcde, t-d7ad38cf69).
+    from automatu.passes import create_pass
+    p = create_pass("Showcase Reviewer", max_runs=3)
+    assert c.post("/api/pass/redeem", json={"code": p["code"]}, headers={"Origin": "https://automatu-demo.a.run.app"}).json()["ok"] is True
+
+    assert c.get("/api/showcase").json()["canvases"] == ["Plan"]
+    assert "representation" not in c.get("/api/showcase").json()
     assert c.get("/api/code", params={"repo": "Project R"}).json()["run"]["id"] == 7
     assert c.get("/api/code", params={"repo": "Project R", "run": 7}).status_code == 200
     past = c.get("/api/code", params={"repo": "Project R", "run": 5}).json()

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addFlowStep, askHtml, askText, citations, deskFormHtml, flowReadHtml, formBody, hexParts, kdBarHtml, kdDesksHtml, kdTrackingHtml, kfHtml, mergeOverview, monitoringHtml, moveFlowStep,
-  passBarHtml, removeFlowStep, runsHtml, setFlowField, starterFlow, toneOf, trackMark, trackedOn } from './kd.js';
+  passBarHtml, removeFlowStep, repBannerHtml, runsHtml, setFlowField, starterFlow, toneOf, trackMark, trackedOn } from './kd.js';
+import { buildCodeMap } from './codelayout.js';
 import { model, boxesUnder } from './hexmain.js';
 
 const ROWS = [
@@ -197,16 +198,71 @@ test('a slow Knowledge Desk keeps the page as last read and says so; only one th
   assert.equal(mergeOverview(OV, OV), OV, 'a full answer is taken as it is');
 });
 
-test('the cloud demo pass bar stays hidden locally, asks for a code when needed, and counts remaining runs', () => {
+test('the representation banner and Ask pass bar explain skeleton mode, cover-letter/resume Pass Code, and 1-hour unlock', () => {
+  assert.equal(repBannerHtml(null), '');
+  assert.equal(repBannerHtml({ required: false, unlocked: true }), '');
+  const rep = repBannerHtml({ required: true, unlocked: false, active: false });
+  assert.match(rep, /For representation only/);
+  assert.match(rep, /Pass Code/);
+  assert.match(rep, /cover letter or resume/);
+  assert.match(rep, /data-passform="1"/);
+
+  const unlocked = repBannerHtml({ required: true, unlocked: true, active: true, label: 'Google Recruiter', remaining: 2, max_runs: 3 });
+  assert.match(unlocked, /Pass unlocked.*Google Recruiter.*1-hour session.*2 of 3 live Ask runs left/);
+
+  const spent = repBannerHtml({ required: true, unlocked: true, active: false, exhausted: true, label: 'Google Recruiter', remaining: 0, max_runs: 3 });
+  assert.match(spent, /maps & citations stay unlocked/);
+
+  const expired = repBannerHtml({ required: true, unlocked: false, active: false, expired: true });
+  assert.match(expired, /1-hour pass session ended.*second <b>Pass Code<\/b>/);
+
   assert.equal(passBarHtml(null), '');
   assert.equal(passBarHtml({ required: false, active: true }), '');
-  const ask = passBarHtml({ required: true, active: false });
+  const ask = passBarHtml({ required: true, unlocked: false, active: false });
   assert.match(ask, /data-passform="1"/);
-  assert.match(ask, /The hexagon maps are open to explore; enter your one-time demo pass code/);
-  const ok = askHtml({}, ['AutomatU'], { required: true, active: true, label: 'Google Recruiter', remaining: 2, max_runs: 3 });
-  assert.match(ok, /class="passbar ok".*<b>Google Recruiter<\/b>.*2 of 3 live runs left/);
-  const done = passBarHtml({ required: true, active: false, exhausted: true, label: 'Google Recruiter', max_runs: 3, err: 'all 3 used' });
+  assert.match(ask, /Representation mode.*Pass Code.*cover letter or resume/);
+  const ok = askHtml({}, ['AutomatU'], { required: true, unlocked: true, active: true, label: 'Google Recruiter', remaining: 2, max_runs: 3 });
+  assert.match(ok, /class="passbar ok".*<b>Google Recruiter<\/b>.*2 of 3 live runs left · 1-hour session/);
+  const done = passBarHtml({ required: true, unlocked: true, active: false, exhausted: true, label: 'Google Recruiter', max_runs: 3, err: 'all 3 used' });
   assert.match(done, /used all 3 live runs/);
   assert.match(done, /<p class="said">all 3 used<\/p>/);
+});
+
+test('buildCodeMap lays out identical groups, clusters and Venn borders on representation code payloads', () => {
+  const realCv = {
+    run: { id: 1, repo: 'Project R', sections: ['Plan (totem) > 1. Sources', 'Plan (totem) > 2. Alignment'] },
+    places: [
+      { region: 'automatu/a.py::def alpha()', sections: ['Plan (totem) > 1. Sources', 'Plan (totem) > 2. Alignment'], near: ['Plan (totem) > 1. Sources'], score: 0.8 },
+      { region: 'automatu/b.py::def beta()', sections: ['Plan (totem) > 2. Alignment'], near: ['Plan (totem) > 2. Alignment'], score: 0.7 },
+      { region: 'automatu/b.py::def wait_fn()', sections: [], near: ['Plan (totem) > 2. Alignment'], score: 0.4 },
+    ],
+    regions: {
+      'automatu/a.py::def alpha()': { file: 'automatu/a.py', name: 'def alpha()', lines: [1, 20], commits: ['c1'] },
+      'automatu/b.py::def beta()': { file: 'automatu/b.py', name: 'def beta()', lines: [1, 15], commits: ['c2'] },
+      'automatu/b.py::def wait_fn()': { file: 'automatu/b.py', name: 'def wait_fn()', lines: [16, 30], commits: ['c2'] },
+    },
+    commits: { c1: ['2026-11-20', 'feat(sources): real commit title'], c2: ['2026-11-21', 'Real commit without scope'] },
+  };
+  const repCv = {
+    run: { id: 1, repo: 'Project R', sections: ['Plan (totem) > 1. Sources', 'Plan (totem) > 2. Alignment'] },
+    places: [
+      { region: 'src/module_01.py::def region_001()', sections: ['Plan (totem) > 1. Sources', 'Plan (totem) > 2. Alignment'], near: ['Plan (totem) > 1. Sources'], score: 0.8 },
+      { region: 'src/module_02.py::def region_002()', sections: ['Plan (totem) > 2. Alignment'], near: ['Plan (totem) > 2. Alignment'], score: 0.7 },
+      { region: 'src/module_02.py::def region_003()', sections: [], near: ['Plan (totem) > 2. Alignment'], score: 0.4 },
+    ],
+    regions: {
+      'src/module_01.py::def region_001()': { file: 'src/module_01.py', name: 'def region_001()', lines: [1, 20], commits: ['r1'] },
+      'src/module_02.py::def region_002()': { file: 'src/module_02.py', name: 'def region_002()', lines: [1, 15], commits: ['r2'] },
+      'src/module_02.py::def region_003()': { file: 'src/module_02.py', name: 'def region_003()', lines: [16, 30], commits: ['r2'] },
+    },
+    commits: {
+      r1: ['2026-11-20', 'feat(cluster-01): Commit title, scope, and why this change was made are written here'],
+      r2: ['2026-11-21', 'Commit title and architectural rationale from git blame are written here'],
+    },
+  };
+  const m1 = buildCodeMap(realCv), m2 = buildCodeMap(repCv);
+  assert.deepEqual(m2.groups.map((g) => [g.name, g.size]), m1.groups.map((g) => [g.name, g.size]));
+  assert.deepEqual(m2.clusters.map((c) => [c.scope !== '', c.size]), m1.clusters.map((c) => [c.scope !== '', c.size]));
+  assert.deepEqual(m2.regions.map((r) => [r.q, r.r, r.also]), m1.regions.map((r) => [r.q, r.r, r.also]));
 });
 

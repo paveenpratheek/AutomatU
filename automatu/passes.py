@@ -1,17 +1,18 @@
-"""One-time demo passes and email alerts for the cloud showcase (box 34,
-t-e19876826c, t-b4091b773e).
+"""One-time demo passes, 1-hour session unlock, and email alerts for the cloud
+showcase (boxes 34 and 36, t-ffe932fcde, t-d7ad38cf69, t-1bd1f3c16e).
 
-In cloud showcase mode (AUTOMATU_MODE=cloud), the read-only hexagon maps
-(Main, Code, Relations, Timeline, Canvas, Notices, Agents) stay open to every
-visitor without a code because they read pre-computed rows from showcase_answer
-at zero Vertex AI cost (t-b4091b773e). Running a live query in the Knowledge
-Desk Ask section (/api/kd/ask) requires a redeemed demo pass with remaining
-runs, bounds cloud usage to max_runs, and sends the user an SMTP email alert
-when a pass is redeemed or used (t-e19876826c).
+In cloud mode (AUTOMATU_MODE=cloud), unauthenticated callers receive the
+server-side representation skeleton from automatu/representation.py so zero
+real canvas notes, file paths, commit titles or GitX thoughts leave /api/*
+(t-ffe932fcde). Redeeming a valid pass code binds an HttpOnly session cookie
+that unlocks the real showcase routes for a bounded session window (1 hour by
+default, AUTOMATU_PASS_TTL_HOURS=1, t-d7ad38cf69) even after all live Ask runs
+are spent, gates GET /api/kd/ask to max_runs, and sends an SMTP email alert on
+first redemption and on each live query.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import hashlib
 import os
@@ -23,6 +24,37 @@ from .store import db
 
 COOKIE_NAME = "automatu_pass"
 _ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+DEFAULT_TTL_HOURS = 1.0
+
+
+def pass_ttl_seconds() -> int:
+    """Duration in seconds a redeemed pass keeps real showcase routes unlocked
+    from first_used_at (default 1 hour, AUTOMATU_PASS_TTL_HOURS, t-d7ad38cf69)."""
+    raw = (os.environ.get("AUTOMATU_PASS_TTL_HOURS") or "").strip()
+    if not raw:
+        return int(DEFAULT_TTL_HOURS * 3600)
+    try:
+        hours = float(raw)
+    except ValueError:
+        return int(DEFAULT_TTL_HOURS * 3600)
+    if hours <= 0:
+        return 0
+    return max(1, int(round(hours * 3600)))
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _ttl_state(first_used_at: datetime | None, now_utc: datetime | None = None) -> tuple[bool, str | None]:
+    started = _as_utc(first_used_at)
+    if started is None:
+        return False, None
+    now = now_utc or datetime.now(timezone.utc)
+    exp = started + timedelta(seconds=pass_ttl_seconds())
+    return now >= exp, exp.isoformat()
 
 
 def _clean_code(code: str) -> str:
@@ -39,7 +71,7 @@ def _sha256(val: str) -> str:
 
 def create_pass(label: str, max_runs: int = 3) -> dict:
     """Issues a new one-time demo pass for a recruiter or reviewer, storing
-    only its SHA-256 hash and a masked hint in Postgres (t-e19876826c)."""
+    only its SHA-256 hash and a masked hint in Postgres."""
     label = (label or "").strip()
     if not label:
         raise ValueError("give a label naming who this demo pass is for (e.g. --label 'Google Recruiter')")
@@ -70,6 +102,9 @@ def create_pass(label: str, max_runs: int = 3) -> dict:
 def _row_status(used_runs: int, max_runs: int, first_used_at, revoked_at) -> str:
     if revoked_at is not None:
         return "revoked"
+    expired, _ = _ttl_state(first_used_at)
+    if expired:
+        return "expired"
     if used_runs >= max_runs:
         return "exhausted"
     if first_used_at is not None:
@@ -85,16 +120,18 @@ def list_passes() -> list[dict]:
     ).fetchall()
     out = []
     for hint, label, max_runs, used_runs, created_at, first_used_at, last_used_at, revoked_at in rows:
+        expired, expires_at = _ttl_state(first_used_at)
         out.append({
             "hint": hint,
             "label": label,
             "max_runs": max_runs,
             "used_runs": used_runs,
-            "remaining": 0 if revoked_at else max(0, max_runs - used_runs),
+            "remaining": 0 if (revoked_at or expired) else max(0, max_runs - used_runs),
             "status": _row_status(used_runs, max_runs, first_used_at, revoked_at),
             "created_at": created_at.isoformat() if created_at else None,
             "first_used_at": first_used_at.isoformat() if first_used_at else None,
             "last_used_at": last_used_at.isoformat() if last_used_at else None,
+            "expires_at": expires_at,
             "revoked_at": revoked_at.isoformat() if revoked_at else None,
         })
     return out
@@ -136,27 +173,80 @@ def revoke_pass(code_or_hint: str) -> dict:
 
 
 def pass_status(session_token: str | None, *, cloud: bool) -> dict:
-    """What the page reads at /api/pass to know whether a demo pass is needed
-    and how many live runs remain on this browser's redeemed pass."""
+    """What the page and cloud routes check: `unlocked` gates real showcase
+    data for the 1-hour session window; `active` gates live /api/kd/ask runs."""
     if not cloud:
-        return {"required": False, "active": True, "label": "", "hint": "", "used_runs": 0, "max_runs": 0, "remaining": 0}
+        return {
+            "required": False,
+            "unlocked": True,
+            "active": True,
+            "label": "",
+            "hint": "",
+            "used_runs": 0,
+            "max_runs": 0,
+            "remaining": 0,
+        }
     if not session_token:
-        return {"required": True, "active": False, "label": "", "hint": "", "used_runs": 0, "max_runs": 0, "remaining": 0}
+        return {
+            "required": True,
+            "unlocked": False,
+            "active": False,
+            "label": "",
+            "hint": "",
+            "used_runs": 0,
+            "max_runs": 0,
+            "remaining": 0,
+        }
     row = db().execute(
-        "SELECT hint, label, max_runs, used_runs, revoked_at FROM demo_pass WHERE session_hash = %s",
+        "SELECT hint, label, max_runs, used_runs, first_used_at, revoked_at "
+        "FROM demo_pass WHERE session_hash = %s",
         (_sha256(session_token),),
     ).fetchone()
     if not row:
-        return {"required": True, "active": False, "label": "", "hint": "", "used_runs": 0, "max_runs": 0, "remaining": 0}
-    hint, label, max_runs, used_runs, revoked_at = row
+        return {
+            "required": True,
+            "unlocked": False,
+            "active": False,
+            "label": "",
+            "hint": "",
+            "used_runs": 0,
+            "max_runs": 0,
+            "remaining": 0,
+        }
+    hint, label, max_runs, used_runs, first_used_at, revoked_at = row
     if revoked_at is not None:
-        return {"required": True, "active": False, "revoked": True, "label": label, "hint": hint,
-                "used_runs": used_runs, "max_runs": max_runs, "remaining": 0}
+        return {
+            "required": True,
+            "unlocked": False,
+            "active": False,
+            "revoked": True,
+            "label": label,
+            "hint": hint,
+            "used_runs": used_runs,
+            "max_runs": max_runs,
+            "remaining": 0,
+        }
+    expired, expires_at = _ttl_state(first_used_at)
+    if expired:
+        return {
+            "required": True,
+            "unlocked": False,
+            "active": False,
+            "expired": True,
+            "expires_at": expires_at,
+            "label": label,
+            "hint": hint,
+            "used_runs": used_runs,
+            "max_runs": max_runs,
+            "remaining": 0,
+        }
     rem = max(0, max_runs - used_runs)
     return {
         "required": True,
+        "unlocked": True,
         "active": rem > 0,
         "exhausted": rem == 0,
+        "expires_at": expires_at,
         "label": label,
         "hint": hint,
         "used_runs": used_runs,
@@ -166,11 +256,11 @@ def pass_status(session_token: str | None, *, cloud: bool) -> dict:
 
 
 def redeem_pass(code: str, existing_session: str | None = None, *, async_notify: bool = True) -> tuple[dict, str]:
-    """Validates a pass code, binds a browser session token to it, and notifies
-    the user by email (t-e19876826c)."""
+    """Validates a pass code, binds a single browser session token to it for
+    the 1-hour session window, and notifies the user by email."""
     cleaned = _clean_code(code)
     if not cleaned:
-        raise ValueError("enter a demo pass code")
+        raise ValueError("enter a pass code")
     code_hash = _sha256(cleaned)
     conn = db()
     row = conn.execute(
@@ -179,19 +269,29 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
         (code_hash,),
     ).fetchone()
     if not row:
-        raise ValueError("that demo pass code was not recognised")
+        raise ValueError("that pass code was not recognised")
     hint, label, max_runs, used_runs, session_hash, first_used_at, revoked_at = row
     if revoked_at is not None:
-        raise ValueError("this demo pass has been revoked")
-    if used_runs >= max_runs:
-        raise ValueError(f"this demo pass has already used all {max_runs} of its live runs — the maps remain open to explore")
-    token = existing_session if (existing_session and _sha256(existing_session) == session_hash) else secrets.token_urlsafe(24)
+        raise ValueError("this pass code has been revoked")
+    expired, _ = _ttl_state(first_used_at)
+    if expired:
+        raise ValueError("this pass code's 1-hour session has ended — enter your second pass code to continue")
+    same_browser = bool(session_hash and existing_session and _sha256(existing_session) == session_hash)
+    if session_hash and not same_browser:
+        raise ValueError("this one-time pass code has already been redeemed in another session")
+    if not same_browser and used_runs >= max_runs:
+        raise ValueError(f"this pass code has already used all {max_runs} of its live runs")
+
+    token = existing_session if same_browser and existing_session else secrets.token_urlsafe(24)
     new_hash = _sha256(token)
-    conn.execute(
-        "UPDATE demo_pass SET session_hash = %s, first_used_at = COALESCE(first_used_at, now()), last_used_at = now() "
-        "WHERE code_hash = %s",
+    updated = conn.execute(
+        "UPDATE demo_pass "
+        "SET session_hash = %s, first_used_at = COALESCE(first_used_at, now()), last_used_at = now() "
+        "WHERE code_hash = %s RETURNING first_used_at",
         (new_hash, code_hash),
-    )
+    ).fetchone()
+    started = updated[0] if updated else first_used_at
+    _, expires_at = _ttl_state(started)
     if first_used_at is None:
         notify_pass_event(
             "Pass redeemed",
@@ -201,47 +301,62 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
             max_runs=max_runs,
             async_send=async_notify,
         )
+    rem = max(0, max_runs - used_runs)
     status = {
         "ok": True,
         "required": True,
-        "active": True,
+        "unlocked": True,
+        "active": rem > 0,
+        "exhausted": rem == 0,
+        "expires_at": expires_at,
         "label": label,
         "hint": hint,
         "used_runs": used_runs,
         "max_runs": max_runs,
-        "remaining": max_runs - used_runs,
+        "remaining": rem,
     }
     return status, token
 
 
 def consume_run(session_token: str | None, question: str, only: str | None = "built", *, async_notify: bool = True) -> dict:
     """Atomically consumes one live query run from the caller's redeemed pass
-    and dispatches an email alert naming the pass and question asked."""
+    within its 1-hour session window and dispatches an email alert."""
     if not session_token:
-        raise ValueError("enter your demo pass code to run a live query")
+        raise ValueError("enter your pass code (from the cover letter or resume) to run a live query")
     sh = _sha256(session_token)
+    ttl = pass_ttl_seconds()
     conn = db()
     row = conn.execute(
         "UPDATE demo_pass "
         "SET used_runs = used_runs + 1, "
         "    first_used_at = COALESCE(first_used_at, now()), "
         "    last_used_at = now() "
-        "WHERE session_hash = %s AND revoked_at IS NULL AND used_runs < max_runs "
-        "RETURNING hint, label, used_runs, max_runs",
-        (sh,),
+        "WHERE session_hash = %s "
+        "  AND revoked_at IS NULL "
+        "  AND used_runs < max_runs "
+        "  AND %s > 0 "
+        "  AND (first_used_at IS NULL OR first_used_at + (%s * interval '1 second') > now()) "
+        "RETURNING hint, label, used_runs, max_runs, first_used_at",
+        (sh, ttl, ttl),
     ).fetchone()
     if not row:
         check = conn.execute(
-            "SELECT label, max_runs, used_runs, revoked_at FROM demo_pass WHERE session_hash = %s",
+            "SELECT label, max_runs, used_runs, first_used_at, revoked_at FROM demo_pass WHERE session_hash = %s",
             (sh,),
         ).fetchone()
         if not check:
-            raise ValueError("enter your demo pass code to run a live query")
-        _, max_runs, used_runs, revoked_at = check
+            raise ValueError("enter your pass code (from the cover letter or resume) to run a live query")
+        _, max_runs, used_runs, first_used_at, revoked_at = check
         if revoked_at is not None:
-            raise ValueError("this demo pass has been revoked")
-        raise ValueError(f"this demo pass has used all {max_runs} of its live runs — the maps remain open to explore")
-    hint, label, used_runs, max_runs = row
+            raise ValueError("this pass code has been revoked")
+        if _ttl_state(first_used_at)[0] or ttl <= 0:
+            raise ValueError("this pass code's 1-hour session has ended — enter your second pass code to run a live query")
+        raise ValueError(
+            f"this pass code has used all {max_runs} of its live runs — "
+            "the unlocked maps and citations remain open for the rest of your 1-hour session"
+        )
+    hint, label, used_runs, max_runs, first_used_at = row
+    _, expires_at = _ttl_state(first_used_at)
     notify_pass_event(
         "Live query run",
         label=label,
@@ -255,8 +370,10 @@ def consume_run(session_token: str | None, question: str, only: str | None = "bu
     rem = max(0, max_runs - used_runs)
     return {
         "required": True,
+        "unlocked": True,
         "active": rem > 0,
         "exhausted": rem == 0,
+        "expires_at": expires_at,
         "label": label,
         "hint": hint,
         "used_runs": used_runs,

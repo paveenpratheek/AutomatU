@@ -84,25 +84,48 @@ export function citations(answer) {
   return { num, sources, read };
 }
 
-/* P: { required, active, exhausted, revoked, label, hint, remaining, max_runs, busy, err } -
-   the cloud showcase's one-time demo pass (box 34, t-e19876826c). On the PC
-   (P.required false) nothing is drawn; in cloud mode the read-only maps stay
-   open while live Ask queries show this bar. */
+/* P: { required, unlocked, active, exhausted, expired, revoked, label, hint,
+   remaining, max_runs, busy, err } - cloud representation mode & 1-hour pass
+   unlock (boxes 34 and 36, t-ffe932fcde, t-d7ad38cf69). Locally (P.required
+   false) nothing is drawn. */
+export function repBannerHtml(P) {
+  if (!P || !P.required) return '';
+  if (P.unlocked) {
+    const runs = P.remaining > 0
+      ? `${P.remaining} of ${P.max_runs} live Ask run${P.max_runs === 1 ? '' : 's'} left`
+      : `all ${P.max_runs} live Ask runs used — maps & citations stay unlocked`;
+    return `<div class="repbar-in ok"><span class="rep-pill ok">Pass unlocked</span>` +
+      `<span class="rep-tx"><b>${esc(P.label)}</b> · Real AutomatU records unlocked (1-hour session) · ${runs}</span></div>`;
+  }
+  const lead = P.expired
+    ? `<b>1-hour pass session ended</b> — this view is back in representation mode. Enter your second <b>Pass Code</b> (provided in my cover letter or resume) to unlock AutomatU again.`
+    : P.revoked
+      ? `<b>Pass Code revoked</b> — this view is for representation only. Enter a valid <b>Pass Code</b> (provided in my cover letter or resume) to access AutomatU.`
+      : `<b>For representation only</b> — this skeleton shows how AutomatU arranges canvases, code clusters, commit details, and thought graphs. A <b>Pass Code</b> is needed to access AutomatU and use AutomatU as it is meant to be (provided in my cover letter or resume).`;
+  return `<form class="repbar-in" data-passform="1"><div class="rep-tx"><span class="rep-pill">Representation only</span> ${lead}` +
+    (P.err ? ` <span class="rep-err">${esc(P.err)}</span>` : '') + `</div>` +
+    `<div class="rep-act"><label class="vh" for="reppasscode">Pass Code</label>` +
+    `<input id="reppasscode" name="code" autocomplete="off" placeholder="Pass Code (e.g. AU-7F4K-9M2P)" required${P.busy ? ' disabled' : ''}>` +
+    `<button type="submit" class="rep-btn"${P.busy ? ' disabled' : ''}>${P.busy ? 'Unlocking…' : 'Unlock AutomatU'}</button></div></form>`;
+}
+
 export function passBarHtml(P) {
   if (!P || !P.required) return '';
   if (P.active) {
     return `<div class="passbar ok"><span class="asktag">Demo pass</span><b>${esc(P.label)}</b>` +
-      `<span class="mt">${P.remaining} of ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} left</span></div>`;
+      `<span class="mt">${P.remaining} of ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} left · 1-hour session</span></div>`;
   }
   const lead = P.exhausted
-    ? `<b>${esc(P.label)}</b> used all ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} — enter another pass code to ask more (the maps remain open)`
-    : P.revoked
-      ? 'This demo pass was revoked — enter another pass code to run a live query'
-      : 'The hexagon maps are open to explore; enter your one-time demo pass code to run live queries';
+    ? `<b>${esc(P.label)}</b> used all ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} — enter your second Pass Code to ask more (real maps stay unlocked for your 1-hour session)`
+    : P.expired
+      ? 'Your 1-hour pass session ended — enter your second Pass Code (from the cover letter or resume) to unlock AutomatU and live queries'
+      : P.revoked
+        ? 'This Pass Code was revoked — enter a valid Pass Code from the cover letter or resume'
+        : 'Representation mode — enter your Pass Code (provided in the cover letter or resume) to unlock AutomatU and run live queries';
   return `<form class="passbar" data-passform="1"><div class="passlead">${lead}</div>` +
-    `<div class="kdrow"><label class="vh" for="passcode">Demo pass code</label>` +
+    `<div class="kdrow"><label class="vh" for="passcode">Pass Code</label>` +
     `<input id="passcode" name="code" autocomplete="off" placeholder="e.g. AU-7F4K-9M2P" required${P.busy ? ' disabled' : ''}>` +
-    `<button type="submit" class="kbtn"${P.busy ? ' disabled' : ''}>${P.busy ? 'Checking…' : 'Unlock live demo'}</button></div>` +
+    `<button type="submit" class="kbtn"${P.busy ? ' disabled' : ''}>${P.busy ? 'Unlocking…' : 'Unlock AutomatU'}</button></div>` +
     (P.err ? `<p class="said">${esc(P.err)}</p>` : '') + `</form>`;
 }
 
