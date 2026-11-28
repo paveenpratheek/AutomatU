@@ -196,6 +196,46 @@ def test_other_agents_reach_a_desks_agent_over_a2a_named_by_who_sent_it(env, mon
     assert asked["who"] == "desk-agent-notes-t" and asked["by"] == "The agent at the notes-t desk"
 
 
+def test_files_the_agent_puts_in_its_output_folder_go_back_over_a2a_as_bytes(env, monkeypatch, tmp_path):
+    """t-e892dec33a: what the agent puts in its desk's output folder while
+    answering goes back with its answer as file parts carrying the bytes;
+    what was there before stays, and a file over the size is named, not sent."""
+    c, work = env
+    from automatu import desk_agents
+    from automatu.serve import app
+    from workdesks import config, main_agent
+    choose(c, work)
+    out = tmp_path / "agents" / "portfolio-t" / "output"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "old.png").write_bytes(b"\x89PNG old")         # from an earlier message: not sent again
+    monkeypatch.setattr(desk_agents, "MAX_FILE", 1000)
+    monkeypatch.setenv("WORKDESKS_AUTOMATU_URL", "http://127.0.0.1:7790")
+
+    class Sync(httpx.BaseTransport):
+        def handle_request(self, request):
+            r = c.request(request.method, str(request.url).replace("http://127.0.0.1:7790", ""))
+            return httpx.Response(r.status_code, content=r.content, headers=r.headers)
+    monkeypatch.setattr(config, "HOSTED_TRANSPORT", Sync())
+    monkeypatch.setattr(main_agent, "TRANSPORT", httpx.ASGITransport(app=app))
+    card = c.get("/a2a/portfolio-t/.well-known/agent-card.json").json()
+    assert "image/png" in card["defaultOutputModes"], "the card offers files beside words"
+    assert f"copy them into {out}" in desk_agents.MANAGER.get("portfolio-t").instructions()
+
+    monkeypatch.setattr(main_agent, "CALLER", "desk-agent-notes-t")
+    r = asyncio.run(main_agent.ask_desk("Portfolio T", f"FILE 40 {out / 'main.png'}\nFILE 2000 {out / 'huge.png'}\n"
+                                        "SAY Sent main.png.", wait=20))
+    a = r.artifacts[0]
+    assert r.state == "completed" and a.text.startswith("Sent main.png.")
+    assert "Not sent: huge.png: over 0 MB" in a.text
+    assert [Path(f).name for f in a.files] == ["main.png"], "only what this message put there, within the size"
+    got = Path(a.files[0])
+    assert got.read_bytes()[:4] == b"\x89PNG" and len(got.read_bytes()) == 40
+    assert got.parent.parent.name == "received" and got != out / "main.png", "the bytes travelled; no link to the desk's folder"
+    v = c.get("/api/desk-agents", params={"canvas": "PortFolio T"}).json()
+    reply = [m for m in v["messages"] if m["kind"] == "reply"][-1]
+    assert reply["data"]["files"] == ["main.png"] and reply["data"]["left_out"] == ["huge.png: over 0 MB"]
+
+
 def test_a_chain_of_agents_asking_agents_stops_before_it_comes_back_or_runs_long(env):
     from automatu.desk_agents import MANAGER, Item
     c, work = env

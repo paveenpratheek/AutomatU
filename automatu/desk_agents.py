@@ -54,6 +54,10 @@ KEY = "chat"            # the one piece of work a desk's agent has: its chat
 SHOWN = 120             # the chat's newest messages sent to the page
 PORT = int(os.environ.get("AUTOMATU_PORT", "7790"))
 MCP_ALLOWED = ["knowledgedesk", "notex", "automatu", "desks", "gitx"]   # the desk's own servers: never asked
+MAX_FILE = 15 * 1024 * 1024   # a file handed back with an answer, at most - as Work Desks sends one to a desk
+MAX_FILES = 10                # files handed back with one answer, at most
+OUTPUTS = ["text/plain", "image/png", "image/jpeg", "image/webp", "image/svg+xml", "application/pdf",
+           "application/octet-stream"]
 
 
 def missing() -> str:
@@ -182,6 +186,10 @@ class DeskAgent:
     def folder(self) -> Path:
         return home() / self.slug
 
+    def outbox(self) -> Path:
+        """Where the agent puts what it hands back with its answer (t-e892dec33a)."""
+        return self.folder() / "output"
+
     def instructions(self) -> str:
         d, r = self.desk, self.rec
         return "\n".join([
@@ -199,6 +207,9 @@ class DeskAgent:
             "closes AutomatU: start it in the background and do not wait for it to end.",
             "Some actions need the user's yes, asked in the chat. If one is refused, carry on without it and say plainly "
             "what you could not do.",
+            f"To hand files to the one who asked - images, PDFs, anything that is not words - copy them into {self.outbox()}: "
+            f"what you put there while answering a message goes back with your answer, up to {MAX_FILES} files of at most "
+            f"{MAX_FILE // (1024 * 1024)} MB each. Say in your answer which files you sent.",
         ])
 
     def _occupant(self):
@@ -320,8 +331,10 @@ class DeskAgent:
                 prefix = self._context(it.id) if sid != before else ""
                 head = "" if it.who == "user" else f"A message from {said_by(it.who)}, over A2A:\n"
                 self.state = "working"
+                seen = _snapshot(self.outbox())
                 t = await self.occupant.turn(KEY, prefix + head + it.text, on_event=self._event)
                 text = t.text.strip()
+                files, left_out = _handed(self.outbox(), seen)
                 if t.stop_reason == "cancelled":
                     mark(it.id, "stopped")
                     add(self.slug, "agent", "reply", text or "Stopped before it finished.", "stopped",
@@ -330,8 +343,9 @@ class DeskAgent:
                 else:
                     mark(it.id, "done")
                     add(self.slug, "agent", "reply", text or "(the agent said nothing)", "", {
-                        "for": it.id, "steps": it.steps, "refused": t.refused})
-                    result = {"state": "completed", "reply": text}
+                        "for": it.id, "steps": it.steps, "refused": t.refused,
+                        "files": [Path(f).name for f in files], "left_out": left_out})
+                    result = {"state": "completed", "reply": text, "files": files, "left_out": left_out}
             except Exception as e:
                 why = f"{type(e).__name__}: {e}"[:500]
                 mark(it.id, "failed")
@@ -372,6 +386,55 @@ class DeskAgent:
         return {"agent": self.rec["agent"], "model": self.rec["model"], "folder": self.rec["folder"],
                 "chosen_at": self.rec["chosen_at"], "state": self.state, "working_on": it.id if it else None,
                 "steps": list(it.steps) if it else [], "said": "".join(it.said) if it else ""}
+
+
+def _snapshot(folder: Path) -> dict[str, tuple[int, int]]:
+    """Each file in a desk's output folder, with its size and the time it was
+    last written - so what a message put there can be told apart."""
+    out = {}
+    if folder.is_dir():
+        for f in folder.rglob("*"):
+            try:
+                if f.is_file():
+                    st = f.stat()
+                    out[str(f)] = (st.st_size, st.st_mtime_ns)
+            except OSError:
+                continue
+    return out
+
+
+def _handed(folder: Path, seen: dict) -> tuple[list[str], list[str]]:
+    """The files the agent put in its output folder during one message, new
+    or changed, oldest first: those it hands back, and what is left out -
+    over the size or the count - each said with why (t-e892dec33a)."""
+    now = _snapshot(folder)
+    fresh = sorted((f for f, v in now.items() if seen.get(f) != v), key=lambda f: now[f][1])
+    files, left_out = [], []
+    for f in fresh:
+        if now[f][0] > MAX_FILE:
+            left_out.append(f"{Path(f).name}: over {MAX_FILE // (1024 * 1024)} MB")
+        elif len(files) >= MAX_FILES:
+            left_out.append(f"{Path(f).name}: over {MAX_FILES} files")
+        else:
+            files.append(f)
+    return files, left_out
+
+
+def _file_parts(files: list[str]) -> list:
+    """Each file as an A2A file part carrying its bytes, so it reaches an asker
+    on another machine too - a file:/// link would not."""
+    import mimetypes
+
+    from a2a.types import Part
+    parts = []
+    for f in files:
+        p = Path(f)
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            continue
+        parts.append(Part(raw=raw, filename=p.name, media_type=mimetypes.guess_type(p.name)[0] or "application/octet-stream"))
+    return parts
 
 
 def _settle(it: Item, result: dict) -> None:
@@ -634,8 +697,12 @@ def _a2a_app(m: Manager, slug: str):
                         f"The agent at the {desk.name} desk is waiting on the user's yes in AutomatU's chat."))
             r = fut.result()
             if r.get("state") == "completed":
-                if r.get("reply"):
-                    await u.add_artifact([new_text_part(r["reply"])], name="reply")
+                words = r.get("reply") or ""
+                if r.get("left_out"):
+                    words += ("\n\n" if words else "") + "Not sent: " + "; ".join(r["left_out"]) + "."
+                parts = ([new_text_part(words)] if words else []) + _file_parts(r.get("files") or [])
+                if parts:
+                    await u.add_artifact(parts, name="reply")
                 await u.complete()
             else:
                 await u.failed(msg(f"The agent at the {desk.name} desk could not do it: {r.get('error') or 'no reason given'}"))
@@ -648,10 +715,12 @@ def _a2a_app(m: Manager, slug: str):
 
     card = a2a_desk.card(desk, f"The agent AutomatU keeps at the {desk.name} desk: {a.desk.get('role') or ''}".strip(),
                          [AgentSkill(id="work", name="Work", tags=["desk"], description=(
-                             f"Give the agent at the {desk.name} desk work in words; it answers in words, and what "
-                             "needs the user's yes is asked of the user in AutomatU."),
-                             examples=[f"Start the {desk.name} project's site on localhost:8080."])],
-                         inputs=["text/plain"], outputs=["text/plain"], streaming=True)
+                             f"Give the agent at the {desk.name} desk work in words; it answers in words, with any files "
+                             "it hands over - images, PDFs - as file parts carrying their bytes, and what needs the "
+                             "user's yes is asked of the user in AutomatU."),
+                             examples=[f"Start the {desk.name} project's site on localhost:8080.",
+                                       f"Send me the {desk.name} project's UI design images."])],
+                         inputs=["text/plain"], outputs=OUTPUTS, streaming=True)
     card.provider.organization = "AutomatU"
     use_db_tasks = (os.environ.get("AUTOMATU_A2A_DB_TASKS") or "").strip().lower() in ("1", "true", "yes")
     task_store = a2a_desk.database_task_store() if use_db_tasks else None

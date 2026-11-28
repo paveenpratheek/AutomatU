@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from pathlib import Path
 
 from acp import PROTOCOL_VERSION, run_agent
 from acp.schema import (AgentCapabilities, AgentMessageChunk, AllowedOutcome, Implementation, InitializeResponse,
@@ -76,6 +77,11 @@ class Fake:
                     await self.say(session_id, "refused")
             elif cmd == "ECHO":
                 await self.say(session_id, text)
+            elif cmd == "FILE":                   # FILE <bytes> <path>: put a file where the agent hands files back
+                n, _, where = arg.partition(" ")
+                p = Path(where)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"\x89PNG" + b"\x00" * (int(n) - 4))
             elif cmd == "WHERE":
                 await self.say(session_id, f"in {self.loaded.get(session_id)} as {session_id}")
             elif cmd == "SLOW":
