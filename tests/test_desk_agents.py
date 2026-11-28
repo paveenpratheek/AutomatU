@@ -219,7 +219,8 @@ def test_files_the_agent_puts_in_its_output_folder_go_back_over_a2a_as_bytes(env
     monkeypatch.setattr(main_agent, "TRANSPORT", httpx.ASGITransport(app=app))
     card = c.get("/a2a/portfolio-t/.well-known/agent-card.json").json()
     assert "image/png" in card["defaultOutputModes"], "the card offers files beside words"
-    assert f"copy them into {out}" in desk_agents.MANAGER.get("portfolio-t").instructions()
+    told = desk_agents.MANAGER.get("portfolio-t").instructions()
+    assert f"goes in {out}" in told and "[file:<ref>]" in told and "never search the disk" in told
 
     monkeypatch.setattr(main_agent, "CALLER", "desk-agent-notes-t")
     r = asyncio.run(main_agent.ask_desk("Portfolio T", f"FILE 40 {out / 'main.png'}\nFILE 2000 {out / 'huge.png'}\n"
@@ -234,6 +235,65 @@ def test_files_the_agent_puts_in_its_output_folder_go_back_over_a2a_as_bytes(env
     v = c.get("/api/desk-agents", params={"canvas": "PortFolio T"}).json()
     reply = [m for m in v["messages"] if m["kind"] == "reply"][-1]
     assert reply["data"]["files"] == ["main.png"] and reply["data"]["left_out"] == ["huge.png: over 0 MB"]
+
+
+def test_a_canvas_file_the_agent_cites_by_its_ref_goes_back_as_bytes_only_from_the_desks_own_canvases(env, monkeypatch):
+    """t-434a6ce14f: the agent cites [file:<ref>]; AutomatU fetches that file from
+    NoteX by its ids only and attaches it, if it is on one of the desk's own
+    canvases (Main: PortFolio T, Attached: AutomatU). Every A2A message says so
+    (t-5515235441)."""
+    c, work = env
+    from automatu.serve import app
+    from automatu.sources import canvas
+    from workdesks import config, main_agent
+    choose(c, work)
+    PNG = b"\x89PNG\r\n\x1a\n the design"
+    fetched = []
+
+    def canvas_file(ref):
+        fetched.append(ref)
+        known = {"cv-0123456789ab/f-main": {"canvas": "AutomatU", "name": "AutomatU design - Main.png", "mime": "image/png",
+                                            "size": len(PNG), "data": __import__("base64").b64encode(PNG).decode()},
+                 "cv-999999999999/f-other": {"canvas": "Resume", "name": "cv.pdf", "mime": "application/pdf", "size": 3, "data": "eHl6"}}
+        if ref not in known:
+            raise RuntimeError("Resume has no file f-gone now")
+        return known[ref]
+    monkeypatch.setattr(canvas, "canvas_file", canvas_file)
+    monkeypatch.setenv("WORKDESKS_AUTOMATU_URL", "http://127.0.0.1:7790")
+
+    class Sync(httpx.BaseTransport):
+        def handle_request(self, request):
+            r = c.request(request.method, str(request.url).replace("http://127.0.0.1:7790", ""))
+            return httpx.Response(r.status_code, content=r.content, headers=r.headers)
+    monkeypatch.setattr(config, "HOSTED_TRANSPORT", Sync())
+    monkeypatch.setattr(main_agent, "TRANSPORT", httpx.ASGITransport(app=app))
+    monkeypatch.setattr(main_agent, "CALLER", "desk-agent-notes-t")
+    r = asyncio.run(main_agent.ask_desk("Portfolio T", "ECHO\nSAY The main page [file:cv-0123456789ab/f-main], again "
+                                        "[file:cv-0123456789ab/f-main], a resume [file:cv-999999999999/f-other], "
+                                        "and [file:cv-0123456789ab/f-gone].", wait=20))
+    a = r.artifacts[0]
+    assert r.state == "completed"
+    assert "cite the file's ref as [file:<ref>]" in a.text, "the message itself says how files go back"
+    assert fetched == ["cv-0123456789ab/f-main", "cv-999999999999/f-other", "cv-0123456789ab/f-gone"], "each ref once, by its ids"
+    assert [Path(f).name for f in a.files] == ["AutomatU design - Main.png"]
+    assert Path(a.files[0]).read_bytes() == PNG, "the bytes NoteX gave for that ref"
+    assert "cv.pdf: on Resume, not one of this desk's canvases" in a.text
+    assert "cv-0123456789ab/f-gone: Resume has no file f-gone now" in a.text
+
+
+def test_a_box_answer_lists_its_files_with_their_refs_and_keeps_its_words(monkeypatch):
+    """t-9be31d1f93: the files on a box, each with the ref NoteX gives it."""
+    from automatu import canvases, context
+    script = ('<Canvas name="R"><Totem id="tm-d" name="Design"><Area name="Main"><Text>The main page.</Text>'
+              '<File path="AutomatU design - Main.png" ref="cv-0123456789ab/f-1a2b"/></Area></Totem></Canvas>')
+    monkeypatch.setattr(canvases, "is_added", lambda n: n == "R")
+    monkeypatch.setattr(context, "read_canvas_script", lambda n: script)
+    monkeypatch.setattr(context, "all_bindings", lambda: [])
+    monkeypatch.setattr(context, "_related", lambda c, a: [])
+    b = context.box_context("Main", "R", words_only=True)
+    assert [(f.name, f.ref) for f in b.files] == [("AutomatU design - Main.png", "cv-0123456789ab/f-1a2b")]
+    assert "cv-0123456789ab" not in b.words, "the words, and so their embeddings, are as they were"
+    assert "[file:<ref>]" in b.note
 
 
 def test_a_chain_of_agents_asking_agents_stops_before_it_comes_back_or_runs_long(env):
