@@ -38,7 +38,7 @@ def test_a_repository_is_named_by_its_folder_or_path(monkeypatch):
 def test_every_tool_of_the_mcp_server_only_reads_and_answers_in_a_typed_shape():
     from automatu.mcp_server import server
     tools = asyncio.run(server.list_tools())
-    assert sorted(t.name for t in tools) == ["agents", "box", "canvases", "find", "notices", "shelf", "since"]
+    assert sorted(t.name for t in tools) == ["agents", "box", "canvases", "find", "notices", "outline", "shelf", "since"]
     for t in tools:
         assert t.annotations.read_only_hint and not t.annotations.destructive_hint, t.name
         assert t.output_schema, f"{t.name} answers in a typed shape"
@@ -101,3 +101,81 @@ def test_a_decision_names_the_later_thought_that_superseded_it():
                 "t-old": T(id="t-old", links=[]), "t-other": T(id="t-other", links=None)}
     assert context._superseded(thoughts) == {"t-old": "t-new"}, "only supersedes counts, not refines"
     assert Decision(id="t-x", kind="decision", outcome="accepted", settled_in="abc1234", text="x").superseded_by is None
+
+
+# ------------------------------------------------------------- a canvas as a table of contents (t-ad3042d1cc)
+
+def _canvas(versions: str, notes_totem: str, notes: str = "x", v3: str | None = None) -> str:
+    v = "".join(f'<Area name="{n}"><Note name="n">{w}</Note></Area>' for n, w in versions)
+    if v3:
+        v += f'<Area name="V3"><Note name="n">{v3}</Note></Area>'
+    return (f'<Canvas name="R"><Totem id="tm-v" name="Versions">{v}</Totem>'
+            f'<Totem id="tm-n" name="{notes_totem}"><Area name="Loose"><Note name="n">{notes}</Note></Area></Totem></Canvas>')
+
+
+def _history(monkeypatch):
+    """A made-up canvas whose history is, oldest first: both totems added; V2
+    reworded; the notes totem renamed; V3 added. Newest first, as NoteX gives it."""
+    after = {
+        "T1": _canvas([("V1", "one"), ("V2", "two, first")], "Old notes"),
+        "T2": _canvas([("V1", "one"), ("V2", "two")], "Old notes"),
+        "T3": _canvas([("V1", "one"), ("V2", "two")], "Notes"),
+        "T4": _canvas([("V1", "one"), ("V2", "two")], "Notes", v3="three"),
+    }
+    commits = [
+        {"commit": "c4", "at": "T4", "who": "resume-agent", "added": [], "changed": ["Versions"], "deleted": [], "renamed": []},
+        {"commit": "c3", "at": "T3", "who": "claude", "added": [], "changed": [], "deleted": [], "renamed": [{"from": "Old notes", "to": "Notes"}]},
+        {"commit": "c2", "at": "T2", "who": "user", "added": [], "changed": ["Versions"], "deleted": [], "renamed": []},
+        {"commit": "c1", "at": "T1", "who": "user", "added": ["Versions", "Old notes"], "changed": [], "deleted": [], "renamed": []},
+    ]
+    reads = []
+    import automatu.canvases as canvases
+    monkeypatch.setattr(canvases, "is_added", lambda c: c == "R")
+    monkeypatch.setattr(context, "read_canvas_script", lambda c: after["T4"])
+    monkeypatch.setattr(context, "canvas_history", lambda c: {"history": {"on": True}, "commits": commits})
+    monkeypatch.setattr(context, "read_canvas_at", lambda c, when: reads.append(when) or {"script": after[when]})
+    monkeypatch.setattr(context, "_utc", lambda t: t)
+    context._dated.clear()
+    context._versions.clear()
+    return reads
+
+
+def test_the_outline_dates_each_box_by_the_write_that_last_changed_its_words(monkeypatch):
+    reads = _history(monkeypatch)
+    a = context.outline("R")
+    got = {b.name: (b.changed_at, b.changed_by, b.exact) for b in a.boxes}
+    assert got["V3"] == ("T4", "resume-agent", True), "added in the newest write"
+    assert got["V2"] == ("T2", "user", True), "reworded at T2; the write at T4 changed another box of its totem"
+    assert got["V1"] == ("T1", None, False), "unchanged since the history began: only that it has not changed since"
+    assert got["Loose"] == ("T1", None, False), "a renamed totem keeps its boxes' dates"
+    assert a.history is True and a.totems == ["Versions", "Notes"]
+    assert [b.hex for b in a.boxes] == ["h:R/tm-v/V1", "h:R/tm-v/V2", "h:R/tm-v/V3", "h:R/tm-n/Loose"]
+    assert all("words" not in b.model_dump() for b in a.boxes), "no words: a table of contents"
+    n = len(reads)
+    assert n <= 3, "only the versions just before a write that touched a box's totem are read"
+    context.outline("R")
+    assert len(reads) == n, "asked again before the canvas changes, nothing is read again"
+
+
+def test_a_canvas_without_history_is_outlined_without_dates(monkeypatch):
+    _history(monkeypatch)
+    monkeypatch.setattr(context, "canvas_history", lambda c: {"history": {"on": False}, "commits": []})
+    a = context.outline("R")
+    assert a.history is False and all(b.changed_at is None and not b.exact for b in a.boxes)
+    assert "no history" in a.note
+    with pytest.raises(ValueError, match="name a canvas"):
+        context.outline(" ")
+
+
+def test_a_box_read_for_its_words_only_leaves_out_its_code_and_keeps_its_citations(monkeypatch):
+    script = ('<Canvas name="R"><Totem id="tm-r1" name="Plan"><Area name="30. Agents"><Note name="Built">'
+              '- [x] placed at a desk (t-0123456789, 5f94581)</Note></Area></Totem></Canvas>')
+    import automatu.canvases as canvases
+    monkeypatch.setattr(canvases, "is_added", lambda c: c == "R")
+    monkeypatch.setattr(context, "read_canvas_script", lambda c: script)
+    monkeypatch.setattr(context, "all_bindings", lambda: [])
+    monkeypatch.setattr(context, "_related", lambda c, a: [])
+    monkeypatch.setattr(context, "_stack", lambda plans, s: pytest.fail("words only never reads the code under the box"))
+    b = context.box_context("30", "R", words_only=True)
+    assert b.stack == [] and b.decisions == [] and b.behind is None and "words_only" in b.note
+    assert "t-0123456789" in b.cites, "the ids its words name come with it"

@@ -10,10 +10,12 @@ These are plain functions; the MCP server (mcp_server.py) only wraps them.
 from __future__ import annotations
 
 from .binding import all_bindings, plan_totem
+import threading
+
 from .models import (AddedCanvas, AgentsAnswer, BoxContext, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
-                     RelatedBox, ShelfAnswer, ShelfBox, SinceAnswer, SinceRepo, SinceWrite, StackCommit, StackRegion,
-                     TimelineCommit)
-from .sources.canvas import read_canvas_script, sections, totem_ids
+                     OutlineAnswer, OutlineBox, RelatedBox, ShelfAnswer, ShelfBox, SinceAnswer, SinceRepo, SinceWrite, StackCommit,
+                     StackRegion, TimelineCommit)
+from .sources.canvas import canvas_history, read_canvas_at, read_canvas_script, sections, totem_ids
 
 MAX_STACK = 30      # regions listed under a box; the rest are counted
 MAX_DECISIONS = 20
@@ -136,10 +138,11 @@ def match_box(secs: list, box: str) -> object:
     raise ValueError(f"no box called {box!r}")
 
 
-def box_context(box: str, canvas: str | None = None) -> BoxContext:
+def box_context(box: str, canvas: str | None = None, words_only: bool = False) -> BoxContext:
     """Everything about one box: its words, the code stacked under it, its
     related boxes and why, the decisions its words and code carry, and
-    whether it is behind."""
+    whether it is behind. words_only leaves out the code, the decisions and
+    the notice, which are most of a plan box's answer (t-17598edada)."""
     if canvas:
         _in_automatu(canvas)
     canvases = [canvas] if canvas else _canvases()
@@ -162,11 +165,112 @@ def box_context(box: str, canvas: str | None = None) -> BoxContext:
         raise ValueError(f"{box!r} is on several canvases - name one: " + ", ".join(f"{c}: {s.address}" for c, _, s in found))
     c, script, s = found[0]
     plans = [b["repo"] for b in all_bindings() if b["canvas"] == c and plan_totem(b, script) in (None, s.totem)]
-    stack, more, decisions, behind = _stack(plans, s)
+    stack, more, decisions, behind = ([], 0, [], None) if words_only else _stack(plans, s)
     return BoxContext(canvas=c, address=s.address, name=s.name, words=s.words, built_by=list(s.ticks),
                       plans=plans, stack=stack, stack_more=more, related=_related(c, s.address), decisions=decisions,
-                      behind=behind, hex=hex_of(c, script, s), maps=maps_of(c),
-                      note="Read-only: AutomatU never writes the canvas; change a box through NoteX yourself.")
+                      behind=behind, hex=hex_of(c, script, s), maps=maps_of(c), cites=list(s.cites),
+                      note="Read-only: AutomatU never writes the canvas; change a box through NoteX yourself."
+                           + (" Words only: ask again without words_only for the code under it, its decisions and its notice."
+                              if words_only else ""))
+
+
+# ------------------------------------------------------------- a canvas as a table of contents
+
+_lock = threading.Lock()
+_versions: dict[tuple[str, str], dict] = {}   # (canvas, history commit) -> {box key: words}, as it stood after that write
+_dated: dict[tuple[str, str], dict] = {}      # (canvas, its newest history commit) -> {box key: (at, who, exact)}
+MAX_VERSIONS = 400
+
+
+def _key(s) -> tuple:
+    """A box within its totem: its address after the totem, so a renamed totem
+    keeps its boxes."""
+    rest = s.address.split(" > ", 1)[1] if " > " in s.address else s.name
+    return (s.totem, rest)
+
+
+def _boxes_at(canvas: str, commit: dict) -> dict:
+    k = (canvas, commit.get("commit") or commit["at"])
+    with _lock:
+        got = _versions.get(k)
+    if got is None:
+        got = {_key(s): s.words for s in sections(read_canvas_at(canvas, commit["at"])["script"])}
+        with _lock:
+            if len(_versions) >= MAX_VERSIONS:
+                _versions.clear()
+            _versions[k] = got
+    return got
+
+
+def box_dates(canvas: str, secs: list) -> tuple[bool, dict]:
+    """When each box's words last changed, and by whom, from the canvas's
+    history (t-ad3042d1cc): whether a history is kept, and box key -> (at,
+    who, exact). Walking back from the newest write, only the versions that
+    touched a box's totem are read; the first write after which the box no
+    longer reads as it does now is its last change. A box unchanged since
+    the history began carries the history's first write, not exact."""
+    commits = canvas_history(canvas).get("commits") or []
+    if not commits:
+        return False, {}
+    k = (canvas, commits[0].get("commit") or commits[0]["at"])
+    with _lock:
+        if k in _dated:
+            return True, _dated[k]
+    now = {_key(s): s.words for s in secs}
+    alias = {t: t for t, _ in now}            # a totem's name now -> its name at this point in the history
+    dates: dict = {}
+    for i, c in enumerate(commits):           # newest first
+        pending = [b for b in now if b not in dates]
+        if not pending:
+            break
+        named = {r.get("to"): r.get("from") for r in c.get("renamed") or []}
+        touched = set(c.get("added") or []) | set(c.get("changed") or []) | set(named)
+        added = set(c.get("added") or [])
+        hit = [b for b in pending if alias.get(b[0]) in touched]
+        before = _boxes_at(canvas, commits[i + 1]) if hit and i + 1 < len(commits) else None
+        for b in hit:
+            then = alias[b[0]]
+            if then in added:
+                # The box came with its totem here - unless this is the history's first write, which may
+                # only be the canvas as it stood when its history was switched on.
+                exact = i + 1 < len(commits)
+                dates[b] = (c["at"], c.get("who") if exact else None, exact)
+                continue
+            was = before.get((named.get(then, then), b[1])) if before is not None else None
+            if was is None or was != now[b]:
+                # Who wrote it is said only when this write is known to have changed it.
+                dates[b] = (c["at"], c.get("who") if before is not None else None, before is not None)
+        for t, n in alias.items():            # going further back, a renamed totem had its old name
+            if n in named:
+                alias[t] = named[n]
+    first = commits[-1]
+    for b in now:
+        dates.setdefault(b, (first["at"], None, False))
+    with _lock:
+        _dated[k] = dates
+    return True, dates
+
+
+def outline(canvas: str) -> OutlineAnswer:
+    """A canvas as a table of contents (t-ad3042d1cc): every box by its
+    address and hex, with when its words last changed - no words, so it stays
+    small however large the canvas is. Open the box wanted with box."""
+    if not canvas or not canvas.strip():
+        raise ValueError("name a canvas")
+    _in_automatu(canvas)
+    script = read_canvas_script(canvas)
+    secs = sections(script)
+    ids = {name: tid for tid, name in totem_ids(script).items()}
+    kept, dates = box_dates(canvas, secs)
+    boxes = []
+    for s in secs:
+        at, who, exact = dates.get(_key(s), (None, None, False))
+        boxes.append(OutlineBox(name=s.name, address=s.address, hex=hex_of(canvas, script, s, ids).ref,
+                                changed_at=_utc(at) if at else None, changed_by=who, exact=exact))
+    totems = list(dict.fromkeys([*ids, *(s.totem for s in secs if s.totem)]))
+    return OutlineAnswer(canvas=canvas, history=kept, totems=totems, boxes=boxes,
+                         note="Open a box with box(name or address, canvas, words_only=True). For 'current' or 'latest', "
+                              "go by changed_at" + ("." if kept else "; this canvas keeps no history, so there are no dates."))
 
 
 def shelf(canvas: str) -> ShelfAnswer:
