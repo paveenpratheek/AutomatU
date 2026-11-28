@@ -12,7 +12,7 @@ from __future__ import annotations
 from .binding import all_bindings, plan_totem
 import threading
 
-from .models import (AddedCanvas, AgentsAnswer, BoxContext, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
+from .models import (AddedCanvas, AgentsAnswer, BoxContext, BoxFile, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
                      OutlineAnswer, OutlineBox, RelatedBox, ShelfAnswer, ShelfBox, SinceAnswer, SinceRepo, SinceWrite, StackCommit,
                      StackRegion, TimelineCommit)
 from .sources.canvas import canvas_history, read_canvas_at, read_canvas_script, sections, totem_ids
@@ -169,7 +169,10 @@ def box_context(box: str, canvas: str | None = None, words_only: bool = False) -
     return BoxContext(canvas=c, address=s.address, name=s.name, words=s.words, built_by=list(s.ticks),
                       plans=plans, stack=stack, stack_more=more, related=_related(c, s.address), decisions=decisions,
                       behind=behind, hex=hex_of(c, script, s), maps=maps_of(c), cites=list(s.cites),
+                      files=[BoxFile(**f) for f in s.files],
                       note="Read-only: AutomatU never writes the canvas; change a box through NoteX yourself."
+                           + (" To hand one of its files over, cite its ref as [file:<ref>]; look at it first with NoteX's notex_file."
+                              if s.files else "")
                            + (" Words only: ask again without words_only for the code under it, its decisions and its notice."
                               if words_only else ""))
 

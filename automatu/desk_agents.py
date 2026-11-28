@@ -207,9 +207,13 @@ class DeskAgent:
             "closes AutomatU: start it in the background and do not wait for it to end.",
             "Some actions need the user's yes, asked in the chat. If one is refused, carry on without it and say plainly "
             "what you could not do.",
-            f"To hand files to the one who asked - images, PDFs, anything that is not words - copy them into {self.outbox()}: "
-            f"what you put there while answering a message goes back with your answer, up to {MAX_FILES} files of at most "
-            f"{MAX_FILE // (1024 * 1024)} MB each. Say in your answer which files you sent.",
+            "To hand the one who asked a file that is on a canvas - a picture, a PDF - cite it in your answer as "
+            "[file:<ref>]: AutomatU's box and NoteX's notex_read give each file's ref, and notex_file lets you look at it "
+            "first. AutomatU attaches what you cite, if it is on this desk's canvases; never search the disk or copy "
+            "canvas files for this.",
+            f"A file you make yourself, such as a chart, goes in {self.outbox()}: what you put there while answering a "
+            f"message goes back with your answer. Up to {MAX_FILES} files in all, of at most {MAX_FILE // (1024 * 1024)} MB "
+            "each. Say in your answer which files you sent.",
         ])
 
     def _occupant(self):
@@ -329,12 +333,17 @@ class DeskAgent:
                 before = self.occupant.session_of(KEY)
                 sid = await self.occupant.open(KEY)
                 prefix = self._context(it.id) if sid != before else ""
-                head = "" if it.who == "user" else f"A message from {said_by(it.who)}, over A2A:\n"
+                # Said with every message, not only when the session starts (t-5515235441).
+                head = "" if it.who == "user" else (
+                    f"A message from {said_by(it.who)}, over A2A. To hand it a file that is on a canvas, cite the file's "
+                    f"ref as [file:<ref>] - box and notex_read give each file's ref; a file you make goes in {self.outbox()}:\n")
                 self.state = "working"
                 seen = _snapshot(self.outbox())
                 t = await self.occupant.turn(KEY, prefix + head + it.text, on_event=self._event)
                 text = t.text.strip()
                 files, left_out = _handed(self.outbox(), seen)
+                cited, not_cited = await asyncio.to_thread(_cited_files, text, self.desk, MAX_FILES - len(files))
+                left_out += not_cited
                 if t.stop_reason == "cancelled":
                     mark(it.id, "stopped")
                     add(self.slug, "agent", "reply", text or "Stopped before it finished.", "stopped",
@@ -344,8 +353,8 @@ class DeskAgent:
                     mark(it.id, "done")
                     add(self.slug, "agent", "reply", text or "(the agent said nothing)", "", {
                         "for": it.id, "steps": it.steps, "refused": t.refused,
-                        "files": [Path(f).name for f in files], "left_out": left_out})
-                    result = {"state": "completed", "reply": text, "files": files, "left_out": left_out}
+                        "files": [Path(f).name for f in files] + [c["name"] for c in cited], "left_out": left_out})
+                    result = {"state": "completed", "reply": text, "files": files, "cited": cited, "left_out": left_out}
             except Exception as e:
                 why = f"{type(e).__name__}: {e}"[:500]
                 mark(it.id, "failed")
@@ -418,6 +427,34 @@ def _handed(folder: Path, seen: dict) -> tuple[list[str], list[str]]:
         else:
             files.append(f)
     return files, left_out
+
+
+def _cited_files(text: str, desk: dict, room: int) -> tuple[list[dict], list[str]]:
+    """The canvas files the agent cited as [file:<ref>], in the order cited,
+    each fetched from NoteX by its ids only and handed over only if it is on
+    one of the desk's own canvases (t-434a6ce14f): [{name, mime, data}], and
+    what was cited but not sent, each with why."""
+    import base64
+
+    from .sources.canvas import CITED_FILE, canvas_file
+    mine = {desk.get("main_canvas"), *(desk.get("attached") or [])} - {None, ""}
+    got, left_out = [], []
+    for ref in dict.fromkeys(CITED_FILE.findall(text or "")):
+        try:
+            f = canvas_file(ref)
+        except (RuntimeError, ValueError) as e:
+            left_out.append(f"{ref}: {e}")
+            continue
+        if f.get("canvas") not in mine:
+            left_out.append(f"{f.get('name') or ref}: on {f.get('canvas')}, not one of this desk's canvases")
+        elif int(f.get("size") or 0) > MAX_FILE:
+            left_out.append(f"{f.get('name') or ref}: over {MAX_FILE // (1024 * 1024)} MB")
+        elif len(got) >= room:
+            left_out.append(f"{f.get('name') or ref}: over {MAX_FILES} files")
+        else:
+            got.append({"name": f.get("name") or ref.split("/")[-1], "mime": f.get("mime") or "application/octet-stream",
+                        "data": base64.b64decode(f.get("data") or "")})
+    return got, left_out
 
 
 def _file_parts(files: list[str]) -> list:
@@ -700,7 +737,9 @@ def _a2a_app(m: Manager, slug: str):
                 words = r.get("reply") or ""
                 if r.get("left_out"):
                     words += ("\n\n" if words else "") + "Not sent: " + "; ".join(r["left_out"]) + "."
-                parts = ([new_text_part(words)] if words else []) + _file_parts(r.get("files") or [])
+                from a2a.types import Part
+                parts = ([new_text_part(words)] if words else []) + _file_parts(r.get("files") or []) + [
+                    Part(raw=c["data"], filename=c["name"], media_type=c["mime"]) for c in r.get("cited") or []]
                 if parts:
                     await u.add_artifact(parts, name="reply")
                 await u.complete()

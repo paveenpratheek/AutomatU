@@ -28,6 +28,7 @@ class Section:
     words: str
     cites: list[str] = field(default_factory=list)
     ticks: list[str] = field(default_factory=list)  # commits named on its "[x]" lines: the box is built (t-5f4103c65a)
+    files: list[dict] = field(default_factory=list)  # {name, ref} of each file on it, as NoteX gives the ref (t-9be31d1f93)
 
 
 @dataclass
@@ -68,6 +69,26 @@ def read_canvas_at(name: str, when: str) -> dict:
 def totem_ids(script: str) -> dict[str, str]:
     """Each totem's lasting id and its name, as NoteX writes them."""
     return {t.attrs["id"]: t.attrs.get("name", "") for t in _all(parse_script(script), "Totem") if t.attrs.get("id")}
+
+
+FILE_REF = re.compile(r"^(cv-[0-9a-f]{12})/([A-Za-z0-9_.-]{1,80})$")
+CITED_FILE = re.compile(r"\[file:(cv-[0-9a-f]{12}/[A-Za-z0-9_.-]{1,80})\]")
+
+
+def _file_of(n) -> dict:
+    """A <File> as a box answer lists it: its file name and the ref NoteX gives it."""
+    path = n.attrs.get("path") or n.attrs.get("name") or ""
+    return {"name": re.split(r"[\\/]", path)[-1], "ref": n.attrs.get("ref") or ""}
+
+
+def canvas_file(ref: str) -> dict:
+    """The file a ref names, from NoteX, found by its ids only (t-434a6ce14f):
+    {ref, canvas, name, mime, size, isImage, data (base64)}. An unknown ref, or
+    one two canvases share, is NoteX's refusal, said as it said it."""
+    m = FILE_REF.match((ref or "").strip())
+    if not m:
+        raise ValueError(f"{ref!r} is not a file ref: <canvas id>/<file id>, as NoteX gives it")
+    return _notex_get("/api/files/" + m.group(1) + "/" + urllib.parse.quote(m.group(2), safe=""))
 
 
 def _notex_get(path: str) -> dict:
@@ -203,18 +224,21 @@ def sections(script: str) -> list[Section]:
                 walk(c, trail + [c.attrs.get("name", "") + " (sub-totem)"], totem)
             elif c.tag == "Area":
                 name = c.attrs.get("name", "")
-                own = [name]
+                own, files = [name], []
                 for k in c.children:
                     if k.tag in ("Note", "Text"):
                         own.append(_note_text(k))
                     elif k.tag == "File":
                         own.append(k.attrs.get("path") or k.attrs.get("name") or "")
+                        files.append(_file_of(k))
                     elif k.tag in ("Row", "Column"):
                         # Layout only: what a row inside a box holds is still the box's own.
                         own += [_note_text(g) for g in k.children if g.tag in ("Note", "Text")]
+                        files += [_file_of(g) for g in k.children if g.tag == "File"]
                 text = "\n".join(x for x in own if x)
                 words, cites = without_ids(text)
-                out.append(Section(address=" > ".join(trail + [name]), totem=totem, name=name, words=words, cites=cites, ticks=ticks_of(text)))
+                out.append(Section(address=" > ".join(trail + [name]), totem=totem, name=name, words=words, cites=cites,
+                                   ticks=ticks_of(text), files=[f for f in files if f["ref"]]))
                 walk(c, trail + [name], totem)
             else:
                 walk(c, trail, totem)  # Canvas, Row, Column: layout, not a place

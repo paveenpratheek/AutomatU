@@ -504,6 +504,13 @@ class MapRef(BaseModel):
     head: str
 
 
+class BoxFile(BaseModel):
+    """A file on a box: its name, and its ref - <canvas id>/<file id> - to look at it
+    with NoteX's notex_file, or to hand it over cited as [file:<ref>] (t-434a6ce14f)."""
+    name: str
+    ref: str
+
+
 class BoxContext(BaseModel):
     """Everything AutomatU knows about one box, read where it lives."""
     canvas: str
@@ -521,6 +528,7 @@ class BoxContext(BaseModel):
     hex: Hex | None = None
     maps: list[MapRef] = []
     cites: list[str] = []  # the thought ids and commits its words name, which the words are read without (t-17598edada)
+    files: list[BoxFile] = []  # the files on it, each with the ref to cite it by (t-9be31d1f93)
 
 
 class OutlineBox(BaseModel):
