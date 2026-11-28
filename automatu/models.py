@@ -520,6 +520,26 @@ class BoxContext(BaseModel):
     note: str
     hex: Hex | None = None
     maps: list[MapRef] = []
+    cites: list[str] = []  # the thought ids and commits its words name, which the words are read without (t-17598edada)
+
+
+class OutlineBox(BaseModel):
+    """One box of a canvas by its place and its date, without its words (t-ad3042d1cc)."""
+    name: str
+    address: str
+    hex: str            # the box's hex ref, to open it with box or cite it
+    changed_at: str | None  # when its words last changed; with exact false, only that they have not changed since then
+    changed_by: str | None
+    exact: bool = True  # false: unchanged since the canvas's history began, or no history is kept
+
+
+class OutlineAnswer(BaseModel):
+    """A canvas's boxes as a table of contents: open the one you need with box."""
+    canvas: str
+    history: bool       # whether NoteX keeps this canvas's history, which the dates come from
+    totems: list[str]
+    boxes: list[OutlineBox]
+    note: str
 
 
 class FoundBox(BaseModel):

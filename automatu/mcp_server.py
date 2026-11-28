@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from . import context
-from .models import AgentsAnswer, BoxContext, CanvasesAnswer, FindAnswer, NoticesAnswer, ShelfAnswer, SinceAnswer
+from .models import AgentsAnswer, BoxContext, CanvasesAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
 from .store import migrate
 
 
@@ -56,9 +56,10 @@ server = MCPServer(
     instructions=(
         "AutomatU arranges a project's plan (File Fabric canvases through NoteX), its code, commits and decisions "
         "(through GitX) and what changed in time, and tells which plan boxes the code has moved past. Ask it for "
-        "context before planning or changing a box: notices (what is behind), box (one box's words, code stacked "
-        "under it, related boxes, decisions), find (boxes about a subject), since (what changed since a time "
-        "or a map), shelf (every box of a canvas with its hex location, to cite), canvases (the canvases the user added - the only "
+        "context before planning or changing a box: outline (a canvas's boxes with when each last changed, no words - "
+        "start here to find a box, then open only that one), box (one box's words, code stacked "
+        "under it, related boxes, decisions; words_only for just its words), find (boxes about a subject), since (what changed since a time "
+        "or a map), shelf (every box of a canvas with everything under it - large), canvases (the canvases the user added - the only "
         "ones AutomatU answers about), agents (who answers for what). It only reads: write the canvas yourself through NoteX, and record "
         "decisions yourself through GitX."),
 )
@@ -75,11 +76,21 @@ def notices(repo: str | None = None, agent: str | None = None) -> NoticesAnswer:
 
 @server.tool(annotations=READ_ONLY)
 @said
-def box(box: str, canvas: str | None = None) -> BoxContext:
+def box(box: str, canvas: str | None = None, words_only: bool = False) -> BoxContext:
     """Everything about one plan box: its words, the commits that built it, the code regions stacked under it,
     its related boxes and why, the decisions its words and code carry, and its open notice if it is behind.
-    box: its address, its name, or a number such as "13"; canvas: only when the name is on several canvases."""
-    return context.box_context(box, canvas)
+    box: its address, its name, or a number such as "13"; canvas: only when the name is on several canvases.
+    words_only: just its words, the ids they cite and its related boxes - much smaller for a plan box."""
+    return context.box_context(box, canvas, words_only)
+
+
+@server.tool(annotations=READ_ONLY)
+@said
+def outline(canvas: str) -> OutlineAnswer:
+    """One canvas as a table of contents: every box's name, address and hex ref, with when its words last
+    changed and by whom - no words. Small however large the canvas is: read it first, pick the box by its
+    place or its date ('current', 'latest'), then open only that box with box(..., words_only=True)."""
+    return context.outline(canvas)
 
 
 @server.tool(annotations=READ_ONLY)

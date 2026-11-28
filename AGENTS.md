@@ -194,7 +194,7 @@ Settings: `AUTOMATU_DB_URL`, `OLLAMA_URL`, `AUTOMATU_EMBED_MODEL`, `GITX_DIR`,
 **Only the canvases the user adds are in AutomatU** (box 24, t-4fb5a8ff46): the
 Canvases button on the page lists NoteX's canvases to add or remove; the list
 is kept in the store (`added_canvas`, every change in `added_canvas_log`).
-The Main map, `find`, `box`, `shelf` and the MCP `canvases` tool cover exactly
+The Main map, `find`, `box`, `outline`, `shelf` and the MCP `canvases` tool cover exactly
 those, bound to a repository or not; Knowledge Desk indexes the same list.
 Binding adds its canvas, and a bound canvas stays while the binding does.
 
