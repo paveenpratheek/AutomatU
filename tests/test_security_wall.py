@@ -1,5 +1,5 @@
 """Tests for the pre-commit, pre-push, CI, and showcase security wall
-(t-98063763ac, t-32334b88e9).
+(t-98063763ac, t-32334b88e9, t-50716ff6ff).
 
 Synthetic leak strings are assembled dynamically at runtime so this test file
 itself never triggers `automatu check-secrets --all` when scanned as text.
@@ -39,7 +39,7 @@ def test_scan_text_catches_pass_codes_credentials_and_pii_while_allowing_safe_fi
     fake_user_path = "C:\\Users\\" + "realperson" + "\\secret.txt"
     fake_gh_tok = "ghp_" + ("A" * 38)
     fake_db = "postgresql://app:" + "RealProdPass99" + "@10.0.0.5:5432/prod"
-    fake_bearer = "Authorization: Bearer " + ("Z9x8Y7w6V5u4T3s2R1q0P9o8N7m6" )
+    fake_bearer = "Authorization: Bearer " + ("Z9x8Y7w6V5u4T3s2R1q0P9o8N7m6")
 
     dirty = "\n".join([
         f"pass={fake_pass}",
@@ -65,16 +65,28 @@ def test_scan_text_catches_pass_codes_credentials_and_pii_while_allowing_safe_fi
     assert "7P2Q" not in formatted
     assert "RealProdPass99" not in formatted
 
-    # Canonical placeholders and synthetic fixtures pass cleanly
+    # Spaced, hyphenated, and leading-zero Indian phone formats are also caught (t-50716ff6ff)
+    for variant in (
+        "91234" + " " + "56789",
+        "91234" + "-" + "56789",
+        "0" + "91234" + "56789",
+        "0" + "91234" + "-" + "56789",
+    ):
+        assert any(f.rule == "personal-phone" for f in scan_text(f"call {variant}", "phone.txt")), variant
+
+    # Canonical placeholders, synthetic fixtures, and git SSH clone URLs pass cleanly
     clean = "\n".join([
         "placeholder AU-XXXX-XXXX and hint AU-7F4K-****",
-        "thought t-9876543210 and int32 max 2147483647",
-        "synthetic someone@example.com and +91 98765 43210",
+        "thought t-9876543210 and int32 max 2147483647 and decimal 0.91234 56789",
+        "synthetic someone@example.com, +91 98765 43210, 98765 43210, 98765-43210, 09876543210",
+        "clone git@github.com:paveenpratheek/AutomatU.git or git@gitlab.com:org/repo.git",
         r"path C:\Users\me\data and /Users/runner/work",
         "postgresql://automatu:automatu@127.0.0.1:5433/automatu",
         "Authorization: Bearer YOUR_MAIN_AGENT_TOKEN",
     ])
     assert scan_text(clean, "clean.txt") == []
+    # Plain git@... email without trailing ':' is still flagged
+    assert any(f.rule == "personal-email" for f in scan_text("git" + "@personal-mail.io", "mail.txt"))
 
 
 def test_forbidden_secret_filenames_are_blocked():
@@ -93,7 +105,7 @@ def test_staged_and_commit_range_scans_catch_deleted_history_leaks_and_gitx_thou
     base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
 
     # 1. Staged dirty file is caught before commit, while unstaged scratch is ignored
-    (repo / "notes.txt").write_text("code=" + "AU-" + "5NZ3" + "-" + "MXLF\n", encoding="utf-8")
+    (repo / "notes.txt").write_text("code=" + "AU-" + "9K4M" + "-" + "7P2Q\n", encoding="utf-8")
     assert scan_repo(repo, mode="staged") == []
     _git(repo, "add", "notes.txt")
     staged_hits = scan_repo(repo, mode="staged")
@@ -119,10 +131,24 @@ def test_staged_and_commit_range_scans_catch_deleted_history_leaks_and_gitx_thou
     )
     assert any(h.rule == "personal-phone" for h in push_hits)
 
-    # 3. GitX thought JSON with a leaked pass code is caught too
+    # 3. Missing remote_sha locally (e.g., history rewrite or GitHub web edit) MUST NOT pass silently (t-50716ff6ff)!
+    unknown_remote_sha = "a" * 40
+    rewritten_hits = scan_repo(
+        repo,
+        mode="pre-push",
+        pre_push_lines=[f"refs/heads/main {head_sha} refs/heads/main {unknown_remote_sha}"],
+    )
+    assert any(h.rule == "personal-phone" for h in rewritten_hits)
+
+    # 4. Invalid explicit --range MUST fail closed (raise RuntimeError, CLI exits 1)
+    with pytest.raises(RuntimeError):
+        scan_repo(repo, mode="range", rev_range=f"{unknown_remote_sha}..HEAD")
+    assert cli_main(["check-secrets", "--repo", str(repo), "--range", f"{unknown_remote_sha}..HEAD"]) == 1
+
+    # 5. GitX thought JSON with a leaked pass code is caught too
     tdir = repo / ".gitx" / "context" / "thoughts"
     tdir.mkdir(parents=True)
-    (tdir / "t-123.json").write_text('{"text": "' + "AU-" + "4W28" + "-" + 'TC2V"}', encoding="utf-8")
+    (tdir / "t-123.json").write_text('{"text": "' + "AU-" + "6R3T" + "-" + '8V2W"}', encoding="utf-8")
     assert any(h.rule == "real-pass-code" for h in scan_repo(repo, mode="all"))
 
 
@@ -136,6 +162,16 @@ def test_install_hooks_and_cli_check_secrets_work_without_database(tmp_path: Pat
     assert (repo / ".git" / "hooks" / "pre-push").is_file()
 
     assert cli_main(["check-secrets", "--repo", str(repo), "--all"]) == 0
+
+    # Live pre-commit hook blocks a staged phone leak before any commit is created
+    (repo / "leak.txt").write_text("91234" + "-" + "56789\n", encoding="utf-8")
+    _git(repo, "add", "leak.txt")
+    blocked = subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "test: blocked by pre-commit"],
+        capture_output=True, text=True,
+    )
+    assert blocked.returncode != 0
+    assert "personal-phone" in blocked.stderr
 
     (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
     _git(repo, "add", "-f", ".env")

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   deploy-demo:
     name: Deploy Demo Showcase (Cloud Run)
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: ubuntu-latest
     environment: demo
 
@@ -56,6 +56,15 @@ jobs:
       - name: Set up Cloud SDK & Docker Registry Auth
         uses: google-github-actions/setup-gcloud@v2
 
+      - name: Record previous healthy Cloud Run revision for rollback
+        run: |
+          PREV_REV="$(gcloud run services describe automatu-web \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT}" \
+            --format="value(status.latestReadyRevisionName)")"
+          echo "PREV_REV=${PREV_REV}" >> "$GITHUB_ENV"
+          echo "Previous healthy revision: ${PREV_REV}"
+
       - name: Build and push container image to Artifact Registry
         run: |
           COMMIT_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
@@ -73,6 +82,7 @@ jobs:
             --region="${GCP_REGION}" \
             --project="${GCP_PROJECT}" \
             --quiet
+          echo "ROLLED_OUT=1" >> "$GITHUB_ENV"
 
       - name: Verify live Representation Mode zero-leak response
         run: |
@@ -85,3 +95,13 @@ jobs:
           assert data.get("representation") is True, f"expected representation skeleton, got {data!r}"
           print("Live Demo CD smoke check passed:", data.get("canvases"))
           PY
+
+      - name: Roll back automatu-web traffic on failed smoke check
+        if: ${{ failure() && env.ROLLED_OUT == '1' && env.PREV_REV != '' }}
+        run: |
+          echo "Smoke check failed — rolling back automatu-web to ${PREV_REV}"
+          gcloud run services update-traffic automatu-web \
+            --to-revisions="${PREV_REV}=100" \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT}" \
+            --quiet

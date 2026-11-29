@@ -1,11 +1,10 @@
-"""Pre-commit, pre-push, and CI secret and privacy wall (t-98063763ac,
-t-32334b88e9).
+"""Pre-commit, pre-push, and CI secret and privacy wall for Project AutomatU
+(t-98063763ac, t-8b879ccd7f, t-32334b88e9, t-50716ff6ff).
 
-Stops real AU-XXXX-XXXX demo pass codes, live credentials, personal email
-addresses, phone numbers, and private OS home paths before a commit enters local
-git history (`--staged`), before unpushed commits leave this PC (`--pre-push` /
-`--range`), and on every push and pull request in GitHub Actions (`--all`),
-using pure Python with zero external binaries (t-8b879ccd7f).
+Pure Python (standard library only, zero external binaries) so the exact same
+rules run on Windows Git Bash, macOS, and Linux GitHub Actions without needing
+Docker or Postgres. Kept in exact rule/hook parity with Project WorkDesk's
+knowledgedesk/security_wall.py.
 """
 from __future__ import annotations
 
@@ -17,8 +16,7 @@ import stat
 import subprocess
 import sys
 
-# Unambiguous 32-char pass alphabet used by automatu/passes.py; only literal
-# placeholder AU-XXXX-XXXX is permitted in code, canvases, thoughts, or commits (t-32334b88e9).
+# Real AU-XXXX-XXXX demo pass codes (excludes placeholder AU-XXXX-XXXX and masked AU-XXXX-****).
 REAL_PASS_RX = re.compile(
     r"\bAU-(?!XXXX-XXXX\b)[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}\b"
 )
@@ -37,7 +35,9 @@ _API_TOKEN_RX = re.compile(
 _BEARER_RX = re.compile(r"(?i)Authorization[\"']?\s*:\s*[\"']?Bearer\s+([A-Za-z0-9._~+/-]{24,})")
 _PG_URL_RX = re.compile(r"(?i)\bpostgresql(?:\+\w+)?://[^:/\s\"']+:([^@/\s\"']+)@")
 _EMAIL_RX = re.compile(r"\b([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
-_PHONE_RX = re.compile(r"(?:\+91[\s-]?\d{5}[\s-]?\d{5}|(?<![\w-])[6-9]\d{9}(?![\w-]))")
+# Matches +91 XXXXX XXXXX, 0XXXXXXXXXX, XXXXX XXXXX, XXXXX-XXXXX, and 10-digit Indian mobiles
+# while ignoring t-9876543210 thought ids, decimals, and longer numeric ids (t-50716ff6ff).
+_PHONE_RX = re.compile(r"(?<![\w.-])(?:\+91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\w-])")
 _WIN_USER_RX = re.compile(r"(?i)\b[A-Z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)([A-Za-z0-9][A-Za-z0-9._-]*)")
 _MAC_USER_RX = re.compile(r"(?<![A-Za-z0-9_])/Users/([A-Za-z0-9][A-Za-z0-9._-]*)")
 
@@ -63,7 +63,7 @@ _SAFE_EMAIL_DOMAINS = frozenset({
 _SAFE_PHONES = frozenset({"9876543210", "0000000000"})
 _SAFE_OS_USERS = frozenset({"me", "someone", "user", "example", "public", "default", "runner"})
 _SAFE_DB_PASSWORDS = frozenset({"automatu", "postgres", "test", "password", "pass"})
-_SAFE_BEARER_PREFIXES = ("your_", "test", "fake", "example", "dummy", "token_")
+_SAFE_BEARER_PREFIXES = ("your_", "test", "fake", "example", "dummy", "token_", "secret-mcp-tok")
 
 
 @dataclass(frozen=True)
@@ -98,8 +98,7 @@ def forbidden_path_reason(rel_path: str) -> str | None:
 def scan_text(text: str, where: str) -> list[Finding]:
     """Scans text line by line and returns redacted findings (never printing raw secrets)."""
     out: list[Finding] = []
-    has_gcp_sa = bool(_GCP_SA_RX.search(text) and '"private_key' in text)
-    if has_gcp_sa:
+    if _GCP_SA_RX.search(text) and '"private_key' in text:
         out.append(Finding(where, 1, "gcp-service-account-key", "contains a Google Cloud service-account JSON key"))
 
     for idx, line in enumerate(text.splitlines(), start=1):
@@ -124,7 +123,11 @@ def scan_text(text: str, where: str) -> list[Finding]:
                 out.append(Finding(where, idx, "db-password", f"database URL carries a non-placeholder password ({_mask(pw)})"))
 
         for m in _EMAIL_RX.finditer(line):
+            user = m.group(1).lower()
             domain = m.group(2).lower()
+            # Exempt SSH git clone URLs like git@github.com:owner/repo.git (t-50716ff6ff).
+            if user == "git" and m.end() < len(line) and line[m.end()] == ":":
+                continue
             if domain not in _SAFE_EMAIL_DOMAINS and not domain.endswith(".gserviceaccount.com"):
                 out.append(Finding(where, idx, "personal-email", f"non-fixture email address (*@{domain})"))
 
@@ -132,6 +135,8 @@ def scan_text(text: str, where: str) -> list[Finding]:
             digits = re.sub(r"\D", "", m.group(0))
             if digits.startswith("91") and len(digits) == 12:
                 digits = digits[2:]
+            elif digits.startswith("0") and len(digits) == 11:
+                digits = digits[1:]
             if digits not in _SAFE_PHONES:
                 out.append(Finding(where, idx, "personal-phone", f"phone number ({_mask(m.group(0))})"))
 
@@ -156,6 +161,7 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _scan_gitx_thoughts(repo: Path) -> list[Finding]:
+    """Scans .gitx thought records so leaked PII or pass codes never hide in decision files."""
     findings: list[Finding] = []
     gitx = repo / ".gitx"
     if not gitx.is_dir():
@@ -171,18 +177,21 @@ def _scan_gitx_thoughts(repo: Path) -> list[Finding]:
     return findings
 
 
-def _scan_commit_range(repo: Path, rev_spec: str) -> list[Finding]:
-    """Scans every commit message AND every added/modified file blob across rev_spec,
-    so a secret committed and deleted in a later commit is still caught before push."""
+def _has_commit(repo: Path, sha: str) -> bool:
+    return _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+
+
+def _scan_commit_shas(repo: Path, shas: list[str]) -> list[Finding]:
     findings: list[Finding] = []
-    revs = _git(repo, "rev-list", rev_spec)
-    if revs.returncode != 0:
-        return findings
-    for sha in [x.strip() for x in revs.stdout.splitlines() if x.strip()]:
+    for sha in shas:
         short = sha[:8]
-        msg = _git(repo, "log", "-1", "--format=%B", sha).stdout
-        findings.extend(scan_text(msg, f"commit:{short}:message"))
+        msg_proc = _git(repo, "log", "-1", "--format=%B", sha)
+        if msg_proc.returncode != 0:
+            raise RuntimeError(msg_proc.stderr.strip() or f"git log failed for {sha}")
+        findings.extend(scan_text(msg_proc.stdout, f"commit:{short}:message"))
         changed = _git(repo, "diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "--diff-filter=ACMR", sha)
+        if changed.returncode != 0:
+            raise RuntimeError(changed.stderr.strip() or f"git diff-tree failed for {sha}")
         for rel in [x.strip() for x in changed.stdout.splitlines() if x.strip()]:
             if why := forbidden_path_reason(rel):
                 findings.append(Finding(f"commit:{short}:{rel}", 0, "forbidden-file", why))
@@ -191,6 +200,15 @@ def _scan_commit_range(repo: Path, rev_spec: str) -> list[Finding]:
             if blob.returncode == 0 and "\x00" not in blob.stdout[:4096]:
                 findings.extend(scan_text(blob.stdout, f"commit:{short}:{rel}"))
     return findings
+
+
+def _scan_commit_range(repo: Path, rev_spec: str) -> list[Finding]:
+    """Scans every commit message AND every added/modified file blob across rev_spec.
+    Fails closed (raises RuntimeError) if rev_spec cannot be resolved (t-50716ff6ff)."""
+    revs = _git(repo, "rev-list", rev_spec)
+    if revs.returncode != 0:
+        raise RuntimeError(revs.stderr.strip() or f"git rev-list failed for {rev_spec!r}")
+    return _scan_commit_shas(repo, [x.strip() for x in revs.stdout.splitlines() if x.strip()])
 
 
 def scan_repo(
@@ -237,13 +255,18 @@ def scan_repo(
             if local_sha == zero:
                 continue
             scanned_any = True
-            spec = f"{remote_sha}..{local_sha}" if remote_sha != zero else f"{local_sha} --not --remotes"
-            if remote_sha == zero:
-                revs = _git(repo, "rev-list", local_sha, "--not", "--remotes")
-                for sha in [x.strip() for x in revs.stdout.splitlines() if x.strip()]:
-                    findings.extend(_scan_commit_range(repo, f"{sha}^!"))
+            if remote_sha != zero and _has_commit(repo, remote_sha):
+                findings.extend(_scan_commit_range(repo, f"{remote_sha}..{local_sha}"))
             else:
-                findings.extend(_scan_commit_range(repo, spec))
+                # New branch OR remote_sha missing locally (after rewrite / GitHub web edit):
+                # fail closed by scanning every commit not reachable from any remote ref (t-50716ff6ff).
+                revs = _git(repo, "rev-list", local_sha, "--not", "--remotes")
+                if revs.returncode != 0:
+                    raise RuntimeError(revs.stderr.strip() or f"git rev-list failed for {local_sha}")
+                shas = [x.strip() for x in revs.stdout.splitlines() if x.strip()]
+                if not shas and remote_sha != zero:
+                    shas = [local_sha]
+                findings.extend(_scan_commit_shas(repo, shas))
         if not scanned_any:
             upstream = _git(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
             if upstream.returncode == 0 and upstream.stdout.strip():
@@ -275,39 +298,27 @@ def scan_repo(
     raise ValueError(f"unknown scan mode {mode!r}")
 
 
-_PRE_COMMIT_SCRIPT = """#!/bin/sh
-# Installed by `automatu install-hooks` (t-98063763ac): blocks secrets, personal
-# contact info, private user paths, and real AU-XXXX-XXXX pass codes before commit.
+def _hook_script(flag: str, comment: str) -> str:
+    py_fallback = Path(sys.executable).resolve().as_posix()
+    return f"""#!/bin/sh
+# {comment}
 set -e
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 if [ -x "$REPO_ROOT/.venv/Scripts/python.exe" ]; then
   PY="$REPO_ROOT/.venv/Scripts/python.exe"
 elif [ -x "$REPO_ROOT/.venv/bin/python" ]; then
   PY="$REPO_ROOT/.venv/bin/python"
+elif [ -x "{py_fallback}" ]; then
+  PY="{py_fallback}"
 else
   PY="python"
 fi
-exec "$PY" -m automatu.cli check-secrets --repo "$REPO_ROOT" --staged
-"""
-
-_PRE_PUSH_SCRIPT = """#!/bin/sh
-# Installed by `automatu install-hooks` (t-98063763ac): scans every unpushed
-# commit blob, commit message, and .gitx thought before git push leaves this PC.
-set -e
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-if [ -x "$REPO_ROOT/.venv/Scripts/python.exe" ]; then
-  PY="$REPO_ROOT/.venv/Scripts/python.exe"
-elif [ -x "$REPO_ROOT/.venv/bin/python" ]; then
-  PY="$REPO_ROOT/.venv/bin/python"
-else
-  PY="python"
-fi
-exec "$PY" -m automatu.cli check-secrets --repo "$REPO_ROOT" --pre-push
+exec "$PY" -m automatu.cli check-secrets --repo "$REPO_ROOT" {flag}
 """
 
 
 def install_hooks(repo_dir: str | Path = ".") -> list[str]:
-    """Installs executable pre-commit and pre-push hooks in `<repo>/.git/hooks/`."""
+    """Installs local pre-commit and pre-push git hooks invoking `automatu check-secrets`."""
     repo = Path(repo_dir).resolve()
     git_dir_proc = _git(repo, "rev-parse", "--git-dir")
     if git_dir_proc.returncode != 0:
@@ -318,8 +329,17 @@ def install_hooks(repo_dir: str | Path = ".") -> list[str]:
     hooks_dir = git_dir / "hooks"
     hooks_dir.mkdir(parents=True, exist_ok=True)
 
+    pre_commit = _hook_script(
+        "--staged",
+        "Installed by automatu install-hooks (t-98063763ac): blocks secrets and PII before commit.",
+    )
+    pre_push = _hook_script(
+        "--pre-push",
+        "Installed by automatu install-hooks (t-98063763ac): scans unpushed commits before push.",
+    )
+
     written: list[str] = []
-    for name, content in (("pre-commit", _PRE_COMMIT_SCRIPT), ("pre-push", _PRE_PUSH_SCRIPT)):
+    for name, content in (("pre-commit", pre_commit), ("pre-push", pre_push)):
         hp = hooks_dir / name
         hp.write_text(content, encoding="utf-8", newline="\n")
         if os.name != "nt":

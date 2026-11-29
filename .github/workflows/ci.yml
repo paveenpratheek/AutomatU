@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v6
         with:
@@ -28,8 +30,22 @@ jobs:
       - name: Install
         run: pip install -e .
 
-      - name: Secret & Privacy Wall
-        run: python -m automatu.cli check-secrets --all
+      - name: Secret & Privacy Wall (HEAD + Push/PR Commit Range)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python -m automatu.cli check-secrets --all
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ] && [ -n "$PR_HEAD" ]; then
+            python -m automatu.cli check-secrets --range "${PR_BASE}..${PR_HEAD}"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            if git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              python -m automatu.cli check-secrets --range "${PUSH_BEFORE}..${HEAD_SHA}"
+            fi
+          fi
 
   python:
     runs-on: ubuntu-latest

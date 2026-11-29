@@ -742,7 +742,7 @@ def _a2a_app(m: Manager, slug: str):
                     Part(raw=c["data"], filename=c["name"], media_type=c["mime"]) for c in r.get("cited") or []]
                 if parts:
                     await u.add_artifact(parts, name="reply")
-                await u.complete()
+                await u.complete(msg(f"Done by the agent at the {desk.name} desk."))
             else:
                 await u.failed(msg(f"The agent at the {desk.name} desk could not do it: {r.get('error') or 'no reason given'}"))
 
