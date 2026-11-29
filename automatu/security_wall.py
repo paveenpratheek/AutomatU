@@ -125,7 +125,7 @@ def scan_text(text: str, where: str) -> list[Finding]:
 
         for m in _EMAIL_RX.finditer(line):
             domain = m.group(2).lower()
-            if domain not in _SAFE_EMAIL_DOMAINS:
+            if domain not in _SAFE_EMAIL_DOMAINS and not domain.endswith(".gserviceaccount.com"):
                 out.append(Finding(where, idx, "personal-email", f"non-fixture email address (*@{domain})"))
 
         for m in _PHONE_RX.finditer(line):
