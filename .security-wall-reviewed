@@ -3,8 +3,8 @@
 # One per line: <full commit sha> <rule> <path>. Each exempts only that rule in
 # that file of that commit; the same text anywhere else is still refused.
 
-# A real demo pass in the Pass Code input's hint text, found 29 Nov 2026. The
-# hint became AU-XXXX-XXXX in eb38c49; the pass itself is revoked on the cloud
-# showcase with automatu pass revoke, by its hint.
+# An example pass code in the Pass Code input's hint text, never issued as a
+# demo pass (no pass in the cloud database has its hint), so nothing leaked.
+# The hint became AU-XXXX-XXXX in eb38c49.
 bf67c5b0195b4c4d155c96ec0647f7ed66b4321a real-pass-code web/kd.js
 ccf61ff726095e209d7108b2df42f636b0fe00fd real-pass-code web/kd.js
