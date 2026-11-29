@@ -7,6 +7,11 @@ Scripted by the task's text, one command per line:
   TOOL <title>     report a tool call starting and finishing
   ASK <title>      ask permission (allow, always, deny); say "allowed <option>"
                    or "refused"
+  RUN <command>    ask to run a shell command, as Claude's Bash tool asks
+                   (kind execute, the command in its input); say "ran <command>"
+                   or "refused <command>"
+  a line from AutomatU's card ("[AutomatU: the user's own answer ...] ALLOWED: ...")
+                   is said back as "heard: <the rest>"
   WHERE            say the folder and the session it was opened or loaded with
   ECHO             say the whole prompt it was given
   SLOW <seconds>   wait, so a task can be stopped
@@ -59,7 +64,18 @@ class Fake:
             cmd, _, arg = line.strip().partition(" ")
             if session_id in self.cancelled:
                 return PromptResponse(stop_reason="cancelled")
-            if cmd == "SAY":
+            if line.startswith("[AutomatU: the user's own answer"):
+                await self.say(session_id, "heard: " + line.split("] ", 1)[-1])
+            elif cmd == "RUN":
+                r = await self.conn.request_permission(
+                    session_id, ToolCallUpdate(tool_call_id="call-" + uuid.uuid4().hex[:6], title=arg, kind="execute",
+                                               status="pending", raw_input={"command": arg, "description": "a command"},
+                                               field_meta={"claudeCode": {"toolName": "Bash"}}),
+                    [PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
+                     PermissionOption(option_id="deny", name="Deny", kind="reject_once")])
+                ok = isinstance(r.outcome, AllowedOutcome) and r.outcome.option_id != "deny"
+                await self.say(session_id, ("ran " if ok else "refused ") + arg + "\n")
+            elif cmd == "SAY":
                 await self.say(session_id, arg)
             elif cmd == "TOOL":
                 tid = "call-" + uuid.uuid4().hex[:6]
