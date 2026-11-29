@@ -778,10 +778,17 @@ def judge(command: str, folders: list[Path], cwd: Path | None, shells: tuple[str
 
 def shells_of(tool_call) -> tuple[str, ...]:
     """The shell a command call runs in: Claude names its tool, Bash or
-    PowerShell; agy, or anything else, is judged as both."""
+    PowerShell; agy, or anything else, is judged as both. Claude's ACP adapter
+    puts the tool's name in the request's `name` (its `_meta.claudeCode.toolName`
+    comes only with an MCP tool or a subagent's call) - found on the first live
+    try, 30 Nov, when every Bash read was judged as PowerShell too and asked."""
+    shells = {"bash": ("bash",), "powershell": ("powershell",)}
+    named = getattr(tool_call, "name", None) or ""
+    if isinstance(named, str) and named.lower() in shells:
+        return shells[named.lower()]
     meta = getattr(tool_call, "field_meta", None) or {}
     name = ((meta.get("claudeCode") or {}).get("toolName") if isinstance(meta, dict) else None) or ""
-    return {"bash": ("bash",), "powershell": ("powershell",)}.get(name.lower(), ("bash", "powershell"))
+    return shells.get(name.lower(), ("bash", "powershell"))
 
 
 def command_of(tool_call) -> str:

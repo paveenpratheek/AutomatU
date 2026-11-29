@@ -68,9 +68,10 @@ class Fake:
                 await self.say(session_id, "heard: " + line.split("] ", 1)[-1])
             elif cmd == "RUN":
                 r = await self.conn.request_permission(
+                    # the shape Claude's ACP adapter sends: the tool's name in `name`, no _meta for a built-in tool
                     session_id, ToolCallUpdate(tool_call_id="call-" + uuid.uuid4().hex[:6], title=arg, kind="execute",
-                                               status="pending", raw_input={"command": arg, "description": "a command"},
-                                               field_meta={"claudeCode": {"toolName": "Bash"}}),
+                                               status="pending", name="Bash",
+                                               raw_input={"command": arg, "description": "a command"}),
                     [PermissionOption(option_id="allow", name="Allow once", kind="allow_once"),
                      PermissionOption(option_id="deny", name="Deny", kind="reject_once")])
                 ok = isinstance(r.outcome, AllowedOutcome) and r.outcome.option_id != "deny"
