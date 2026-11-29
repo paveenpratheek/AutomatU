@@ -187,3 +187,33 @@ def test_showcase_scrubs_and_refuses_real_pass_codes():
 
     raw_problems = privacy_problems({"canvases": ["Plan"], "answers": {"canvases": {"note": leak_code}}})
     assert any("demo pass code" in p for p in raw_problems)
+
+
+def test_reviewed_history_exempts_only_the_named_commit_rule_and_file(tmp_path: Path):
+    repo = _init_temp_repo(tmp_path)
+    code = "AU-" + "Q" * 4 + "-" + "R" * 4  # built at run time, so this file holds no pass code
+    (repo / "page.js").write_text(f"hint = 'e.g. {code}'\n", encoding="utf-8")
+    _git(repo, "add", "page.js")
+    _git(repo, "commit", "-m", "feat: a page")
+    leaked = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    (repo / "page.js").write_text("hint = 'e.g. AU-XXXX-XXXX'\n", encoding="utf-8")
+    _git(repo, "commit", "-am", "fix: placeholder hint")
+    assert [f.rule for f in scan_repo(repo, mode="range", rev_range="HEAD")] == ["real-pass-code"]
+
+    # the owner revoked it: that rule, in that file, of that commit, is reviewed
+    (repo / ".security-wall-reviewed").write_text(
+        f"# pass revoked; only a history rewrite could remove it\n{leaked} real-pass-code page.js\n", encoding="utf-8")
+    assert scan_repo(repo, mode="range", rev_range="HEAD") == []
+
+    # the same code in any other commit or file is still refused
+    (repo / "other.js").write_text(f"x = '{code}'\n", encoding="utf-8")
+    _git(repo, "add", "other.js")
+    _git(repo, "commit", "-m", "feat: another page")
+    assert [(f.where.rsplit(":", 1)[-1], f.rule) for f in scan_repo(repo, mode="range", rev_range="HEAD")] == [
+        ("other.js", "real-pass-code")]
+
+    # a malformed line fails the scan instead of being skipped
+    (repo / ".security-wall-reviewed").write_text(f"{leaked[:8]} real-pass-code page.js\n", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        scan_repo(repo, mode="range", rev_range="HEAD")
