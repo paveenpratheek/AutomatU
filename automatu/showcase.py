@@ -35,8 +35,10 @@ _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PHONE = re.compile(r"(?:\+91[\s-]?\d{5}[\s-]?\d{5}|(?<![\w-])\d{10}(?![\w-]))")
 # A drive path such as E:\ter-manager\... or C:/Users/..., and home folders.
 _PRIVATE_PATH = re.compile(r"(?i)(?<![A-Za-z])[A-Z]:[\\/][^\s\"'<>|]*|/Users/[^/\s\"']+|~/\.(?:claude|gemini)[^\s\"']*")
+# Real demo pass codes must never appear in a showcase snapshot (t-32334b88e9, t-98063763ac).
+_REAL_PASS = re.compile(r"\bAU-(?!XXXX-XXXX\b)[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}\b")
 
-EMAIL_MARK, PHONE_MARK, PATH_MARK = "[email]", "[phone]", "[local path]"
+EMAIL_MARK, PHONE_MARK, PATH_MARK, PASS_MARK = "[email]", "[phone]", "[local path]", "AU-XXXX-XXXX"
 
 
 # ------------------------------------------------------------- keys
@@ -81,7 +83,7 @@ def privacy_problems(snapshot: dict) -> list[str]:
                 problems.append(f"{k}: an answer about a refused canvas")
         seen: set[str] = set()
         for at, s in _strings(body):
-            for what, rx in (("an email address", _EMAIL), ("a phone number", _PHONE), ("a private local path", _PRIVATE_PATH)):
+            for what, rx in (("an email address", _EMAIL), ("a phone number", _PHONE), ("a private local path", _PRIVATE_PATH), ("a demo pass code", _REAL_PASS)):
                 if what not in seen and rx.search(s):
                     seen.add(what)
                     problems.append(f"{k} at {at or '(top)'}: contains {what}")
@@ -108,6 +110,7 @@ class Scrubber:
     def text(self, s: str) -> str:
         for rx, name in self._folders:
             s = rx.sub(name.replace("\\", "\\\\"), s)
+        s = _REAL_PASS.sub(PASS_MARK, s)
         s = _EMAIL.sub(EMAIL_MARK, s)
         s = _PHONE.sub(PHONE_MARK, s)
         return _PRIVATE_PATH.sub(PATH_MARK, s)

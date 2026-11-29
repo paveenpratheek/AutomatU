@@ -36,11 +36,13 @@ def test_the_scrub_names_repositories_and_hides_paths_emails_and_phones():
         "repo": "E:/Work/Project R",
         "said": r"see e:\work\project r\app.py and E:\Work\Other\x.py, kept in C:\Users\me\data",
         "who": "me@example.com, +91 98765 43210, 9876543210",
+        "pass": "code " + "AU-" + "7F4K" + "-" + "9M2P and hint AU-7F4K-****",
         "ids": ["t-0123456789", "a1b2c3d4e5f6"],
     })
     assert got["repo"] == "Project R"
     assert got["said"] == f"see Project R\\app.py and Other\\x.py, kept in {PATH_MARK}"
     assert got["who"] == "[email], [phone], [phone]"
+    assert got["pass"] == "code AU-XXXX-XXXX and hint AU-7F4K-****"
     assert got["ids"] == ["t-0123456789", "a1b2c3d4e5f6"], "a thought id of ten digits is not a phone number"
     assert privacy_problems({"canvases": ["Plan"], "answers": {"x": got}}) == []
 

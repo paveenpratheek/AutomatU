@@ -105,7 +105,7 @@ export function repBannerHtml(P) {
   return `<form class="repbar-in" data-passform="1"><div class="rep-tx"><span class="rep-pill">Representation only</span> ${lead}` +
     (P.err ? ` <span class="rep-err">${esc(P.err)}</span>` : '') + `</div>` +
     `<div class="rep-act"><label class="vh" for="reppasscode">Pass Code</label>` +
-    `<input id="reppasscode" name="code" autocomplete="off" placeholder="Pass Code (e.g. AU-7F4K-9M2P)" required${P.busy ? ' disabled' : ''}>` +
+    `<input id="reppasscode" name="code" autocomplete="off" placeholder="Pass Code (e.g. AU-XXXX-XXXX)" required${P.busy ? ' disabled' : ''}>` +
     `<button type="submit" class="rep-btn"${P.busy ? ' disabled' : ''}>${P.busy ? 'Unlocking…' : 'Unlock AutomatU'}</button></div></form>`;
 }
 
@@ -124,7 +124,7 @@ export function passBarHtml(P) {
         : 'Representation mode — enter your Pass Code (provided in the cover letter or resume) to unlock AutomatU and run live queries';
   return `<form class="passbar" data-passform="1"><div class="passlead">${lead}</div>` +
     `<div class="kdrow"><label class="vh" for="passcode">Pass Code</label>` +
-    `<input id="passcode" name="code" autocomplete="off" placeholder="e.g. AU-7F4K-9M2P" required${P.busy ? ' disabled' : ''}>` +
+    `<input id="passcode" name="code" autocomplete="off" placeholder="e.g. AU-XXXX-XXXX" required${P.busy ? ' disabled' : ''}>` +
     `<button type="submit" class="kbtn"${P.busy ? ' disabled' : ''}>${P.busy ? 'Unlocking…' : 'Unlock AutomatU'}</button></div>` +
     (P.err ? `<p class="said">${esc(P.err)}</p>` : '') + `</form>`;
 }

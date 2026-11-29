@@ -197,6 +197,23 @@ def _pass(a) -> None:
         print(f"revoked {r['hint']} ({r['label']})")
 
 
+def _check_secrets(a) -> None:
+    from .security_wall import scan_repo
+    mode = "staged" if a.staged else ("pre-push" if a.pre_push else ("range" if a.rev_range else "all"))
+    findings = scan_repo(a.repo, mode=mode, rev_range=a.rev_range)
+    if findings:
+        lines = "\n  ".join(f.format() for f in findings[:25])
+        raise ValueError(f"security wall refused {len(findings)} finding(s):\n  {lines}")
+    print(f"security wall clean ({mode})")
+
+
+def _install_hooks(a) -> None:
+    from .security_wall import install_hooks
+    written = install_hooks(a.repo)
+    for w in written:
+        print(f"installed hook: {w}")
+
+
 def _mcp(a) -> None:
     # stdout is the protocol from here on: nothing else may print to it.
     from .mcp_server import run
@@ -252,9 +269,20 @@ def main(argv: list[str] | None = None) -> int:
     ps_r = ps_sub.add_parser("revoke", help="revoke a demo pass by its code or hint")
     ps_r.add_argument("code", help="the full pass code or its AU-XXXX-**** hint")
     ps_r.set_defaults(fn=_pass)
+    cs = sub.add_parser("check-secrets", help="scan for secrets, real pass codes, and personal info")
+    cs.add_argument("--repo", default=".", help="repository folder (default: current directory)")
+    cs_grp = cs.add_mutually_exclusive_group()
+    cs_grp.add_argument("--staged", action="store_true", help="scan staged git index changes and .gitx thoughts")
+    cs_grp.add_argument("--pre-push", action="store_true", help="scan unpushed commits from git pre-push stdin")
+    cs_grp.add_argument("--range", dest="rev_range", help="scan commits and blobs in a git revision range")
+    cs_grp.add_argument("--all", action="store_true", help="scan all tracked files, HEAD message, and .gitx thoughts")
+    cs.set_defaults(fn=_check_secrets)
+    ih = sub.add_parser("install-hooks", help="install pre-commit and pre-push security-wall git hooks")
+    ih.add_argument("--repo", default=".", help="repository folder (default: current directory)")
+    ih.set_defaults(fn=_install_hooks)
     a = p.parse_args(argv)
     try:
-        if a.fn is not _mcp:  # the MCP server reaches the store on its first question, so it starts without Docker
+        if a.fn not in (_mcp, _check_secrets, _install_hooks):  # the MCP server and git hooks run without Docker
             migrate()
         a.fn(a)
         return 0
