@@ -147,6 +147,18 @@ def test_a_command_from_a_shell_not_named_must_pass_as_both(places):
     assert not judge(f'cd "{w}" && find src -name x \\( -o \\)', [desk, work], desk)[0]
 
 
+def test_the_shell_is_read_from_the_tool_name_claudes_adapter_sends():
+    """30 Nov, live: Claude's ACP adapter names a built-in tool in the request's
+    name and sends no _meta for it, so a Bash read was judged as PowerShell too."""
+    from types import SimpleNamespace as NS
+
+    from automatu.shell_reads import shells_of
+    assert shells_of(NS(name="Bash", field_meta=None)) == ("bash",)
+    assert shells_of(NS(name="PowerShell", field_meta=None)) == ("powershell",)
+    assert shells_of(NS(name=None, field_meta={"claudeCode": {"toolName": "Bash"}})) == ("bash",)
+    assert shells_of(NS(name="run_command", field_meta=None)) == ("bash", "powershell"), "agy names no shell"
+
+
 def test_when_it_cannot_read_the_command_it_asks(places):
     for cmd in ["", "   ", 'cat "unclosed', "ls )", "x" * 5000, "ls && ", "| ls"]:
         assert not ok(cmd, places)[0], repr(cmd[:20])

@@ -404,7 +404,9 @@ def test_a_command_that_only_reads_inside_the_project_runs_with_no_card_and_the_
     (work / ".git").mkdir()
     choose(c, work, agent="claude")
     w = str(work)
-    reads = [f'cd "{w}" && grep -rn "def " . | head -40', f'cd "{w}" && ls -la && git log --oneline -5 2>&1']
+    p = work.resolve().as_posix()
+    gb = "/" + p[0].lower() + p[2:]        # as Claude's Bash on Windows writes it: /c/Users/... (30 Nov, live)
+    reads = [f'cd "{gb}" && grep -rn "def " . | head -40', f'cd "{w}" && ls -la && git log --oneline -5 2>&1']
     send(c, "\n".join("RUN " + r for r in reads))
     v = until(c, "PortFolio T", lambda v: any(m["kind"] == "reply" for m in v["messages"]))
     assert not [m for m in v["messages"] if m["kind"] == "ask"], "no card for a read"
