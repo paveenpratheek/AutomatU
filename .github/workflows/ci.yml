@@ -41,9 +41,14 @@ jobs:
           python -m automatu.cli check-secrets --all
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ] && [ -n "$PR_HEAD" ]; then
             python -m automatu.cli check-secrets --range "${PR_BASE}..${PR_HEAD}"
-          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            if git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
               python -m automatu.cli check-secrets --range "${PUSH_BEFORE}..${HEAD_SHA}"
+            else
+              # A new branch, or a force push whose old tip is gone (a history
+              # rewrite): scan the whole history rather than skip the range scan.
+              echo "No previous tip to scan from: scanning every commit."
+              python -m automatu.cli check-secrets --range "${HEAD_SHA}"
             fi
           fi
 

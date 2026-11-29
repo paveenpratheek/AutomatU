@@ -57,11 +57,13 @@ jobs:
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Record previous healthy Cloud Run revision for rollback
+        # The revision serving traffic, not the newest ready one: after a rolled-back
+        # deploy the newest ready revision is the broken one.
         run: |
           PREV_REV="$(gcloud run services describe automatu-web \
             --region="${GCP_REGION}" \
             --project="${GCP_PROJECT}" \
-            --format="value(status.latestReadyRevisionName)")"
+            --format="value(status.traffic[0].revisionName)")"
           echo "PREV_REV=${PREV_REV}" >> "$GITHUB_ENV"
           echo "Previous healthy revision: ${PREV_REV}"
 
@@ -83,6 +85,13 @@ jobs:
             --project="${GCP_PROJECT}" \
             --quiet
           echo "ROLLED_OUT=1" >> "$GITHUB_ENV"
+          # A rollback pins traffic to one revision; without this every later
+          # deploy would make a revision that serves nothing.
+          gcloud run services update-traffic automatu-web \
+            --to-latest \
+            --region="${GCP_REGION}" \
+            --project="${GCP_PROJECT}" \
+            --quiet
 
       - name: Verify live Representation Mode zero-leak response
         run: |
