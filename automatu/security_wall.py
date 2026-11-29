@@ -181,8 +181,37 @@ def _has_commit(repo: Path, sha: str) -> bool:
     return _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
+REVIEWED_FILE = ".security-wall-reviewed"
+
+
+def reviewed_history(repo: Path) -> set[tuple[str, str, str]]:
+    """Findings in old commits the owner has reviewed and dealt with outside git
+    (a leaked pass revoked, say), which only a history rewrite could remove.
+
+    One per line in REVIEWED_FILE: `<full 40-char sha> <rule> <path>`, # for
+    comments. Each exempts that one rule in that one file of that one commit:
+    the same text in any other commit, file or rule is still refused, and a
+    commit message or the files at HEAD are never exempt. A malformed line
+    fails the scan rather than being ignored.
+    """
+    f = repo / REVIEWED_FILE
+    out: set[tuple[str, str, str]] = set()
+    if not f.is_file():
+        return out
+    for raw in f.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split(None, 2)
+        if len(parts) != 3 or not re.fullmatch(r"[0-9a-f]{40}", parts[0]):
+            raise RuntimeError(f"{REVIEWED_FILE}: malformed line {raw!r} (want <full sha> <rule> <path>)")
+        out.add((parts[0], parts[1], parts[2].replace("\\", "/")))
+    return out
+
+
 def _scan_commit_shas(repo: Path, shas: list[str]) -> list[Finding]:
     findings: list[Finding] = []
+    reviewed = reviewed_history(repo)
     for sha in shas:
         short = sha[:8]
         msg_proc = _git(repo, "log", "-1", "--format=%B", sha)
@@ -198,7 +227,8 @@ def _scan_commit_shas(repo: Path, shas: list[str]) -> list[Finding]:
                 continue
             blob = _git(repo, "show", f"{sha}:{rel}")
             if blob.returncode == 0 and "\x00" not in blob.stdout[:4096]:
-                findings.extend(scan_text(blob.stdout, f"commit:{short}:{rel}"))
+                findings.extend(f for f in scan_text(blob.stdout, f"commit:{short}:{rel}")
+                                if (sha, f.rule, rel) not in reviewed)
     return findings
 
 
