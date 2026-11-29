@@ -58,6 +58,25 @@ test('the chat names who sent each message, shows the queue, the work in hand an
   assert.ok(i > 0 && f > i && h.lastIndexOf('textarea') > f, 'the field stays below what scrolls');
 });
 
+test('the agent\'s own ask for a yes is a card to answer, and commands that only read are listed as run unasked', () => {
+  const agent = { agent: 'claude', model: 'claude-opus-5-5', folder: 'E:\\Portfolio', state: 'idle', working_on: null, steps: [], said: '' };
+  const messages = [
+    { id: 1, at: '2026-11-14T11:58:00', who: 'main-agent', by: 'Your agent, through Work Desks', kind: 'message', text: 'Revoke the pass', state: 'waiting' },
+    { id: 2, at: '2026-11-14T11:58:10', who: 'agent', by: 'The agent', kind: 'reply', text: 'That changes live data.', state: '',
+      data: { steps: [], unasked: ['cd "E:\\Portfolio" && grep -rn pass .'], needs_yes: 'Revoke the demo pass' } },
+    { id: 3, at: '2026-11-14T11:58:10', who: 'agent', by: 'The agent', kind: 'ask', text: 'Revoke the demo pass', state: 'waiting', data: { kind: 'yes', for: 1 } },
+  ];
+  const h = agentsHtml({ canvas: 'PortFolio', data: { canvas: 'PortFolio', desk: DESK, agent, messages, models: MODELS } }, NOW);
+  assert.match(h, /The agent asks for your yes before it does this: <b>Revoke the demo pass<\/b>/);
+  assert.match(h, /a message from another agent is never your yes.*data-agent-answer="3" data-allow="1">Allow.*data-allow="0">Refuse/s);
+  assert.match(h, /Revoke the pass<\/div><div class="tk-st"><span class="tk-chip live">waiting on your yes/);
+  assert.match(h, /1 command run without asking: they only read inside the project<\/summary>.*grep -rn pass \./s);
+  const done = agentsHtml({ canvas: 'PortFolio', data: { canvas: 'PortFolio', desk: DESK, agent, models: MODELS,
+    messages: [{ ...messages[2], state: 'allowed' }] } }, NOW);
+  assert.match(done, /<div class="mt">Allowed<\/div>/);
+  assert.doesNotMatch(done, /data-agent-answer/);
+});
+
 test('a day is today or a date', () => {
   assert.equal(dayOf('2026-11-14T09:48:00', NOW), 'today');
   assert.equal(dayOf('2026-11-13 10:00:00+00:00', NOW), '13 Nov');

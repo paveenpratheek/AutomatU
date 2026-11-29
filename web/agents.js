@@ -69,7 +69,11 @@ function lineHtml(m, ag, now, wide = false) {
   if (m.kind === 'note') return `<div class="tk-m note${m.state === 'failed' ? ' bad' : ''}">${esc(m.text)}</div>`;
   if (m.kind === 'ask') {
     const wait = m.state === 'waiting';
-    return `<div class="tk-m ask${wait ? ' live' : ''}">${head}<div>The agent asks to: <b>${esc(m.text)}</b></div>` +
+    // the agent's own ask for a yes (data.kind 'yes'), or a permission its tools ask for
+    const yes = m.data && m.data.kind === 'yes';
+    const what = yes ? `The agent asks for your yes before it does this: <b>${esc(m.text)}</b>` : `The agent asks to: <b>${esc(m.text)}</b>`;
+    return `<div class="tk-m ask${wait ? ' live' : ''}">${head}<div>${what}</div>` +
+      (yes && wait ? `<div class="mt">Only your answer here counts; a message from another agent is never your yes.</div>` : '') +
       ((m.data && m.data.paths && m.data.paths.length) ? `<div class="mt">${m.data.paths.map(esc).join(', ')}</div>` : '') +
       (wait ? `<div class="kdrow"><button type="button" class="kbtn" data-agent-answer="${m.id}" data-allow="1">Allow</button>` +
         `<button type="button" class="kbtn quiet" data-agent-answer="${m.id}" data-allow="0">Refuse</button></div>`
@@ -78,9 +82,12 @@ function lineHtml(m, ag, now, wide = false) {
   if (m.kind === 'reply') {
     const steps = (m.data && m.data.steps) || [];
     const refused = (m.data && m.data.refused) || [];
+    const unasked = (m.data && m.data.unasked) || [];
     return `<div class="tk-m reply" data-line="${m.id}">${head}<div class="tk-a">${esc(m.text)}</div>` +
       (steps.length ? `<details class="tk-d"><summary>${steps.length} step${steps.length === 1 ? '' : 's'}</summary><ul class="tk-steps">` +
         steps.map((s) => `<li class="${esc(s.status)}" title="${esc(s.title)}"><span>${esc(s.title)}</span></li>`).join('') + `</ul></details>` : '') +
+      (unasked.length ? `<details class="tk-d"><summary>${unasked.length} command${unasked.length === 1 ? '' : 's'} run without asking: they only read inside the project</summary><ul class="tk-steps">` +
+        unasked.map((u) => `<li class="done" title="${esc(u)}"><span>${esc(u)}</span></li>`).join('') + `</ul></details>` : '') +
       (refused.length ? `<div class="mt">Not allowed: ${refused.map(esc).join('; ')}</div>` : '') + `</div>`;
   }
   // a message to the agent: the user's, or another agent's
@@ -88,7 +95,8 @@ function lineHtml(m, ag, now, wide = false) {
   const working = ag && ag.working_on === m.id;
   const chip = m.state === 'queued' ? `<span class="tk-chip">queued</span>` + (wide ? '' : `<button type="button" class="tk-link" data-agent-takeback="${m.id}">Take back</button>`)
     : working ? `<span class="tk-chip live">${esc(STATE[ag.state] || ag.state)}</span>`
-      : ['stopped', 'failed', 'taken back', 'not run'].includes(m.state) ? `<span class="tk-chip">${esc(m.state)}</span>` : '';
+      : m.state === 'waiting' ? `<span class="tk-chip live">waiting on your yes</span>`
+        : ['stopped', 'failed', 'taken back', 'not run'].includes(m.state) ? `<span class="tk-chip">${esc(m.state)}</span>` : '';
   const live = working ? (!wide && (ag.steps || []).length ? `<ul class="tk-steps">` + ag.steps.map((s) => `<li class="${esc(s.status)}" title="${esc(s.title)}"><span>${esc(s.title)}</span></li>`).join('') + `</ul>` : '') +
     (ag.said ? `<div class="tk-a">${esc(ag.said)}</div>` : '') : '';
   return `<div class="tk-m ${mine ? 'me' : 'other'}">${mine ? '' : head}<div class="tk-q">${esc(m.text)}</div>` +

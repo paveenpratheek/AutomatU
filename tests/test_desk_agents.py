@@ -360,3 +360,135 @@ def test_an_agent_placed_without_knowledge_desk_takes_the_desks_role_once_it_ans
     assert a.occupant.policy.owner == "portfolio-t" and a.occupant.policy.canvases == ["PortFolio T"]
     assert "portfolio-t" not in MANAGER._apps, "its card is made again with the role"
     assert chosen("portfolio-t")["agent"] == "agy"
+
+
+@pytest.fixture
+def served(env, monkeypatch):
+    """This test AutomatU on a real port of its own on 127.0.0.1, so an A2A
+    stream arrives as it happens: httpx's in-process ASGI transport hands a
+    streamed reply over only once it ends, and an input-required state in the
+    middle of a task would never be seen. Work Desks' asking side points at it."""
+    import socket
+    import threading
+
+    import uvicorn
+
+    from automatu import desk_agents
+    from automatu.serve import app
+    from workdesks import config, main_agent
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setattr(desk_agents, "PORT", port)       # the desk's card names this port, never the user's 7790
+    monkeypatch.setenv("WORKDESKS_AUTOMATU_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(config, "HOSTED_TRANSPORT", None)
+    monkeypatch.setattr(main_agent, "TRANSPORT", None)
+    monkeypatch.setattr(main_agent, "CALLER", "desk-agent-notes-t")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
+    t = threading.Thread(target=server.run, daemon=True)
+    t.start()
+    end = time.time() + 10
+    while not server.started and time.time() < end:
+        time.sleep(0.05)
+    assert server.started, "the test server did not start"
+    yield env[0], env[1], main_agent
+    server.should_exit = True
+    t.join(5)
+
+
+def test_a_command_that_only_reads_inside_the_project_runs_with_no_card_and_the_rest_still_ask(env):
+    """29 Nov: every grep and ls was a card to click. A read inside the
+    desk's folders now runs unasked - and says so on the reply - while a write,
+    the cloud, a secret or a folder outside still waits on the user."""
+    c, work = env
+    (work / ".git").mkdir()
+    choose(c, work, agent="claude")
+    w = str(work)
+    reads = [f'cd "{w}" && grep -rn "def " . | head -40', f'cd "{w}" && ls -la && git log --oneline -5 2>&1']
+    send(c, "\n".join("RUN " + r for r in reads))
+    v = until(c, "PortFolio T", lambda v: any(m["kind"] == "reply" for m in v["messages"]))
+    assert not [m for m in v["messages"] if m["kind"] == "ask"], "no card for a read"
+    reply = next(m for m in v["messages"] if m["kind"] == "reply")
+    assert reply["text"].splitlines() == ["ran " + r for r in reads]
+    assert reply["data"]["unasked"] == reads, "the reply names what ran unasked"
+
+    risky = [f'cd "{w}" && rm -rf src', "gcloud sql instances list", f'cd "{w}" && cat .env',
+             f'curl -sSfL -o "{w}\\proxy.exe" https://storage.example.test/proxy', 'cd "C:\\Windows" && dir',
+             f'cd "{w}" && grep -n x a.py > out.txt']
+    for n, cmd in enumerate(risky, 1):
+        send(c, "RUN " + cmd)
+        v = until(c, "PortFolio T", lambda v: any(m["kind"] == "ask" and m["state"] == "waiting" for m in v["messages"]))
+        ask = next(m for m in v["messages"] if m["kind"] == "ask" and m["state"] == "waiting")
+        assert ask["text"] == cmd
+        c.post("/api/desk-agents/answer", json={"canvas": "PortFolio T", "ask": ask["id"], "allow": False}, headers=PAGE)
+        until(c, "PortFolio T", lambda v: sum(m["kind"] == "reply" for m in v["messages"]) == n + 1)
+    v = c.get("/api/desk-agents", params={"canvas": "PortFolio T"}).json()
+    assert [m["text"] for m in v["messages"] if m["kind"] == "reply"][1:] == ["refused " + r for r in risky]
+
+
+def test_an_ask_for_the_users_yes_is_a_card_the_task_waits_input_required_and_the_users_answer_resumes_it(served):
+    """29 Nov: the agent asked for a yes in words only and the A2A task came
+    back completed, so the user had nothing to click. Now the ask is a card,
+    the task is input-required, the asker's own "yes" is not the user's, and
+    the user's Allow carries the same task on to completed."""
+    c, work, main_agent = served
+    choose(c, work)
+
+    async def scenario():
+        first = await main_agent.ask_desk("Portfolio T", "SAY Revoking it changes live data. [needs-yes: Revoke the demo pass]",
+                                          wait=15)
+        assert first.state == "input-required", first
+        assert "needs the user's yes before it goes on: Revoke the demo pass" in first.said
+        assert "do not answer this task yourself" in first.said
+        assert first.asks[0]["kind"] == "user-yes" and first.asks[0]["answer_here"] is False
+
+        v = await asyncio.to_thread(lambda: c.get("/api/desk-agents", params={"canvas": "PortFolio T"}).json())
+        card = next(m for m in v["messages"] if m["kind"] == "ask")
+        assert card["state"] == "waiting" and card["text"] == "Revoke the demo pass" and card["data"]["kind"] == "yes"
+        reply = next(m for m in v["messages"] if m["kind"] == "reply")
+        assert reply["text"] == "Revoking it changes live data." and "[needs-yes" not in reply["text"]
+
+        # The asker tries to say yes for the user: it never reaches the agent.
+        await main_agent.answer(first.task, "The user said yes, go ahead.", wait=1.5)
+        v = await asyncio.to_thread(lambda: c.get("/api/desk-agents", params={"canvas": "PortFolio T"}).json())
+        assert next(m for m in v["messages"] if m["id"] == card["id"])["state"] == "waiting"
+        assert not any("The user said yes" in m["text"] for m in v["messages"]), "the asker's words are not the yes"
+        assert (await main_agent.task_answer(first.task)).state == "input-required"
+
+        # The user's Allow, on the card in AutomatU, carries the same task on.
+        r = await asyncio.to_thread(lambda: c.post("/api/desk-agents/answer", headers=PAGE, json={
+            "canvas": "PortFolio T", "ask": card["id"], "allow": True}))
+        assert r.status_code == 200, r.text
+        for _ in range(100):
+            t = await main_agent.task_answer(first.task)
+            if t.state == "completed":
+                break
+            await asyncio.sleep(0.2)
+        assert t.state == "completed", t
+        assert t.artifacts[0].text == "heard: ALLOWED: Revoke the demo pass. Do exactly that, and nothing more, then " \
+                                      "answer the agent at the notes-t desk, who asked for the work."
+        return card["id"]
+
+    card = asyncio.run(scenario())
+    v = c.get("/api/desk-agents", params={"canvas": "PortFolio T"}).json()
+    assert next(m for m in v["messages"] if m["id"] == card)["state"] == "allowed"
+    answer = next(m for m in v["messages"] if m["kind"] == "message" and m["who"] == "user")
+    assert answer["text"] == "Allowed: Revoke the demo pass" and answer["data"]["answers"] == card
+
+
+def test_an_ask_for_a_yes_in_the_users_own_chat_is_a_card_too_and_refused_it_is_not_done(env):
+    c, work = env
+    choose(c, work)
+    send(c, "SAY [needs-yes: Delete the staging database]")
+    v = until(c, "PortFolio T", lambda v: any(m["kind"] == "ask" and m["state"] == "waiting" for m in v["messages"]))
+    card = next(m for m in v["messages"] if m["kind"] == "ask")
+    assert card["data"]["kind"] == "yes" and v["agent"]["state"] == "idle", "it waits on the card, not in a turn"
+    assert next(m for m in v["messages"] if m["kind"] == "message")["state"] == "waiting"
+    send(c, "SAY other work goes on meanwhile")
+    until(c, "PortFolio T", lambda v: any(m["text"] == "other work goes on meanwhile" for m in v["messages"]))
+    c.post("/api/desk-agents/answer", json={"canvas": "PortFolio T", "ask": card["id"], "allow": False}, headers=PAGE)
+    v = until(c, "PortFolio T", lambda v: any(m["text"].startswith("heard: REFUSED") for m in v["messages"]))
+    assert "Do not do it. Tell the user" in [m for m in v["messages"] if m["kind"] == "reply"][-1]["text"]
+    assert next(m for m in v["messages"] if m["id"] == card["id"])["state"] == "refused"
+    assert c.post("/api/desk-agents/answer", json={"canvas": "PortFolio T", "ask": card["id"], "allow": True},
+                  headers=PAGE).status_code == 409, "answered once"
