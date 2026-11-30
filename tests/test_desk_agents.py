@@ -494,3 +494,32 @@ def test_an_ask_for_a_yes_in_the_users_own_chat_is_a_card_too_and_refused_it_is_
     assert next(m for m in v["messages"] if m["id"] == card["id"])["state"] == "refused"
     assert c.post("/api/desk-agents/answer", json={"canvas": "PortFolio T", "ask": card["id"], "allow": True},
                   headers=PAGE).status_code == 409, "answered once"
+
+
+def test_every_message_carries_the_yes_rule_for_a_session_loaded_again(env, monkeypatch):
+    """30 Nov, live: the desk's agent, on its session from 29 Nov loaded again,
+    never had the [needs-yes] rule its new instructions held, and asked for a
+    yes in words. So every message - the user's and another agent's - says it."""
+    from automatu.desk_agents import YES_RULE
+    c, work = env
+    choose(c, work)
+    send(c, "ECHO")
+    v = until(c, "PortFolio T", lambda v: any(m["kind"] == "reply" for m in v["messages"]))
+    assert YES_RULE.strip() in next(m for m in v["messages"] if m["kind"] == "reply")["text"]
+    r = asyncio.run(_a2a_ask(c, monkeypatch, "ECHO"))
+    assert YES_RULE.strip() in r.artifacts[0].text and "never the user's yes" in r.artifacts[0].text
+
+
+async def _a2a_ask(c, monkeypatch, text):
+    from automatu.serve import app
+    from workdesks import config, main_agent
+    monkeypatch.setenv("WORKDESKS_AUTOMATU_URL", "http://127.0.0.1:7790")
+
+    class Sync(httpx.BaseTransport):
+        def handle_request(self, request):
+            r = c.request(request.method, str(request.url).replace("http://127.0.0.1:7790", ""))
+            return httpx.Response(r.status_code, content=r.content, headers=r.headers)
+    monkeypatch.setattr(config, "HOSTED_TRANSPORT", Sync())
+    monkeypatch.setattr(main_agent, "TRANSPORT", httpx.ASGITransport(app=app))
+    monkeypatch.setattr(main_agent, "CALLER", "desk-agent-notes-t")
+    return await main_agent.ask_desk("Portfolio T", text, wait=20)
