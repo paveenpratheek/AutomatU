@@ -14,6 +14,9 @@ def test_without_work_desks_the_agents_window_says_what_to_install(store, monkey
     async def overview(*a, **k):
         return {"desks": [{"slug": "alone-t", "name": "Alone T", "main_canvas": "Alone T", "attached": [], "owner": "alone-t"}]}
     monkeypatch.setattr(knowledge, "overview", overview)
+    # agy's own list of models, read from the agy on this PC, is not this test's to depend on (1 Dec: agy
+    # updated, and gemini-3.8-flash-low left its list); the other desk agent tests pin it the same way.
+    monkeypatch.setattr(desk_agents, "_agy_models", desk_agents.AGY_MODELS)
     real = importlib.util.find_spec
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "workdesks" else real(name, *a))
     from automatu.serve import app
