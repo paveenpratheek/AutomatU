@@ -3,11 +3,16 @@ read files inside the desk's granted folders. Made-up folders in a temp
 directory; nothing is run."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from automatu.shell_reads import judge
+
+# Desk agents run on Windows: PowerShell paths, drives and Git Bash's /e/... are
+# judged as Windows reads them, so those tests run there; CI on Linux runs the rest.
+windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows paths: desk agents run on Windows")
 
 
 @pytest.fixture
@@ -122,6 +127,7 @@ def test_git_reads_only_a_repository_inside_the_granted_folders(places, tmp_path
     assert judge(f'git -C "{bash(work)}" log --oneline -5', [desk, work], desk, ("bash",))[0]
 
 
+@windows_only
 def test_powershell_reads_pass_and_its_own_tricks_ask(places):
     work, desk, _ = places
     w = str(work.resolve())
@@ -136,6 +142,7 @@ def test_powershell_reads_pass_and_its_own_tricks_ask(places):
         assert not judge(bad, [desk, work], desk, ps)[0], bad
 
 
+@windows_only
 def test_a_command_from_a_shell_not_named_must_pass_as_both(places):
     """agy names no shell: a backslash means something else in each."""
     work, desk, _ = places
