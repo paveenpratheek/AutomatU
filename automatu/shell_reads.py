@@ -30,9 +30,15 @@ pass. Nothing here runs anything: it reads the text and looks for `.git`.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# Git Bash on Windows writes drive E as /e/... and has no other root a desk's
+# folder can be under; elsewhere a leading / is an ordinary absolute path,
+# checked against the granted folders like any other (CI runs on Linux).
+GIT_BASH = os.name == "nt"
 
 MAX_LEN = 4000
 NULL_TARGETS = {"/dev/null", "$null", "nul"}
@@ -291,7 +297,7 @@ class Places:
             raise Refuse("a network path")
         if re.match(r"^[A-Za-z][A-Za-z0-9+.-]+:", t):
             raise Refuse(f"{t.split(':')[0]}: is not a folder on disk")
-        if self.shell == "bash":
+        if self.shell == "bash" and GIT_BASH:
             m = re.match(r"^/([A-Za-z])(/|$)", t)
             if m:
                 t = m.group(1).upper() + ":/" + t[m.end():]
