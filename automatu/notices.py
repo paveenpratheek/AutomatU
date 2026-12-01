@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from .models import NoticeCommit
 
-from .binding import binding_of, repo_key
+from .binding import binding_of, plan_totem_names, repo_key
 from .store import db
 
 BULK = 0.30  # a commit behind more than this share of the placed regions is no one box's work (t-b4d0fcb0db)
@@ -160,7 +160,9 @@ def compute(repo_dir: str) -> tuple[list[dict], dict[str, str], object]:
     ph = phases[-1]
     versions = []
     for v in _versions(ph["canvas"], ph):
-        secs = [s for s in sections(_script_at(ph["canvas"], v)["script"]) if ph["totem"] is None or s.totem == ph["totem"]]
+        script = _script_at(ph["canvas"], v)["script"]
+        names = plan_totem_names(script, ph["totem"], ph.get("plan"))   # every totem of the plan (t-6270f1ab54)
+        secs = [s for s in sections(script) if names is None or s.totem in names]
         versions.append((v, secs))
     events, alias = box_events(versions)
 

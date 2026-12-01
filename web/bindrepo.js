@@ -5,7 +5,9 @@
  * AutomatU knows, or a folder typed in, and the plan totem picked from the
  * canvas's own totems, so its name cannot be mistyped. The server binds it as
  * automatu bind does (t-83634eede9): moving a repository bound elsewhere needs
- * the user's confirm, as --replace does. No DOM here, so it is tested in Node.
+ * the user's confirm, as --replace does. A plan that runs over several totems,
+ * each labelled <Totem plan="..."> on the canvas, is listed with all of them
+ * (t-6270f1ab54). No DOM here, so it is tested in Node.
  */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -15,10 +17,16 @@ export const folderKey = (p) => String(p || '').trim().replace(/^"(.*)"$/, '$1')
 
 const where = (r) => r.canvas + (r.totem ? ' > ' + r.totem : '');
 
-/* The repositories this canvas plans. */
+/* The repositories this canvas plans, each with the totems its code is placed
+   under: its plan totem, or every totem labelled into its plan (t-6270f1ab54). */
+const planOf = (r) => {
+  const ts = (r.plan_totems && r.plan_totems.length) ? r.plan_totems : (r.totem ? [r.totem] : []);
+  if (r.plan) return `plan ${esc(r.plan)}: ` + (ts.length ? ts.map(esc).join(', ') : 'no totem labelled with it yet');
+  return r.totem ? 'plan totem ' + esc(r.totem) : 'every box is its plan';
+};
 export function plannedHtml(repos) {
   if (!repos || !repos.length) return '<p class="muted">No repository yet: link one below, and its code is placed under its plan totem\'s boxes.</p>';
-  return `<ul class="bindlist">${repos.map((r) => `<li><b>${esc(r.name)}</b><span class="mt">${r.totem ? 'plan totem ' + esc(r.totem) : 'every box is its plan'}</span></li>`).join('')}</ul>`;
+  return `<ul class="bindlist">${repos.map((r) => `<li><b>${esc(r.name)}</b><span class="mt">${planOf(r)}</span></li>`).join('')}</ul>`;
 }
 
 /* The repositories the form offers: those not already planned here, then the

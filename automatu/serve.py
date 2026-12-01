@@ -187,11 +187,12 @@ def bind_repo(ask: BindAsk, request: Request) -> dict:
     from . import binding
     from .sources import canvas as canvas_source
     try:
-        r = binding.bind(ask.repo, ask.canvas, totem=ask.totem, replace=ask.replace,
+        r = binding.bind(ask.repo, ask.canvas, totem=ask.totem, replace=ask.replace, plan=ask.plan,
                          check=lambda name: canvas_source.read_canvas_script(name))
     except (ValueError, RuntimeError) as e:
-        return {"repo": ask.repo, "canvas": ask.canvas, "totem": ask.totem, "changed": False, "problem": str(e)}
-    return {"repo": r["repo"], "canvas": r["canvas"], "totem": r["totem"], "changed": r["changed"], "was": r.get("was")}
+        return {"repo": ask.repo, "canvas": ask.canvas, "totem": ask.totem, "plan": ask.plan, "changed": False, "problem": str(e)}
+    return {"repo": r["repo"], "canvas": r["canvas"], "totem": r["totem"], "plan": r.get("plan"), "changed": r["changed"],
+            "was": r.get("was")}
 
 
 def _added(canvas: str) -> None:

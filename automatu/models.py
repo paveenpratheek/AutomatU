@@ -395,6 +395,7 @@ class InterruptAnswer(BaseModel):
 class Phase(BaseModel):
     canvas: str
     totem: str | None
+    plan: str | None = None     # the plan whose labelled totems join the plan totem (t-6270f1ab54)
     start: str
     end: str | None
     rebuilt: bool
@@ -615,6 +616,7 @@ class NearRepo(BaseModel):
     gitx: bool
     canvas: str | None = None
     totem: str | None = None
+    plan: str | None = None
 
 
 class NearRepos(BaseModel):
@@ -627,6 +629,7 @@ class BindAsk(BaseModel):
     repo: str
     canvas: str
     totem: str | None = None
+    plan: str | None = None     # every totem labelled <Totem plan="..."> with it joins the plan (t-6270f1ab54)
     replace: bool = False
 
 
@@ -634,6 +637,7 @@ class BindChange(BaseModel):
     repo: str
     canvas: str
     totem: str | None = None
+    plan: str | None = None
     changed: bool
     was: str | None = None      # where it was bound before, when it moved
     problem: str | None = None

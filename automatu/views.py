@@ -15,7 +15,7 @@ from __future__ import annotations
 import threading
 from urllib.parse import quote
 
-from .binding import all_bindings, plan_sections
+from .binding import all_bindings, plan_name, plan_sections, plan_totems
 from .maps import head_of, latest_map, map_by_id
 from .profile import live_thoughts
 from .sources.canvas import canvas_files, read_canvas_raw, sections, tree
@@ -41,9 +41,12 @@ def canvases_view() -> dict:
     """Every canvas the user added (box 24), bound to a repository or not."""
     from .canvases import added
     by_canvas: dict[str, list[dict]] = {c: [] for c in added()}
+    bound: dict[str, list[dict]] = {}
     for b in all_bindings():
         if b["canvas"] in by_canvas:
-            by_canvas[b["canvas"]].append({"repo": b["repo"], "name": b["repo"].split("/")[-1], "totem": b["totem"]})
+            by_canvas[b["canvas"]].append({"repo": b["repo"], "name": b["repo"].split("/")[-1], "totem": b["totem"],
+                                           "plan": b.get("plan"), "plan_totems": [b["totem"]] if b["totem"] else []})
+            bound.setdefault(b["canvas"], []).append(b)
     out = []
     for name, repos in sorted(by_canvas.items()):
         try:
@@ -51,6 +54,10 @@ def canvases_view() -> dict:
         except RuntimeError as e:
             out.append({"name": name, "agent": False, "totems": [], "repos": repos, "error": str(e)})
             continue
+        # Each repository's plan as the canvas labels it now: every totem of it (t-6270f1ab54).
+        for r, b in zip(repos, bound.get(name, [])):
+            r["plan"] = plan_name(b, raw["script"])
+            r["plan_totems"] = sorted(plan_totems(b, raw["script"]) or [])
         totems = tree(raw["script"])
         _with_pictures(name, totems)
         out.append({"name": name, "agent": raw["agent"], "totems": totems, "repos": repos})

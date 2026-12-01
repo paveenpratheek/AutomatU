@@ -78,3 +78,59 @@ def test_a_renamed_plan_totem_stays_the_plan_by_its_lasting_id():
     assert plan_totem(b, script) == "Plan, renamed"
     assert [s.name for s in plan_sections(b, sections(script), script)] == ["1. Read"]
     assert plan_totem({**b, "totem_id": None}, script) == "Plan", "with no id it is found by its name, as before"
+
+
+# Totems labelled as one plan (t-6270f1ab54): <Totem plan="..."> as NoteX writes it (NoteX 48e41d3).
+LABELLED = ('<Canvas name="L">'
+            '<Totem id="tm-0000000001" name="Build Plan" plan="Alpha"><Area name="1. Read"/>'
+            '<SubTotem name="Cloud"><Area name="2. Deploy"/></SubTotem></Totem>'
+            '<Totem id="tm-0000000002" name="Build Plan 2" plan="alpha"><Area name="3. Settings"/></Totem>'
+            '<Totem id="tm-0000000003" name="How it works"><Area name="Explained"/></Totem>'
+            '<Totem id="tm-0000000004" name="Beta plan" plan="Beta"><Area name="1. Other repo"/></Totem></Canvas>')
+UNLABELLED = LABELLED.replace(' plan="Alpha"', '')
+
+
+def test_the_plan_label_on_a_totem_is_read_as_noteX_writes_it():
+    from automatu.sources.canvas import totem_plans
+    assert totem_plans(LABELLED) == {"Build Plan": "Alpha", "Build Plan 2": "alpha", "Beta plan": "Beta"}
+    assert totem_plans('<Canvas name="x"><Totem name="T" plan="  "><Area name="a"/></Totem></Canvas>') == {}, "an empty label is none"
+
+
+def test_every_totem_labelled_with_the_plan_is_one_plan_for_placing_code():
+    from automatu.binding import plan_name, plan_sections, plan_totems
+    b = {"repo": "r", "canvas": "L", "totem": "Build Plan", "totem_id": "tm-0000000001", "plan": None}
+    assert plan_name(b, LABELLED) == "Alpha", "the plan totem's own label names the plan"
+    assert plan_totems(b, LABELLED) == {"Build Plan", "Build Plan 2"}, "labels match whatever their case"
+    names = [s.name for s in plan_sections(b, sections(LABELLED), LABELLED)]
+    assert names == ["1. Read", "2. Deploy", "3. Settings"], "the sub-totem's boxes and the second totem's, never another plan's"
+    # the plan totem not labelled yet: the binding's own plan name joins the labelled ones to it
+    assert plan_totems(b, UNLABELLED) == {"Build Plan"}, "no label anywhere it is part of: as before"
+    assert plan_totems({**b, "plan": "Alpha"}, UNLABELLED) == {"Build Plan", "Build Plan 2"}
+    # a plan with no plan totem: only the labelled totems
+    assert plan_totems({**b, "totem": None, "totem_id": None, "plan": "Beta"}, LABELLED) == {"Beta plan"}
+    assert plan_totems({**b, "totem": None, "totem_id": None, "plan": None}, LABELLED) is None, "nothing named: every box"
+
+
+def test_bind_names_a_plan_and_keeps_its_totem(store, repo):
+    from automatu.binding import bind, binding_history, binding_of, repo_key
+    lab = lambda canvas: LABELLED
+    assert bind(repo, "L", totem="Build Plan", check=lab)["changed"] is True
+    r = bind(repo, "L", plan="Alpha", check=lab)
+    assert r["changed"] is True and r["totem"] == "Build Plan" and r["plan"] == "Alpha", "naming a plan needs no replace"
+    assert bind(repo, "L", plan="Alpha", check=lab)["changed"] is False
+    b = binding_of(repo)
+    assert (b["totem"], b["plan"]) == ("Build Plan", "Alpha")
+    assert [x["plan"] for x in binding_history(repo_key(repo))] == [None, "Alpha"], "the plan is kept in the binding log"
+    with pytest.raises(ValueError, match="pass replace"):
+        bind(repo, "L", plan="Beta", check=lab)
+    with pytest.raises(ValueError, match='no totem on the canvas L is labelled plan="Gamma"'):
+        bind(repo, "L", plan="Gamma", check=lab, replace=True)
+    assert bind(repo, "L", plan="Beta", check=lab, replace=True)["totem"] is None, "replaced: only the plan named"
+
+
+def test_the_plan_in_time_and_the_boxes_answer_follow_every_totem_of_the_plan():
+    from automatu.timeline import _plan_boxes
+    boxes = _plan_boxes(LABELLED, "Build Plan")
+    assert [a.split(" > ")[-1] for a in boxes] == ["1. Read", "2. Deploy", "3. Settings"]
+    assert len(_plan_boxes(UNLABELLED, "Build Plan", "Alpha")) == 3
+    assert len(_plan_boxes(LABELLED, None)) == 5, "no plan totem and no plan: every box"

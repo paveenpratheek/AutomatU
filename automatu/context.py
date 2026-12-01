@@ -9,7 +9,7 @@ These are plain functions; the MCP server (mcp_server.py) only wraps them.
 """
 from __future__ import annotations
 
-from .binding import all_bindings, plan_totem
+from .binding import all_bindings, plan_totems
 import threading
 
 from .models import (AddedCanvas, AgentsAnswer, BoxContext, BoxFile, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
@@ -164,7 +164,8 @@ def box_context(box: str, canvas: str | None = None, words_only: bool = False) -
     if len(found) > 1:
         raise ValueError(f"{box!r} is on several canvases - name one: " + ", ".join(f"{c}: {s.address}" for c, _, s in found))
     c, script, s = found[0]
-    plans = [b["repo"] for b in all_bindings() if b["canvas"] == c and plan_totem(b, script) in (None, s.totem)]
+    plans = [b["repo"] for b in all_bindings()
+             if b["canvas"] == c and ((names := plan_totems(b, script)) is None or s.totem in names)]
     stack, more, decisions, behind = ([], 0, [], None) if words_only else _stack(plans, s)
     return BoxContext(canvas=c, address=s.address, name=s.name, words=s.words, built_by=list(s.ticks),
                       plans=plans, stack=stack, stack_more=more, related=_related(c, s.address), decisions=decisions,
@@ -292,13 +293,12 @@ def shelf(canvas: str) -> ShelfAnswer:
     under: dict[str, list] = {}
     plans_of: dict[str, list[str]] = {}
     thoughts: dict[str, object] = {}
-    plan_totems: dict[str, list[str]] = {}   # a plan totem's name -> the repositories it plans
+    in_plans: dict[str, list[str]] = {}   # a plan totem's name -> the repositories it plans
     for b in all_bindings():
         if b["canvas"] != canvas:
             continue
-        t = plan_totem(b, script)
-        if t:
-            plan_totems.setdefault(t, []).append(b["repo"])
+        for t in sorted(plan_totems(b, script) or ()):    # every totem of its plan (t-6270f1ab54)
+            in_plans.setdefault(t, []).append(b["repo"])
         m = latest_map(b["repo"])
         if not m:
             continue
@@ -330,7 +330,7 @@ def shelf(canvas: str) -> ShelfAnswer:
                                           superseded_by=_superseded(thoughts).get(t.id)))
         boxes.append(ShelfBox(hex=hex_of(canvas, script, s, ids), name=s.name, words=s.words, built_by=list(s.ticks),
                               plans=plans_of.get(s.address, []), regions=stack, regions_more=max(0, len(regs) - len(stack)),
-                              decisions=decisions, in_plan=plan_totems.get(s.totem, [])))
+                              decisions=decisions, in_plan=in_plans.get(s.totem, [])))
     return ShelfAnswer(canvas=canvas, maps=maps_of(canvas), boxes=boxes,
                        note="Read-only: cite a box by its hex ref; open it again with box to see whether it still says the same.")
 

@@ -25,7 +25,7 @@ def test_the_main_and_code_maps_read_through_the_api(store, monkeypatch):
     assert j["canvases"][1]["repos"] == []
     assert j["canvases"][0]["name"] == "C" and j["canvases"][0]["agent"] is True
     assert j["canvases"][0]["totems"][0]["boxes"][0]["name"] == "1. Read"
-    assert j["canvases"][0]["repos"] == [{"repo": "E:/x/R", "name": "R", "totem": "Plan"}]
+    assert j["canvases"][0]["repos"] == [{"repo": "E:/x/R", "name": "R", "totem": "Plan", "plan": None, "plan_totems": ["Plan"]}]
     monkeypatch.setattr(views, "latest_map", lambda repo: None)
     assert c.get("/api/code", params={"repo": "E:/x/R"}).status_code == 404
 
