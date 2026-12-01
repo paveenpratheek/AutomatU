@@ -3,8 +3,9 @@ it stood at any moment, and the boxes whose code moved on while their words
 did not.
 
   phase      the span while one binding stood - one canvas and one plan
-             totem - from the binding log (t-f9d9da8298); inside it, every
-             write NoteX kept that changed the plan totem is a plan version
+             totem, with the totems labelled into its plan (t-6270f1ab54) -
+             from the binding log (t-f9d9da8298); inside it, every write
+             NoteX kept that changed a totem of the plan is a plan version
   moment     the plan's boxes as the canvas history gives them for a time,
              with what the version before it said
   boxes      followed from version to version by name, and a box that
@@ -25,8 +26,8 @@ from __future__ import annotations
 import threading
 from datetime import datetime, timezone
 
-from .binding import all_bindings, binding_history
-from .sources.canvas import canvas_history, read_canvas_at, sections
+from .binding import all_bindings, binding_history, plan_totem_names
+from .sources.canvas import canvas_history, read_canvas_at, read_canvas_raw, sections
 from .store import db
 
 RENAME_OVERLAP = 0.5  # a vanished and a new box are one box renamed when this share of lines carried over
@@ -56,9 +57,12 @@ def _script_at(canvas: str, when: str) -> dict:
     return got
 
 
-def _plan_boxes(script: str, totem: str | None) -> dict[str, str]:
-    """The plan's boxes, address -> words, for a plan totem (every box when none)."""
-    return {s.address: s.words for s in sections(script) if totem is None or s.totem == totem}
+def _plan_boxes(script: str, totem: str | None, plan: str | None = None) -> dict[str, str]:
+    """The plan's boxes, address -> words: those of every totem of the plan as
+    this script has it - the plan totem and the totems labelled into its plan -
+    or every box when the phase names neither."""
+    names = plan_totem_names(script, totem, plan)
+    return {s.address: s.words for s in sections(script) if names is None or s.totem in names}
 
 
 def _short(address: str) -> str:
@@ -117,21 +121,38 @@ def _phases(repo: str, first_commit: str | None = None) -> list[dict]:
                 starts[i] = made
     out = []
     for i, b in enumerate(log):
-        out.append({"canvas": b["canvas"], "totem": b["totem"], "start": starts[i], "end": starts[i + 1] if i + 1 < len(log) else None,
-                    "rebuilt": b["rebuilt"], "note": b["note"]})
+        out.append({"canvas": b["canvas"], "totem": b["totem"], "plan": b.get("plan"), "start": starts[i],
+                    "end": starts[i + 1] if i + 1 < len(log) else None, "rebuilt": b["rebuilt"], "note": b["note"]})
     return out
 
 
+def _labelled(canvas: str, phase: dict) -> set[str]:
+    """The totems labelled into the phase's plan on the canvas now, besides its
+    plan totem - so a write to any of them is a version of the plan. Read once
+    per call; a canvas NoteX cannot give adds none."""
+    if not phase.get("totem") and not phase.get("plan"):
+        return set()
+    try:
+        script = read_canvas_raw(canvas)["script"]
+    except (RuntimeError, OSError, KeyError):
+        return set()
+    return (plan_totem_names(script, phase.get("totem"), phase.get("plan")) or set()) - {phase.get("totem")}
+
+
 def _versions(canvas: str, phase: dict) -> list[str]:
-    """The times of the writes that changed the phase's plan totem, inside the
-    phase - its name carried through renames as the writes go by."""
+    """The times of the writes that changed a totem of the phase's plan, inside
+    the phase - the plan totem's name carried through renames as the writes go
+    by, and the totems labelled into its plan by their names now."""
     writes = sorted(canvas_history(canvas).get("commits") or [], key=lambda c: c["at"])
     name, out = phase["totem"], []
+    others = _labelled(canvas, phase)
+    every = name is None and not phase.get("plan")
     for w in writes:
         for frm, to in (w.get("renamed") or []):
             if frm == name:
                 name = to
-        touched = name is None or name in (w.get("added") or []) + (w.get("changed") or []) + [to for _, to in (w.get("renamed") or [])]
+        written = set((w.get("added") or []) + (w.get("changed") or []) + [to for _, to in (w.get("renamed") or [])])
+        touched = every or name in written or bool(others & written)
         if touched and w["at"] < (phase["end"] or "9999") and w["at"] >= phase["start"]:
             out.append(utc(w["at"]))
     return out
@@ -172,14 +193,14 @@ def plan_at(repo: str, when: str) -> dict:
     if not phase:
         return {"when": when, "phase": None, "boxes": [], "changed": None}
     now = _script_at(phase["canvas"], when)
-    boxes = _plan_boxes(now["script"], phase["totem"])
+    boxes = _plan_boxes(now["script"], phase["totem"], phase.get("plan"))
     earlier = [v for v in _versions(phase["canvas"], phase) if v <= when]
     changed = None
     if earlier:
         last = earlier[-1]
         prev = read_canvas_at(phase["canvas"], _just_before(last))
         if prev.get("commit"):
-            changed = {"at": last, **follow(_plan_boxes(prev["script"], phase["totem"]), boxes)}
+            changed = {"at": last, **follow(_plan_boxes(prev["script"], phase["totem"], phase.get("plan")), boxes)}
     return {"when": when, "phase": phase, "written": now.get("written"), "by": now.get("by"),
             "boxes": [{"address": a, "name": _short(a), "words": w} for a, w in boxes.items()], "changed": changed}
 

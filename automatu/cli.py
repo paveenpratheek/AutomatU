@@ -1,8 +1,9 @@
 """automatu - the command line.
 
-  automatu bind <repo> <canvas> [--totem NAME] [--replace]
+  automatu bind <repo> <canvas> [--totem NAME] [--plan NAME] [--replace]
                                   bind a repository to the canvas that plans it,
-                                  naming the totem that is the plan
+                                  naming the totem that is the plan, and the plan
+                                  whose labelled totems join it
   automatu sources <repo>         what AutomatU reads for it: regions, commits,
                                   thoughts, and the sections of its canvas
   automatu align <repo>           place its regions under the plan's sections
@@ -39,8 +40,8 @@ from .store import close, migrate
 
 def _bind(a) -> None:
     from .binding import bind
-    r = bind(a.repo, a.canvas, totem=a.totem, replace=a.replace)
-    where = r["canvas"] + (" > " + r["totem"] if r["totem"] else "")
+    r = bind(a.repo, a.canvas, totem=a.totem, replace=a.replace, plan=a.plan)
+    where = r["canvas"] + (" > " + r["totem"] if r["totem"] else "") + (f" (plan {r['plan']})" if r.get("plan") else "")
     if r["changed"]:
         print(f"bound {r['repo']} to {where}" + (f" (was {r['was']})" if r.get("was") else ""))
     else:
@@ -48,7 +49,7 @@ def _bind(a) -> None:
 
 
 def _sources(a) -> None:
-    from .binding import binding_of, plan_sections, repo_key
+    from .binding import binding_of, plan_name, plan_sections, plan_totems, repo_key
     from .sources.canvas import read_canvas
     from .sources.gitx import read_repo
     repo = read_repo(repo_key(a.repo))
@@ -63,7 +64,12 @@ def _sources(a) -> None:
     from .sources.canvas import read_canvas_script
     script = read_canvas_script(b["canvas"])
     plan = plan_sections(b, canvas.sections, script)
-    print(f"canvas {b['canvas']}: {len(canvas.sections)} sections, {len(plan)} in the plan" + (f" ({b['totem']})" if b["totem"] else ""))
+    totems = plan_totems(b, script)
+    name = plan_name(b, script)
+    print(f"canvas {b['canvas']}: {len(canvas.sections)} sections, {len(plan)} in the plan"
+          + (f" ({b['totem']})" if b["totem"] and not name else ""))
+    if name:
+        print(f"plan {name}: " + ", ".join(sorted(totems or [])))
     for s in plan:
         print("  " + s.address)
 
@@ -226,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")
     b.add_argument("--totem", help="the totem on the canvas that is the plan")
+    b.add_argument("--plan", help='the plan\'s name: every totem labelled <Totem plan="NAME"> is part of the plan')
     b.add_argument("--replace", action="store_true", help="change an existing binding")
     b.set_defaults(fn=_bind)
     s = sub.add_parser("sources", help="what AutomatU reads for a repository"); s.add_argument("repo"); s.set_defaults(fn=_sources)

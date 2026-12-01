@@ -93,7 +93,7 @@ def make_map(dir: str, numbers: Numbers | None = None) -> dict:
     # found by the totem's lasting id, so a renamed totem stays the plan.
     canvas = Canvas(name=b["canvas"], sections=plan_sections(b, sections(script), script))
     if not canvas.sections:
-        raise RuntimeError("the plan totem " + str(b["totem"]) + " has no boxes on the canvas " + b["canvas"])
+        raise RuntimeError("the plan " + str(b.get("plan") or b["totem"]) + " has no boxes on the canvas " + b["canvas"])
     rv, made_r = region_vectors(repo, key)
     sv, made_s = section_vectors(canvas)
     places = place_regions(rv, sv, numbers, neighbours_of(repo.regions, repo.uses))

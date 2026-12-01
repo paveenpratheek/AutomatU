@@ -52,6 +52,13 @@ test('the server\'s refusal for a repository bound elsewhere is known as a move'
   assert.ok(!needsMove('the canvas Harness has no totem named Nope with boxes in it'));
 });
 
+test('a plan over several labelled totems is listed with every one of them', () => {
+  const h = plannedHtml([{ repo: 'E:/x/Project AutomatU', name: 'Project AutomatU', totem: 'AutomatU Build Plan', plan: 'AutomatU',
+    plan_totems: ['AutomatU Build Plan', 'AutomatU Build Plan 2'] }]);
+  assert.match(h, /<span class="mt">plan AutomatU: AutomatU Build Plan, AutomatU Build Plan 2<\/span>/);
+  assert.match(plannedHtml([{ name: 'P', totem: null, plan: 'Beta', plan_totems: [] }]), /plan Beta: no totem labelled with it yet/);
+});
+
 test('the panel lists what the canvas plans, and the form keeps what was picked', () => {
   assert.match(plannedHtml([]), /No repository yet/);
   const h = plannedHtml([{ repo: 'E:/x/Project NoteX', name: 'Project NoteX', totem: 'NoteX' }]);

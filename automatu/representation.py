@@ -176,7 +176,8 @@ def _transform_box(b: dict, is_plan: bool) -> dict:
 def represent_canvases(data: dict) -> dict:
     canvases_out = []
     for cv in data.get("canvases") or []:
-        plan_totems = {r.get("totem") for r in (cv.get("repos") or []) if r.get("totem")}
+        # every totem of each repository's plan, labelled into it or bound (t-6270f1ab54)
+        plan_totems = {t for r in (cv.get("repos") or []) for t in (r.get("plan_totems") or [r.get("totem")]) if t}
         repos_out = [
             {"repo": r.get("repo") or "", "name": r.get("name") or "", "totem": r.get("totem")}
             for r in (cv.get("repos") or [])

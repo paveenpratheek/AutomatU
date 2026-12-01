@@ -71,6 +71,18 @@ def totem_ids(script: str) -> dict[str, str]:
     return {t.attrs["id"]: t.attrs.get("name", "") for t in _all(parse_script(script), "Totem") if t.attrs.get("id")}
 
 
+def totem_plans(script: str) -> dict[str, str]:
+    """Each labelled totem's name and the build plan its label names, as NoteX
+    writes it: <Totem name="AutomatU Build Plan 2" plan="AutomatU"> (NoteX
+    48e41d3, t-6270f1ab54). A totem with no label, or an empty one, is left out."""
+    out = {}
+    for t in _all(parse_script(script), "Totem"):
+        plan = " ".join((t.attrs.get("plan") or "").split())
+        if plan and t.attrs.get("name"):
+            out[t.attrs["name"]] = plan
+    return out
+
+
 FILE_REF = re.compile(r"^(cv-[0-9a-f]{12})/([A-Za-z0-9_.-]{1,80})$")
 CITED_FILE = re.compile(r"\[file:(cv-[0-9a-f]{12}/[A-Za-z0-9_.-]{1,80})\]")
 
