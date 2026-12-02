@@ -24,7 +24,7 @@ import { AGENT_NAMES, agentsBoxHtml, agentsHtml as deskAgentHtml } from './agent
 import { SECTIONS, HEADS, TONES, DEEP, addFlowStep, askHtml, askText, formBody, kdBarHtml, kdDesksHtml, kdTrackingHtml, kfHtml, mergeOverview, monitoringHtml, moveFlowStep,
   removeFlowStep, repBannerHtml, setFlowField, starterFlow, trackMark, trackedOn } from './kd.js';
 import { addStep, editorHtml, moveStep, normal, removeStep, setPlaced, toSave } from './workflows.js';
-import { groupAsk, groupsHtml } from './groups.js';
+import { chatAsk, chatHtml, chatSideHtml, closeHtml, motiveOf, namesOf, newGroupHtml } from './groups.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1023,6 +1023,7 @@ const ICONS = {
   code: '<path d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   canvas: '<rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 6h12M6 6v7.5" stroke="currentColor" stroke-width="1.3"/>',
   kd: '<path d="M2 12.5h12M3.5 12.5V7h9v5.5M6 7V4.5h4V7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  chats: '<path d="M2.5 3.5h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H6l-2.5 2v-2h-1a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M13.5 6v5.5h-1v1.8l-2-1.8H8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
 };
 const icon = (k) => `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${ICONS[k]}</svg>`;
 const setHtml = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
@@ -1030,6 +1031,7 @@ const setHtml = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = h
 /* Under the views, the list that goes with the one open: the canvases you
    added, the repositories with a code map, or the questions you asked. */
 function sideListHtml() {
+  if (S.tab === 'chats') return chatSideHtml(S.groups, CH.sel);
   if (S.tab === 'code') {
     return `<span class="sl-h">Repositories</span>` + (S.repos.length ? S.repos.map((r) => {
       const cv = S.code[r.repo], n = cv ? cv.places.length : '';
@@ -1065,7 +1067,8 @@ function renderChrome() {
   const target = S.m ? boardTarget() : null;
   setHtml($('tabs'), [['Main', 'main', 'The hexagon map: find things'], ['Code', 'code', 'The code map: the plan and its code'],
     ['Canvas', 'canvas', target ? 'Open the ' + S.m.reg[target].name + ' canvas, as CanvasX shows it' : 'Pick a canvas on the map first'],
-    ['Knowledge Desk', 'kd', 'Ask about your projects, and the junction to Work Desks: the desks, their flows, what they track, and monitoring']].map(([l, k, why]) =>
+    ['Knowledge Desk', 'kd', 'Ask about your projects, and the junction to Work Desks: the desks, their flows, what they track, and monitoring'],
+    ['Agent Chats', 'chats', "The builders' group chats: their motives, what you say, and what you close (box 42)"]].map(([l, k, why]) =>
     `<button type="button" role="tab" class="tab" data-tab="${k}" aria-selected="${S.tab === k}" title="${esc(why)}"${k === 'canvas' && !target ? ' disabled' : ''}>${icon(k)}${l}</button>`).join(''));
   setHtml($('sidelist'), sideListHtml());
   const up = $('kdup');
@@ -1085,6 +1088,7 @@ function renderChrome() {
     else { crumbs.push({ name: viewKind(S.m.reg, last), go: '' }); title = last.name; }
   } else if (S.tab === 'canvas' && S.m && S.bcanvas) { crumbs = [{ name: 'All canvases', go: 'path:0' }, { name: 'Open canvas', go: '' }]; title = S.m.reg[S.bcanvas].name; }
   else if (S.tab === 'kd') { crumbs = [{ name: 'Knowledge Desk', go: '' }]; title = HEADS[S.kdSec] || 'Knowledge Desk'; }
+  else if (S.tab === 'chats') { crumbs = [{ name: 'Agent Chats', go: '' }]; title = CH.sel || 'Agent Chats'; }
   else {
     const cv = S.repo && (S.tRun ? curCode() : S.code[S.repo]);
     crumbs = [{ name: S.repo ? S.repo.split('/').pop() + (cv ? ` · map ${cv.run.id} · ${String(cv.run.head).slice(0, 7)} · ${ist(cv.run.made_at)}` : '') : 'Code map', go: '' }];
@@ -1193,10 +1197,11 @@ function openNoticeRegion(repo, rid) {
 
 export function render() {
   renderChrome();
-  $('panel').hidden = S.tab === 'canvas' || S.tab === 'kd' || (S.tab === 'code' && !!S.net);
+  $('panel').hidden = S.tab === 'canvas' || S.tab === 'kd' || S.tab === 'chats' || (S.tab === 'code' && !!S.net);
   if (S.tab === 'code') renderCode();
   else if (S.tab === 'canvas') renderBoard();
   else if (S.tab === 'kd') renderKd();
+  else if (S.tab === 'chats') renderChats();
   else renderMain();
 }
 
@@ -1241,44 +1246,132 @@ function renderKd() {
   if (S.kdSec === 'flows') return renderWorkflows();
   if (S.kdSec === 'tracking') return kdStage(kdTrackingHtml(S.kd, addedCanvases()));
   if (S.kdSec === 'monitoring') return kdStage(monitoringHtml(S.kdMon));
-  if (S.kdSec === 'groups') { if (typingIn('[data-grform]')) return renderChrome(); return kdStage(groupsHtml(S.groups)); }
   return renderDesks();
 }
 
-/* ------------------------------------------------------------ chat groups (box 41) */
+/* ------------------------------------------------------------ Agent Chats (box 42) */
 
-/* The groups as Work Desks keeps them, read again every few seconds while the
-   section is open; what is picked and typed stays across reads. */
-function loadGroups() {
+/* What the chat shows and what the user has picked or typed: kept across the
+   reads every few seconds, so a refresh never resets the composer. */
+const CH = { sel: null, motive: null, mode: 'reply', tag: 'Discuss', to: [], draft: '', busy: false,
+  said: '', problem: '', newer: false, seen: {}, dialog: null, focusSel: null, newg: { name: '', members: [] }, closeF: {}, drawn: '' };
+
+function loadChats() {
   return getJson('/api/groups').then((j) => {
-    const G = S.groups || {};
-    S.groups = { ...j, sel: G.sel, said: G.said, problem: G.problem, form: G.form };
-    if (inKd('groups')) renderKd();
-  }).catch((e) => { S.groups = { up: false, note: 'AutomatU could not read the groups: ' + e.message, groups: [] }; if (inKd('groups')) renderKd(); });
+    S.groups = j;
+    const gs = j.groups || [];
+    if (!gs.some((g) => g.group === CH.sel)) CH.sel = gs.length ? gs[0].group : null;
+    if (S.tab === 'chats') renderChats(false);
+  }).catch((e) => { S.groups = { up: false, note: 'AutomatU could not read the group chats: ' + e.message, groups: [] }; if (S.tab === 'chats') renderChats(false); });
 }
 
+/* The motive shown, and whether new messages came in it while the user reads further up. */
+/* force: the user's own act, which redraws even while a field has focus; the
+   reads every few seconds never redraw over what is being typed. */
+function renderChats(force) {
+  renderChrome();
+  if (!force && typingIn('.ch-comp, .ch-dlg, .ch-addb') && CH.drawn) return;
+  const M = motiveOf(S.groups, CH.sel, CH.motive);
+  if (M) CH.motive = M.motive;
+  const key = CH.sel + '/' + (M ? M.motive : ''), n = M ? (M.lines || []).length : 0;
+  const box = $('stage').querySelector('#chatmsgs');
+  const atBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const was = CH.seen[key];
+  if (was == null || atBottom) { CH.seen[key] = n; CH.newer = false; } else if (n > was) CH.newer = true;
+  const dialog = CH.dialog === 'new' ? newGroupHtml(S.groups, CH.newg) : CH.dialog === 'close' ? closeHtml(S.groups, CH.sel, CH.motive, CH.closeF) : '';
+  const html = `<div class="chpage">${chatHtml(S.groups, CH.sel, CH)}${dialog}</div>`;
+  if (html === CH.drawn && $('stage').querySelector('.chpage')) return;
+  const keep = box ? box.scrollTop : 0;
+  CH.drawn = html;
+  setHtml($('stage'), html);
+  const nb = $('stage').querySelector('#chatmsgs');
+  if (nb) nb.scrollTop = (was == null || atBottom || !box) ? nb.scrollHeight : keep;
+  // Focus moves only when the user's act asks for it: a dialog opening, or back to the builder field after Add.
+  const want = CH.focusSel && $('stage').querySelector(CH.focusSel);
+  CH.focusSel = null;
+  if (want) want.focus();
+}
+
+function chatClick(el) {
+  const d = el.dataset;
+  CH.said = ''; CH.problem = '';
+  if (d.chatGroup != null) { CH.sel = d.chatGroup; CH.motive = null; CH.mode = 'reply'; CH.to = []; S.tab = 'chats'; return render(); }
+  if (d.chatMotive != null) { CH.motive = d.chatMotive; CH.mode = 'reply'; CH.to = []; return renderChats(true); }
+  if (d.chatMode != null) { CH.mode = d.chatMode; return renderChats(true); }
+  if (d.chatTag != null) { CH.tag = d.chatTag; return renderChats(true); }
+  if (d.chatTo != null) { CH.to = CH.to.includes(d.chatTo) ? CH.to.filter((x) => x !== d.chatTo) : CH.to.concat(d.chatTo); return renderChats(true); }
+  if (d.chatJump != null) { const b = $('stage').querySelector('#chatmsgs'); if (b) b.scrollTop = b.scrollHeight; return renderChats(true); }
+  if (d.chatDialog != null) {
+    CH.dialog = d.chatDialog || null;
+    if (CH.dialog === 'new') CH.newg = { name: '', members: [] };
+    if (CH.dialog === 'close') CH.closeF = {};
+    CH.focusSel = CH.dialog ? '.ch-dlg input, .ch-dlg textarea' : null;
+    if (S.tab !== 'chats') { S.tab = 'chats'; loadChats(); return render(); }
+    return renderChats(true);
+  }
+  if (d.newgAdd != null) {
+    const inp = $('stage').querySelector('#ngadd');
+    CH.newg.members = [...new Set(CH.newg.members.concat(namesOf(inp && inp.value)))];
+    CH.newg.name = ($('stage').querySelector('.ch-dlg input[name=name]') || {}).value || CH.newg.name;
+    CH.focusSel = '#ngadd';
+    return renderChats(true);
+  }
+  if (d.newgRemove != null) { CH.newg.members = CH.newg.members.filter((x) => x !== d.newgRemove); return renderChats(true); }
+}
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'chattext') CH.draft = t.value;
+  else if (t.closest && t.closest('.ch-dlg')) {
+    if (t.name === 'name') CH.newg.name = t.value;
+    if (t.name === 'conclusion') CH.closeF.conclusion = t.value;
+  }
+});
+
+/* Enter sends, Shift+Enter breaks the line; in the dialog's builder field, Enter adds the builder. */
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && CH.dialog && S.tab === 'chats') { CH.dialog = null; return renderChats(true); }
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  if (e.target.id === 'chattext') { e.preventDefault(); e.target.form.requestSubmit(); }
+  else if (e.target.id === 'ngadd') { e.preventDefault(); const b = $('stage').querySelector('[data-newg-add]'); if (b) b.click(); }
+});
+
 document.addEventListener('submit', (e) => {
-  const f = e.target.closest('[data-grform]');
+  const f = e.target.closest('[data-chatform]');
   if (!f) return;
   e.preventDefault();
-  const kind = f.dataset.grform, fd = new FormData(f), { path, body } = groupAsk(kind, fd, f.dataset);
-  const G = S.groups || (S.groups = {});
-  G.form = G.form || {};
-  if (kind === 'post') G.form.post = { motive: body.motive || '', kind: fd.get('kind'), to: fd.get('to'), text: body.text, busy: true };
-  if (kind === 'make') G.form.make = { name: body.name, members: fd.get('members') };
-  document.activeElement && document.activeElement.blur && document.activeElement.blur();
-  renderKd();
+  const kind = f.dataset.chatform, fd = new FormData(f), M = motiveOf(S.groups, CH.sel, CH.motive);
+  if (kind === 'make') CH.newg.name = String(fd.get('name') || '').trim();
+  const { path, body } = chatAsk(kind, fd, CH.sel, { ...CH, members: CH.newg.members }, !!(M && M.open));
+  if (kind === 'send') {
+    if (!body.text) return;
+    if (!body.motive && !body.to.length) { CH.problem = 'Name whom it is for: pick at least one @name.'; return renderChats(true); }
+    CH.busy = true; CH.draft = body.text;
+  }
+  CH.said = ''; CH.problem = '';
+  if (kind !== 'send') { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }
+  CH.drawn = ''; renderChats(true);
   post(path, body).then((j) => {
-    const keep = S.groups || {};
-    S.groups = { ...j, sel: kind === 'make' && !j.problem ? body.name : keep.sel, form: keep.form || {}, problem: j.problem || j.detail || '',
-      said: j.problem || j.detail ? '' : ({ make: `${body.name} made: tell each builder, in its own app, to join it under its name.`,
-        add: 'Added.', close: `${body.motive} closed.`, post: `Sent: ${(j.done && j.done.line) || ''}` })[kind] };
-    if (!S.groups.problem) {
-      if (kind === 'post') S.groups.form.post = { motive: body.motive || '' };
-      if (kind === 'make') S.groups.form.make = {};
-    } else if (kind === 'post') S.groups.form.post.busy = false;
-    renderKd();
-  }).catch((err) => { S.groups.problem = 'AutomatU could not send it: ' + err.message; if (S.groups.form.post) S.groups.form.post.busy = false; renderKd(); });
+    const problem = j.problem || (typeof j.detail === 'string' ? j.detail : '');
+    if (j.groups) S.groups = { up: j.up, note: j.note, groups: j.groups };
+    CH.busy = false;
+    if (problem) {
+      if (kind === 'make') CH.newg.problem = problem;
+      else if (kind === 'close') CH.closeF.problem = problem;
+      else CH.problem = problem;
+    } else if (kind === 'send') {
+      CH.draft = ''; CH.to = [];
+      if (j.done && j.done.opened) { CH.motive = j.done.motive; CH.mode = 'reply'; }
+      const b = $('stage').querySelector('#chatmsgs'); if (b) b.scrollTop = b.scrollHeight;
+    } else if (kind === 'make') {
+      CH.sel = body.name; CH.motive = null; CH.dialog = null;
+      CH.said = `${body.name} made: tell each builder, in its own app, to join it under its name.`;
+    } else if (kind === 'close') {
+      CH.dialog = null; CH.said = `${body.motive} closed.`;
+    } else if (kind === 'add') CH.said = 'Added: ' + body.members.join(', ') + '.';
+    CH.drawn = '';
+    render();
+  }).catch((err) => { CH.busy = false; CH.problem = 'AutomatU could not send it: ' + err.message; CH.drawn = ''; renderChats(true); });
 });
 
 /* The canvases a desk may name: the ones the user added (box 24). */
@@ -1947,9 +2040,9 @@ document.addEventListener('click', (e) => {
     return;
   }
   const kds = e.target.closest('[data-kdsec]');
-  if (kds) { S.kdSec = kds.dataset.kdsec; S.deskRun = null; if (S.kdSec === 'flows') openWorkflows(); if (S.kdSec === 'monitoring') loadMon(); if (S.kdSec === 'groups') loadGroups(); return render(); }
-  const grp = e.target.closest('[data-gr-pick]');
-  if (grp && S.groups) { S.groups.sel = grp.dataset.grPick; S.groups.said = ''; S.groups.problem = ''; return renderKd(); }
+  if (kds) { S.kdSec = kds.dataset.kdsec; S.deskRun = null; if (S.kdSec === 'flows') openWorkflows(); if (S.kdSec === 'monitoring') loadMon(); return render(); }
+  const chb = e.target.closest('[data-chat-group], [data-chat-motive], [data-chat-mode], [data-chat-tag], [data-chat-to], [data-chat-jump], [data-chat-dialog], [data-newg-add], [data-newg-remove]');
+  if (chb && !chb.disabled) return chatClick(chb);
   const kdb = e.target.closest('button[data-kd]');
   if (kdb) return kdClick(kdb);
   const kfb = e.target.closest('button[data-kf]');
@@ -1971,7 +2064,7 @@ document.addEventListener('click', (e) => {
   if (d.tab) {
     if (S.tab !== d.tab) {
       if (d.tab === 'canvas') { const t = boardTarget(); if (t !== S.bcanvas) S.bview = null; S.bcanvas = t; }
-      S.tab = d.tab; if (d.tab === 'code') loadCode(); if (d.tab === 'kd') { loadDesks(); loadKd(); if (S.kdSec === 'flows') openWorkflows(); } render();
+      S.tab = d.tab; if (d.tab === 'code') loadCode(); if (d.tab === 'kd') { loadDesks(); loadKd(); if (S.kdSec === 'flows') openWorkflows(); } if (d.tab === 'chats') { CH.drawn = ''; loadChats(); } render();
     }
     return;
   }
@@ -2080,6 +2173,7 @@ function fromLink() {
   if (u.get('q')) { S.query = u.get('q'); $('term').value = S.query; }
   if (u.get('repo')) { const r = S.repos.find((x) => x.repo.split('/').pop().toLowerCase() === u.get('repo').toLowerCase()); if (r) S.repo = r.repo; }
   if (u.get('tab') === 'code') S.tab = 'code';
+  if (u.get('tab') === 'chats') { S.tab = 'chats'; if (u.get('group')) CH.sel = u.get('group'); }
   if (u.get('tab') === 'kd') { S.tab = 'kd'; if (SECTIONS.some((x) => x[0] === u.get('sec'))) S.kdSec = u.get('sec'); }
   if (u.get('tab') === 'canvas' && S.m) {
     const name = (u.get('canvas') || '').toLowerCase();
@@ -2103,6 +2197,9 @@ function fromLink() {
 }
 
 async function start() {
+  // A link to Agent Chats opens it at once: the chats need neither the pass nor the canvases.
+  const early = new URLSearchParams(location.search);
+  if (early.get('tab') === 'chats') { S.tab = 'chats'; if (early.get('group')) CH.sel = early.get('group'); loadChats(); }
   render();
   await initPass();
   try {
@@ -2121,7 +2218,7 @@ async function start() {
   loadDesks();
   loadKd(); loadPlaced();
   if (inKd('monitoring')) loadMon();
-  if (inKd('groups')) loadGroups();
+  if (S.tab === 'chats') loadChats();
   if (S.pendingAsk) { askNow(S.pendingAsk.q, S.pendingAsk.only); S.pendingAsk = null; }
   let pollTick = 0;
   setInterval(() => {
@@ -2130,7 +2227,7 @@ async function start() {
     if (pollTick % 7 === 0) checkPassExpiry();
     if (inKd('desks') && S.deskRun) loadDeskRun();
     if (inKd('monitoring')) loadMon();
-    if (inKd('groups')) loadGroups();   // builders post while the section is open
+    if (S.tab === 'chats') loadChats();   // builders post while the chat is open
     if (inKd('flows') && S.kf && S.kf.desk && S.kf.data && !S.kf.busy) loadKf(S.kf.desk);   // runs move on
   }, 4000);
 }

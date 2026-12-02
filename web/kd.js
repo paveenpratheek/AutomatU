@@ -22,10 +22,9 @@ export const SECTIONS = [
   ['flows', 'Flows', "Each desk's flow, step by step, and its runs"],
   ['tracking', 'Tracking', 'The boxes each desk tracks, and what Knowledge Desk has indexed'],
   ['monitoring', 'Monitoring', 'A2A between desks, and tracing each agent\'s calls'],
-  ['groups', 'Groups', "The builders' chat groups: their motives, and what you say and close (box 41)"],
 ];
-export const HEADS = { ask: 'Ask about your projects', desks: 'Desks', flows: 'Flows', tracking: 'What changed', monitoring: 'Monitoring',
-  groups: 'Chat groups' };
+// The builders' chat groups moved from a section here to Agent Chats in the sidebar (box 42).
+export const HEADS = { ask: 'Ask about your projects', desks: 'Desks', flows: 'Flows', tracking: 'What changed', monitoring: 'Monitoring' };
 
 export function kdBarHtml(sec, ov) {
   const changed = ((ov && ov.tracking) || []).filter((t) => t.state !== 'same').length;
