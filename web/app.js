@@ -24,6 +24,7 @@ import { AGENT_NAMES, agentsBoxHtml, agentsHtml as deskAgentHtml } from './agent
 import { SECTIONS, HEADS, TONES, DEEP, addFlowStep, askHtml, askText, formBody, kdBarHtml, kdDesksHtml, kdTrackingHtml, kfHtml, mergeOverview, monitoringHtml, moveFlowStep,
   removeFlowStep, repBannerHtml, setFlowField, starterFlow, trackMark, trackedOn } from './kd.js';
 import { addStep, editorHtml, moveStep, normal, removeStep, setPlaced, toSave } from './workflows.js';
+import { groupAsk, groupsHtml } from './groups.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1240,8 +1241,45 @@ function renderKd() {
   if (S.kdSec === 'flows') return renderWorkflows();
   if (S.kdSec === 'tracking') return kdStage(kdTrackingHtml(S.kd, addedCanvases()));
   if (S.kdSec === 'monitoring') return kdStage(monitoringHtml(S.kdMon));
+  if (S.kdSec === 'groups') { if (typingIn('[data-grform]')) return renderChrome(); return kdStage(groupsHtml(S.groups)); }
   return renderDesks();
 }
+
+/* ------------------------------------------------------------ chat groups (box 41) */
+
+/* The groups as Work Desks keeps them, read again every few seconds while the
+   section is open; what is picked and typed stays across reads. */
+function loadGroups() {
+  return getJson('/api/groups').then((j) => {
+    const G = S.groups || {};
+    S.groups = { ...j, sel: G.sel, said: G.said, problem: G.problem, form: G.form };
+    if (inKd('groups')) renderKd();
+  }).catch((e) => { S.groups = { up: false, note: 'AutomatU could not read the groups: ' + e.message, groups: [] }; if (inKd('groups')) renderKd(); });
+}
+
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-grform]');
+  if (!f) return;
+  e.preventDefault();
+  const kind = f.dataset.grform, fd = new FormData(f), { path, body } = groupAsk(kind, fd, f.dataset);
+  const G = S.groups || (S.groups = {});
+  G.form = G.form || {};
+  if (kind === 'post') G.form.post = { motive: body.motive || '', kind: fd.get('kind'), to: fd.get('to'), text: body.text, busy: true };
+  if (kind === 'make') G.form.make = { name: body.name, members: fd.get('members') };
+  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+  renderKd();
+  post(path, body).then((j) => {
+    const keep = S.groups || {};
+    S.groups = { ...j, sel: kind === 'make' && !j.problem ? body.name : keep.sel, form: keep.form || {}, problem: j.problem || j.detail || '',
+      said: j.problem || j.detail ? '' : ({ make: `${body.name} made: tell each builder, in its own app, to join it under its name.`,
+        add: 'Added.', close: `${body.motive} closed.`, post: `Sent: ${(j.done && j.done.line) || ''}` })[kind] };
+    if (!S.groups.problem) {
+      if (kind === 'post') S.groups.form.post = { motive: body.motive || '' };
+      if (kind === 'make') S.groups.form.make = {};
+    } else if (kind === 'post') S.groups.form.post.busy = false;
+    renderKd();
+  }).catch((err) => { S.groups.problem = 'AutomatU could not send it: ' + err.message; if (S.groups.form.post) S.groups.form.post.busy = false; renderKd(); });
+});
 
 /* The canvases a desk may name: the ones the user added (box 24). */
 const addedCanvases = () => (S.m ? S.m.reg.root.children.map((id) => S.m.reg[id].name) : []);
@@ -1909,7 +1947,9 @@ document.addEventListener('click', (e) => {
     return;
   }
   const kds = e.target.closest('[data-kdsec]');
-  if (kds) { S.kdSec = kds.dataset.kdsec; S.deskRun = null; if (S.kdSec === 'flows') openWorkflows(); if (S.kdSec === 'monitoring') loadMon(); return render(); }
+  if (kds) { S.kdSec = kds.dataset.kdsec; S.deskRun = null; if (S.kdSec === 'flows') openWorkflows(); if (S.kdSec === 'monitoring') loadMon(); if (S.kdSec === 'groups') loadGroups(); return render(); }
+  const grp = e.target.closest('[data-gr-pick]');
+  if (grp && S.groups) { S.groups.sel = grp.dataset.grPick; S.groups.said = ''; S.groups.problem = ''; return renderKd(); }
   const kdb = e.target.closest('button[data-kd]');
   if (kdb) return kdClick(kdb);
   const kfb = e.target.closest('button[data-kf]');
@@ -2081,6 +2121,7 @@ async function start() {
   loadDesks();
   loadKd(); loadPlaced();
   if (inKd('monitoring')) loadMon();
+  if (inKd('groups')) loadGroups();
   if (S.pendingAsk) { askNow(S.pendingAsk.q, S.pendingAsk.only); S.pendingAsk = null; }
   let pollTick = 0;
   setInterval(() => {
@@ -2089,6 +2130,7 @@ async function start() {
     if (pollTick % 7 === 0) checkPassExpiry();
     if (inKd('desks') && S.deskRun) loadDeskRun();
     if (inKd('monitoring')) loadMon();
+    if (inKd('groups')) loadGroups();   // builders post while the section is open
     if (inKd('flows') && S.kf && S.kf.desk && S.kf.data && !S.kf.busy) loadKf(S.kf.desk);   // runs move on
   }, 4000);
 }
