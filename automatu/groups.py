@@ -7,20 +7,37 @@ open first, each with its messages - and passes on what the user does: making
 a group and naming its members, posting as User, and closing a motive with
 what was concluded. It keeps none of it.
 
+Locally (default) AutomatU calls Work Desks' group module directly. When
+AUTOMATU_GROUPS_URL is set on this PC, it forwards those same calls over HTTPS
+to Work Desks' owner-gated /groups/* routes with the automatu Bearer token,
+avoiding cloud-sql-proxy while keeping public Cloud Run automatu-web free of
+groups (t-bcab277822).
+
 Every change is taken only from AutomatU's own page (serve.py). Nothing an
 agent says in a group is taken as the user's yes (t-098d32cbda in Project
-WorkDesk). Work Desks is installed beside AutomatU for this, as for the desk
-agents; without it the window says what to install.
+WorkDesk).
 """
 from __future__ import annotations
 
 import importlib.util
+import os
+
+import httpx
 
 USER = "User"
+TIMEOUT = 10.0
+HTTP_TRANSPORT = None   # tests plug a mock httpx transport here
+
+
+def cloud_url() -> str:
+    """Optional Work Desks Cloud Run base URL for steering cloud chat groups (t-bcab277822)."""
+    return (os.environ.get("AUTOMATU_GROUPS_URL") or "").strip().rstrip("/")
 
 
 def missing() -> str:
-    """Empty when Work Desks is installed beside AutomatU; else what to do."""
+    """Empty when cloud groups URL is set or Work Desks is installed beside AutomatU; else what to do."""
+    if cloud_url():
+        return ""
     if importlib.util.find_spec("workdesks") is None:
         return ("Chat groups are kept by Work Desks: install it beside AutomatU with "
                 r'.venv\Scripts\pip install -e "<Project WorkDesk folder>", then start AutomatU again.')
@@ -33,10 +50,35 @@ def _store():
     return Groups(db_url())
 
 
+def _http(method: str, path: str, body: dict | None = None) -> dict:
+    from . import desks
+    url = cloud_url()
+    tok = desks._token()
+    if not tok:
+        raise ValueError("no automatu Work Desks token found: set AUTOMATU_WORKDESKS_TOKEN or run workdesks init")
+    headers = {"Authorization": "Bearer " + tok}
+    with httpx.Client(timeout=TIMEOUT, transport=HTTP_TRANSPORT) as h:
+        r = h.request(method, url + path, json=body, headers=headers)
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code >= 400:
+        msg = data.get("error") or data.get("detail") or f"HTTP {r.status_code}"
+        raise ValueError(msg)
+    return data
+
+
 def overview() -> dict:
     """Every group, whole, for the Groups window."""
     if missing():
         return {"up": False, "note": missing(), "groups": []}
+    url = cloud_url()
+    if url:
+        try:
+            return _http("GET", "/groups")
+        except Exception as e:   # cloud unreachable or refused: said in the window, never a broken page
+            return {"up": False, "note": f"Cloud groups ({url}) could not be read: {e}"[:300], "groups": []}
     try:
         g = _store()
         return {"up": True, "note": "", "groups": [g.view(x["name"]) for x in g.groups()]}
@@ -45,18 +87,26 @@ def overview() -> dict:
 
 
 def make(name: str, members: list[str]) -> dict:
+    if cloud_url():
+        return _http("POST", "/groups/make", {"name": name, "members": members})
     return _store().make_group(name, members)
 
 
 def add(group: str, members: list[str]) -> dict:
+    if cloud_url():
+        return _http("POST", "/groups/add", {"group": group, "members": members})
     return _store().add_members(group, members)
 
 
 def post(group: str, text: str, kind: str | None, to: list[str], motive: str | None) -> dict:
     """The user's own message, as User."""
+    if cloud_url():
+        return _http("POST", "/groups/post", {"group": group, "text": text, "kind": kind, "to": to, "motive": motive or None})
     return _store().post(group, USER, text, kind=kind, to=to, motive=motive or None)
 
 
 def close(group: str, motive: str, conclusion: str) -> dict:
     """Only the user closes a motive."""
+    if cloud_url():
+        return _http("POST", "/groups/close", {"group": group, "motive": motive, "conclusion": conclusion})
     return _store().close(group, motive, conclusion)

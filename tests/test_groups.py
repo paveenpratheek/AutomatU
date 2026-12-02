@@ -70,3 +70,66 @@ def test_a_builders_message_shows_in_the_users_window(c):
     grp = c.get("/api/groups").json()["groups"][0]
     assert grp["members"][0]["conversation_id"] == "conv-1"
     assert grp["motives"][0]["lines"][0]["line"] == "M-1 #Raise @User: Can you close this?"
+
+
+def test_cloud_groups_url_switch_forwards_with_bearer_and_keeps_cloud_showcase_isolated(monkeypatch):
+    import json
+    import httpx
+    from automatu import groups as gmod
+    from automatu.serve import app
+
+    seen = []
+    state = {"groups": []}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((req.method, req.url.path, req.headers.get("authorization")))
+        if req.headers.get("authorization") != "Bearer tok-cloud-owner":
+            return httpx.Response(401, json={"error": "a caller's bearer token is needed"})
+        if req.method == "GET" and req.url.path == "/groups":
+            return httpx.Response(200, json={"up": True, "note": "", "groups": state["groups"]})
+        body = json.loads(req.content.decode("utf-8"))
+        if req.url.path == "/groups/make":
+            if body["name"] == "dup":
+                return httpx.Response(400, json={"error": "there is already a group called dup"})
+            g = {"group": body["name"], "members": [{"name": m, "conversation_id": None} for m in body["members"]], "motives": []}
+            state["groups"] = [g]
+            return httpx.Response(200, json=g)
+        if req.url.path == "/groups/add":
+            state["groups"][0]["members"].append({"name": body["members"][0], "conversation_id": None})
+            return httpx.Response(200, json=state["groups"][0])
+        if req.url.path == "/groups/post":
+            return httpx.Response(200, json={"group": body["group"], "motive": "M-1", "opened": True, "author": "User",
+                                             "line": f"M-1 #{body['kind']} @{body['to'][0]}: {body['text']}"})
+        if req.url.path == "/groups/close":
+            return httpx.Response(200, json={"motive": body["motive"], "open": False, "conclusion": body["conclusion"]})
+        return httpx.Response(404, json={"error": "not found"})
+
+    monkeypatch.setenv("AUTOMATU_GROUPS_URL", "https://knowledge-desk.example.run.app")
+    monkeypatch.setenv("AUTOMATU_WORKDESKS_TOKEN", "tok-cloud-owner")
+    monkeypatch.setattr(gmod, "HTTP_TRANSPORT", httpx.MockTransport(handler))
+
+    tc = TestClient(app)
+    assert tc.get("/api/groups").json() == {"up": True, "note": "", "groups": []}
+    j = tc.post("/api/groups/make", json={"name": "cloud_chat", "members": ["A", "B"]}, headers=PAGE).json()
+    assert j["problem"] == "" and j["groups"][0]["group"] == "cloud_chat"
+    bad = tc.post("/api/groups/make", json={"name": "dup", "members": ["A"]}, headers=PAGE).json()
+    assert "already a group called dup" in bad["problem"] and bad["done"] is None
+    j = tc.post("/api/groups/add", json={"group": "cloud_chat", "members": ["C"]}, headers=PAGE).json()
+    assert len(j["groups"][0]["members"]) == 3
+    j = tc.post("/api/groups/post", json={"group": "cloud_chat", "text": "Hi", "kind": "Raise", "to": ["A"]}, headers=PAGE).json()
+    assert j["done"]["line"] == "M-1 #Raise @A: Hi"
+    j = tc.post("/api/groups/close", json={"group": "cloud_chat", "motive": "M-1", "conclusion": "Done."}, headers=PAGE).json()
+    assert j["done"]["open"] is False and j["done"]["conclusion"] == "Done."
+    assert all(auth == "Bearer tok-cloud-owner" for _, _, auth in seen)
+
+    # Bad token surfaces cleanly without crashing the page
+    monkeypatch.setenv("AUTOMATU_WORKDESKS_TOKEN", "wrong-tok")
+    ov = tc.get("/api/groups").json()
+    assert ov["up"] is False and "bearer token" in ov["note"]
+
+    # Cloud showcase mode keeps groups blocked even if AUTOMATU_GROUPS_URL is set
+    monkeypatch.setenv("AUTOMATU_MODE", "cloud")
+    monkeypatch.setenv("AUTOMATU_WORKDESKS_TOKEN", "tok-cloud-owner")
+    ov_cloud = tc.get("/api/groups").json()
+    assert ov_cloud["up"] is False and "cloud showcase has none" in ov_cloud["note"]
+    assert tc.post("/api/groups/make", json={"name": "x", "members": ["A"]}, headers=PAGE).status_code == 403
