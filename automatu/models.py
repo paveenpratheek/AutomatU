@@ -313,6 +313,36 @@ class DeskAgentAnswer(BaseModel):
     allow: bool
 
 
+# ------------------------------------------------------------- chat groups (box 41)
+
+class GroupMake(BaseModel):
+    """The user makes a group and names the builders in it."""
+    name: str
+    members: list[str]
+
+
+class GroupAdd(BaseModel):
+    group: str
+    members: list[str]
+
+
+class GroupPost(BaseModel):
+    """The user's own message, as User: a new motive with its tag and names,
+    or a reply in an open motive."""
+    group: str
+    text: str
+    kind: str | None = None
+    to: list[str] = []
+    motive: str | None = None
+
+
+class GroupClose(BaseModel):
+    """Only the user closes a motive, saying what was concluded."""
+    group: str
+    motive: str
+    conclusion: str
+
+
 class DeskAgentItem(BaseModel):
     canvas: str
     item: int | None = None

@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
-                     DeskAgentSend, DeskAgentView)
+                     DeskAgentSend, DeskAgentView, GroupAdd, GroupClose, GroupMake, GroupPost)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 
@@ -739,6 +739,57 @@ def desk_agent_cards() -> dict:
     an A2A agent at /a2a/<slug>, its card at /a2a/<slug>/.well-known/agent-card.json."""
     from .desk_agents import MANAGER
     return {"agents": MANAGER.cards()}
+
+
+# ------------------------------------------------------------- chat groups (box 41)
+
+@app.get("/api/groups")
+def groups_view() -> dict:
+    """The builders' chat groups, kept by Work Desks: every group with its
+    members and its motives, open first, each with its messages."""
+    if mode() == "cloud":
+        return {"up": False, "note": "Chat groups are on the user's PC; the cloud showcase has none.", "groups": []}
+    from . import groups
+    return groups.overview()
+
+
+def _group_act(request: Request, what: str, fn, *args) -> dict:
+    """A change to a group, the user's own act: only from AutomatU's own page,
+    and answered with the groups as they are now, and what was done or why not."""
+    _own_page(request, what)
+    _local_only(what)
+    from . import groups
+    if groups.missing():
+        raise HTTPException(409, groups.missing())
+    try:
+        done, problem = fn(*args), ""
+    except ValueError as e:
+        done, problem = None, str(e)
+    return {**groups.overview(), "done": done, "problem": problem}
+
+
+@app.post("/api/groups/make")
+def groups_make(ask: GroupMake, request: Request) -> dict:
+    from . import groups
+    return _group_act(request, "make a group", groups.make, ask.name, ask.members)
+
+
+@app.post("/api/groups/add")
+def groups_add(ask: GroupAdd, request: Request) -> dict:
+    from . import groups
+    return _group_act(request, "add a member to a group", groups.add, ask.group, ask.members)
+
+
+@app.post("/api/groups/post")
+def groups_post(ask: GroupPost, request: Request) -> dict:
+    from . import groups
+    return _group_act(request, "post in a group", groups.post, ask.group, ask.text, ask.kind, ask.to, ask.motive)
+
+
+@app.post("/api/groups/close")
+def groups_close(ask: GroupClose, request: Request) -> dict:
+    from . import groups
+    return _group_act(request, "close a motive", groups.close, ask.group, ask.motive, ask.conclusion)
 
 
 @app.middleware("http")

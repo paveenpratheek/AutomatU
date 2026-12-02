@@ -863,3 +863,28 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .passbar input { flex: 1 1 180px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; font-family: var(--mono); font-size: 13px; color: var(--ink); }
 .passbar .said { margin: 0; }
 
+
+/* Chat groups (box 41): the builders' motives, each with its lines, open first */
+.gr-mem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 14px; }
+.gr-who { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 10px; border: 1px dashed var(--line); border-radius: 999px; font-size: 13px; color: var(--ink-3); }
+.gr-who.in { border-style: solid; color: var(--ink); }
+.gr-add { display: inline-flex; gap: 6px; margin-left: auto; }
+.gr-add input, .gr-close input { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.gr-m { border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; background: var(--card); }
+.gr-m.done { background: var(--paper-2); }
+.gr-mh { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.gr-st { margin-left: auto; font-size: 12px; padding: 1px 8px; border-radius: 999px; }
+.gr-st.open { background: var(--hot-soft); color: var(--hot-ink); }
+.gr-st.closed { background: var(--paper-3); color: var(--ink-3); }
+.gr-l { padding: 6px 0; border-top: 1px solid var(--line-3); }
+.gr-l.me .gr-by b { color: var(--hot-ink); }
+.gr-by { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.gr-tx { white-space: pre-wrap; overflow-wrap: anywhere; }
+.gr-tag { display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 6px; background: var(--paper-3); font-size: 12px; font-weight: 600; }
+.gr-tag.t-raise { background: var(--hot-soft); color: var(--hot-ink); }
+.gr-tag.t-task { background: #E8F1EC; color: var(--live); }
+.gr-to { margin-right: 4px; color: var(--ink-3); font-size: 13px; }
+.gr-close { display: flex; gap: 6px; margin-top: 8px; }
+.gr-close input { flex: 1 1 auto; }
+.gr-end { margin-top: 8px; font-size: 13px; }
+.said.bad { color: var(--hot-ink); }

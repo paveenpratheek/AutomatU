@@ -482,9 +482,11 @@ def test_an_ask_for_a_yes_in_the_users_own_chat_is_a_card_too_and_refused_it_is_
     c, work = env
     choose(c, work)
     send(c, "SAY [needs-yes: Delete the staging database]")
-    v = until(c, "PortFolio T", lambda v: any(m["kind"] == "ask" and m["state"] == "waiting" for m in v["messages"]))
+    # The card is written a moment before the turn ends and the agent goes idle: wait for both.
+    v = until(c, "PortFolio T", lambda v: any(m["kind"] == "ask" and m["state"] == "waiting" for m in v["messages"])
+              and v["agent"]["state"] == "idle")
     card = next(m for m in v["messages"] if m["kind"] == "ask")
-    assert card["data"]["kind"] == "yes" and v["agent"]["state"] == "idle", "it waits on the card, not in a turn"
+    assert card["data"]["kind"] == "yes", "it waits on the card, not in a turn"
     assert next(m for m in v["messages"] if m["kind"] == "message")["state"] == "waiting"
     send(c, "SAY other work goes on meanwhile")
     until(c, "PortFolio T", lambda v: any(m["text"] == "other work goes on meanwhile" for m in v["messages"]))
