@@ -293,6 +293,7 @@ class DeskAgentView(BaseModel):
     models: dict[str, list[DeskAgentModel]] = {}
     folder: str = ""         # where a newly chosen agent would work: the canvas's repository, if it plans one
     note: str = ""
+    cloud_pass: dict | None = None  # cloud mode only: remaining Hex Agent questions and mode info (t-ae91ac2916)
 
 
 class DeskAgentChoose(BaseModel):

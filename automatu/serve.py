@@ -10,21 +10,39 @@ notices, agents and timeline answers are typed, and their schema is served at
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
+from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
                      DeskAgentSend, DeskAgentView, GroupAdd, GroupClose, GroupMake, GroupPost)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
+_cloud_mcp = CloudMcpAsgi()
 
-app = FastAPI(title="AutomatU map view", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    async with _cloud_mcp.lifespan():
+        yield
+
+
+app = FastAPI(
+    title="AutomatU map view",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url="/api/openapi.json",
+    lifespan=_lifespan,
+)
 
 
 def mode() -> str:
@@ -637,11 +655,12 @@ def _desk_agent(canvas: str):
 
 
 @app.get("/api/desk-agents", response_model=DeskAgentView)
-def desk_agent_view(canvas: str) -> dict:
+def desk_agent_view(canvas: str, request: Request) -> dict:
     """What the Agents button on a canvas's hex opens: the agent placed at the
     desk whose Main canvas it is - or the choice of one - and the desk's chat."""
     if mode() == "cloud":
-        return {"canvas": canvas, "note": "Cloud showcase mode is read-only: local ACP desk agents run on the user's PC."}
+        from . import cloud_agent
+        return cloud_agent.view(request.cookies.get(cloud_agent.COOKIE_NAME), canvas)
     from .desk_agents import ELSEWHERE, MANAGER, messages, missing, models, said_by
     if missing():
         return {"canvas": canvas, "note": missing()}
@@ -670,26 +689,52 @@ def _taken(fn, *args):
 
 @app.post("/api/desk-agents/choose", response_model=DeskAgentView)
 def desk_agent_choose(ask: DeskAgentChoose, request: Request) -> dict:
-    """The user places an agent at the desk: agy or Claude, its model, and the
-    folder it works in - only from AutomatU's own page."""
+    """The user places an agent at the desk: agy or Claude locally, or the
+    read-only Vertex AI Gemini Flash showcase agent in cloud mode (t-ae91ac2916)."""
     _own_page(request, "place an agent at a desk")
-    _local_only("place an agent at a desk")
+    if _cloud():
+        from . import cloud_agent
+        try:
+            return cloud_agent.choose(
+                request.cookies.get(cloud_agent.COOKIE_NAME),
+                ask.canvas,
+                ask.agent,
+                ask.model,
+            )
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
     desk = _desk_of(ask.canvas)
     if desk is None:
         raise HTTPException(409, "Knowledge Desk does not say this canvas is a desk's Main canvas")
     from .desk_agents import MANAGER
     _taken(MANAGER.choose, desk, ask.agent, ask.model, ask.folder)
-    return desk_agent_view(ask.canvas)
+    return desk_agent_view(ask.canvas, request)
 
 
 @app.post("/api/desk-agents/send", response_model=DeskAgentView)
-def desk_agent_send(ask: DeskAgentSend, request: Request) -> dict:
-    """The user's message to the desk's agent: worked on now, or queued."""
+async def desk_agent_send(ask: DeskAgentSend, request: Request) -> dict:
+    """The user's message to the desk's agent: worked on now, or queued locally;
+    or answered via Vertex AI Gemini Flash (adk-desk) with 3-question cap in cloud mode."""
     _own_page(request, "give an agent work")
-    _local_only("give an agent work")
-    desk, m = _desk_agent(ask.canvas)
-    _taken(m.give, desk["slug"], "user", ask.text)
-    return desk_agent_view(ask.canvas)
+    if _cloud():
+        from . import cloud_agent
+        try:
+            return await cloud_agent.send(
+                request.cookies.get(cloud_agent.COOKIE_NAME),
+                ask.canvas,
+                ask.text,
+            )
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+    def _local_send() -> dict:
+        desk, m = _desk_agent(ask.canvas)
+        _taken(m.give, desk["slug"], "user", ask.text)
+        return desk_agent_view(ask.canvas, request)
+    return await run_in_threadpool(_local_send)
 
 
 @app.post("/api/desk-agents/answer", response_model=DeskAgentView)
@@ -700,7 +745,7 @@ def desk_agent_answer(ask: DeskAgentAnswer, request: Request) -> dict:
     desk, m = _desk_agent(ask.canvas)
     if not m.answer(desk["slug"], ask.ask, ask.allow):
         raise HTTPException(409, "the agent is not waiting on that")
-    return desk_agent_view(ask.canvas)
+    return desk_agent_view(ask.canvas, request)
 
 
 @app.post("/api/desk-agents/take-back", response_model=DeskAgentView)
@@ -710,7 +755,7 @@ def desk_agent_take_back(ask: DeskAgentItem, request: Request) -> dict:
     desk, m = _desk_agent(ask.canvas)
     if ask.item is None or not m.take_back(desk["slug"], ask.item):
         raise HTTPException(409, "that message is not waiting in the queue")
-    return desk_agent_view(ask.canvas)
+    return desk_agent_view(ask.canvas, request)
 
 
 @app.post("/api/desk-agents/stop", response_model=DeskAgentView)
@@ -719,24 +764,34 @@ def desk_agent_stop(ask: DeskAgentItem, request: Request) -> dict:
     _local_only("stop an agent")
     desk, m = _desk_agent(ask.canvas)
     m.stop(desk["slug"])
-    return desk_agent_view(ask.canvas)
+    return desk_agent_view(ask.canvas, request)
 
 
 @app.post("/api/desk-agents/detach", response_model=DeskAgentView)
 def desk_agent_detach(ask: DeskAgentItem, request: Request) -> dict:
     """The user takes the agent off the desk: its process goes, with what it started."""
     _own_page(request, "detach an agent")
-    _local_only("detach an agent")
+    if _cloud():
+        from . import cloud_agent
+        try:
+            return cloud_agent.detach(request.cookies.get(cloud_agent.COOKIE_NAME), ask.canvas)
+        except PermissionError as e:
+            raise HTTPException(403, str(e))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
     desk, m = _desk_agent(ask.canvas)
     if not m.detach(desk["slug"]):
         raise HTTPException(409, "no agent is at this desk")
-    return desk_agent_view(ask.canvas)
+    return desk_agent_view(ask.canvas, request)
 
 
 @app.get("/api/desk-agents/cards")
-def desk_agent_cards() -> dict:
+def desk_agent_cards(request: Request) -> dict:
     """The agents placed at desks, for Work Desks to list beside its own: each
     an A2A agent at /a2a/<slug>, its card at /a2a/<slug>/.well-known/agent-card.json."""
+    if _cloud():
+        from . import cloud_agent
+        return {"agents": cloud_agent.placed_cards(request.cookies.get(cloud_agent.COOKIE_NAME))}
     from .desk_agents import MANAGER
     return {"agents": MANAGER.cards()}
 
@@ -746,9 +801,12 @@ def desk_agent_cards() -> dict:
 @app.get("/api/groups")
 def groups_view() -> dict:
     """The builders' chat groups, kept by Work Desks: every group with its
-    members and its motives, open first, each with its messages."""
+    members and its motives, open first, each with its messages.
+    In cloud mode, returns a static read-only mock showcase chat so real
+    builder groups stay private (t-38a907e827)."""
     if mode() == "cloud":
-        return {"up": False, "note": "Chat groups are on the user's PC; the cloud showcase has none.", "groups": []}
+        from .representation import represent_groups
+        return represent_groups()
     from . import groups
     return groups.overview()
 
@@ -802,6 +860,8 @@ async def no_cache(request, call_next):
 
 from .desk_agents import A2AMount  # noqa: E402
 
+# Remote Showcase MCP (cloud mode, pass-gated Streamable HTTP, t-1c7ca5ec95) MUST sit before StaticFiles("/").
+app.router.routes.append(Route("/mcp", endpoint=_cloud_mcp, methods=["GET", "POST", "DELETE"]))
 app.mount("/a2a", A2AMount(), name="a2a")
 app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
 

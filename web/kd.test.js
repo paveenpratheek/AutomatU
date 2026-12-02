@@ -210,6 +210,18 @@ test('the representation banner and Ask pass bar explain skeleton mode, cover-le
   const unlocked = repBannerHtml({ required: true, unlocked: true, active: true, label: 'Google Recruiter', remaining: 2, max_runs: 3 });
   assert.match(unlocked, /Pass unlocked.*Google Recruiter.*1-hour session.*2 of 3 live Ask runs left/);
 
+  const unlockedFull = repBannerHtml({
+    required: true, unlocked: true, active: true, label: 'Google Recruiter',
+    remaining: 2, max_runs: 3, agent_remaining: 3, max_agent_runs: 3,
+    mcp_calls_remaining: 5, max_mcp_calls: 5, max_mcp_chars: 6000,
+    mcp_url: 'https://automatu-web.example.run.app/mcp',
+  });
+  assert.match(unlockedFull, /3 of 3 Hex Agent questions left/);
+  assert.match(unlockedFull, /5 of 5 MCP calls left/);
+  assert.match(unlockedFull, /Connect Claude \/ Gemini via MCP/);
+  assert.match(unlockedFull, /https:\/\/automatu-web\.example\.run\.app\/mcp/);
+  assert.match(unlockedFull, /Authorization: Bearer AU-XXXX-XXXX/);
+
   const spent = repBannerHtml({ required: true, unlocked: true, active: false, exhausted: true, label: 'Google Recruiter', remaining: 0, max_runs: 3 });
   assert.match(spent, /maps & citations stay unlocked/);
 

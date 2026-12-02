@@ -114,3 +114,17 @@ test('each form sends what the server takes', () => {
   assert.deepEqual(chatAsk('close', fd({ conclusion: ' Done. ' }), 'G', { motive: 'M-2' }), { path: '/api/groups/close', body: { group: 'G', motive: 'M-2', conclusion: 'Done.' } });
   assert.deepEqual(chatAsk('add', fd({ members: 'c d' }), 'G'), { path: '/api/groups/add', body: { group: 'G', members: ['c', 'd'] } });
 });
+
+test('a read-only mock showcase chat shows motives and coloured bubbles without write controls', () => {
+  const mockS = { ...S, mock: true, note: 'Mock Agent Chat (read-only showcase)' };
+  const side = chatSideHtml(mockS, 'AutomatU_Chat');
+  assert.match(side, /AutomatU_Chat/);
+  assert.match(side, /Mock showcase \(read-only\)/);
+  assert.doesNotMatch(side, /data-chat-dialog="new"/, 'no Add group chat in read-only mock mode');
+  const stage = chatHtml(mockS, 'AutomatU_Chat', { motive: 'M-2' }, NOW);
+  assert.match(stage, /class="ch-said ch-mock">Mock Agent Chat \(read-only showcase\)/);
+  assert.match(stage, /Read-only mock chat/);
+  assert.doesNotMatch(stage, /data-chat-dialog="close"/, 'no Close motive button in mock mode');
+  assert.doesNotMatch(stage, /data-chatform="send"/, 'no composer send form in mock mode');
+  assert.doesNotMatch(stage, /data-chatform="add"/, 'no add builder form in mock mode');
+});

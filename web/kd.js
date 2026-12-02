@@ -95,8 +95,21 @@ export function repBannerHtml(P) {
     const runs = P.remaining > 0
       ? `${P.remaining} of ${P.max_runs} live Ask run${P.max_runs === 1 ? '' : 's'} left`
       : `all ${P.max_runs} live Ask runs used — maps & citations stay unlocked`;
+    const agentPart = P.max_agent_runs != null
+      ? ` · ${P.agent_remaining ?? 0} of ${P.max_agent_runs} Hex Agent question${P.max_agent_runs === 1 ? '' : 's'} left`
+      : '';
+    const mcpPart = P.max_mcp_calls != null
+      ? ` · ${P.mcp_calls_remaining ?? 0} of ${P.max_mcp_calls} MCP call${P.max_mcp_calls === 1 ? '' : 's'} left`
+      : '';
+    const mcpUrl = P.mcp_url || '';
+    const mcpGuide = mcpUrl
+      ? `<details class="rep-mcp"><summary>Connect Claude / Gemini via MCP</summary>` +
+        `<div class="rep-mcp-body"><p>Point your Claude Code or Antigravity/Gemini MCP client at this Streamable HTTP endpoint using your Pass Code as Bearer token:</p>` +
+        `<pre><code>URL:    ${esc(mcpUrl)}\nHeader: Authorization: Bearer AU-XXXX-XXXX</code></pre>` +
+        `<p class="mt">Read-only showcase scope: <code>canvases</code>, <code>outline</code> (titles only), and <code>ask</code> (top 3 built-work citations). Budget: ${P.max_mcp_calls ?? 5} calls · ${P.max_mcp_chars ?? 6000} chars total · 1,500 chars/call.</p></div></details>`
+      : '';
     return `<div class="repbar-in ok"><span class="rep-pill ok">Pass unlocked</span>` +
-      `<span class="rep-tx"><b>${esc(P.label)}</b> · Real AutomatU records unlocked (1-hour session) · ${runs}</span></div>`;
+      `<span class="rep-tx"><b>${esc(P.label)}</b> · Real AutomatU records unlocked (1-hour session) · ${runs}${agentPart}${mcpPart}</span>${mcpGuide}</div>`;
   }
   const lead = P.expired
     ? `<b>1-hour pass session ended</b> — this view is back in representation mode. Enter your second <b>Pass Code</b> (provided in my cover letter or resume) to unlock AutomatU again.`

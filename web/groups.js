@@ -53,15 +53,18 @@ const when = (iso, now) => {
 /* The sidebar under Agent Chats: every group by name with its open motives, and Add group chat. */
 export function chatSideHtml(S, sel) {
   const groups = (S && S.groups) || [];
+  const mock = !!(S && S.mock);
   const rows = groups.map((g) => {
     const open = (g.motives || []).filter((m) => m.open).length;
     return `<button type="button" class="sl-row${g.group === sel ? ' on' : ''}" data-chat-group="${esc(g.group)}" title="${esc(g.group)}">` +
       `<span class="nm">${esc(g.group)}</span>${open ? `<span class="badge" aria-label="${open} open">${open}</span>` : ''}</button>`;
   }).join('');
   const none = !S ? 'Reading the group chats…' : !S.up ? (S.note || 'The groups could not be read.') : 'No group chat yet.';
-  return `<span class="sl-h">Group chats</span>` + (rows || `<span class="sl-empty">${esc(none)}</span>`) +
-    `<button type="button" class="sl-add" data-chat-dialog="new" title="Make a group chat and name its builders">` +
-    `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>Add group chat</button>`;
+  const foot = mock
+    ? `<span class="sl-empty">Mock showcase (read-only)</span>`
+    : `<button type="button" class="sl-add" data-chat-dialog="new" title="Make a group chat and name its builders">` +
+      `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>Add group chat</button>`;
+  return `<span class="sl-h">Group chats</span>` + (rows || `<span class="sl-empty">${esc(none)}</span>`) + foot;
 }
 
 function motivesHtml(G, cur) {
@@ -112,14 +115,16 @@ function composerHtml(G, M, ui, colors) {
     `<span class="ch-hint">${esc(hint)}</span></form>`;
 }
 
-function membersHtml(G, colors) {
+function membersHtml(G, colors, mock = false) {
   const rows = (G.members || []).map((m) =>
     `<li>${avatar(m.name, colors[m.name], 32)}<span class="ch-mm"><b style="color:${colors[m.name]}">${esc(m.name)}</b>` +
     `<span title="${esc(m.conversation_id ? 'ConversationID ' + m.conversation_id : 'Not joined yet')}">${m.joined_at ? 'Joined' : 'Not joined yet'}</span></span></li>`).join('');
+  const addForm = mock ? '' :
+    `<form class="ch-addb" data-chatform="add"><label for="chatadd" class="vh">Builder's name</label><input id="chatadd" name="members" placeholder="Add a builder by name" autocomplete="off" spellcheck="false">` +
+    `<button type="submit" class="kbtn quiet">Add</button></form>`;
   return `<aside class="ch-members" aria-label="Members"><h2>Members</h2><ul>${rows}` +
     `<li>${avatar(USER, USER_COLOR, 32)}<span class="ch-mm"><b style="color:${USER_COLOR}">You (User)</b><span>In every group</span></span></li></ul>` +
-    `<form class="ch-addb" data-chatform="add"><label for="chatadd" class="vh">Builder's name</label><input id="chatadd" name="members" placeholder="Add a builder by name" autocomplete="off" spellcheck="false">` +
-    `<button type="submit" class="kbtn quiet">Add</button></form>` +
+    addForm +
     `<p>Each member keeps one colour everywhere: its avatar, its name, and the edge of every message it writes.</p></aside>`;
 }
 
@@ -134,25 +139,30 @@ export function motiveOf(S, sel, motive) {
 export function chatHtml(S, sel, ui = {}, now = new Date()) {
   if (!S) return `<div class="ch-empty">Reading the group chats…</div>`;
   if (!S.up) return `<div class="ch-empty">${esc(S.note || 'The group chats could not be read.')}</div>`;
+  const mock = !!S.mock;
   const groups = S.groups || [];
   if (!groups.length) return `<div class="ch-empty"><b>No group chat yet.</b><span>Add one, name the builders in it, then tell each builder, in its own app, to join under that name.</span>` +
-    `<button type="button" class="kbtn" data-chat-dialog="new">Add group chat</button></div>`;
+    (mock ? '' : `<button type="button" class="kbtn" data-chat-dialog="new">Add group chat</button>`) + `</div>`;
   const G = groups.find((g) => g.group === sel) || groups[0];
   const colors = colorsOf(groups);
   const M = motiveOf(S, G.group, ui.motive);
+  const banner = mock && S.note ? `<p class="ch-said ch-mock">${esc(S.note)}</p>` : '';
   const said = ui.problem ? `<p class="ch-said bad" role="alert">${esc(ui.problem)}</p>` : (ui.said ? `<p class="ch-said">${esc(ui.said)}</p>` : '');
   const head = M ? `<div class="ch-head"><b class="mono">${esc(M.motive)}</b>${tagHtml(M.kind)}` +
     `<span class="ch-who">opened by ${esc(M.opened_by === USER ? 'you' : M.opened_by)}${(M.to || []).length ? ', for ' + M.to.map((t) => '@' + esc(t)).join(' ') : ''}</span>` +
     `<span class="ch-st ${M.open ? 'open' : 'closed'}">${M.open ? 'Open' : 'Closed'}</span>` +
-    (M.open ? `<button type="button" class="kbtn quiet ch-close" data-chat-dialog="close">Close ${esc(M.motive)}</button>` : '') + `</div>` : '';
+    (!mock && M.open ? `<button type="button" class="kbtn quiet ch-close" data-chat-dialog="close">Close ${esc(M.motive)}</button>` : '') + `</div>` : '';
   const lines = M ? (M.lines || []).map((l) => messageHtml(l, colors, now)).join('') +
     (M.open ? '' : `<li class="ch-end"><span>Closed: </span>${esc(M.conclusion)}</li>`) : '';
-  const conv = `<section class="ch-conv" aria-label="Conversation">${head}${said}` +
+  const comp = mock
+    ? `<div class="ch-comp ch-readonly"><span class="ch-hint">Read-only mock chat — live builder group chats run privately on the author's workspace.</span></div>`
+    : composerHtml(G, M, ui, colors);
+  const conv = `<section class="ch-conv" aria-label="Conversation">${head}${banner}${said}` +
     `<ol class="ch-msgs" id="chatmsgs" aria-label="${M ? 'Messages in ' + esc(M.motive) : 'Messages'}">${lines}` +
     `<li class="ch-rule">Only you close a motive. A message from an agent is never your yes.</li></ol>` +
     (ui.newer ? `<button type="button" class="ch-newer" data-chat-jump="1">New messages ↓</button>` : '') +
-    composerHtml(G, M, ui, colors) + `</section>`;
-  return `<div class="ch">${motivesHtml(G, M && M.motive)}${conv}${membersHtml(G, colors)}</div>`;
+    comp + `</section>`;
+  return `<div class="ch">${motivesHtml(G, M && M.motive)}${conv}${membersHtml(G, colors, mock)}</div>`;
 }
 
 /* The Add group chat dialog. f: { name, members: [], problem } */

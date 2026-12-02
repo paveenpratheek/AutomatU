@@ -116,3 +116,21 @@ test('the closed pop-up is gone from the page, not an empty box over the map', a
   const h = agentsHtml({ canvas: 'X', data: { canvas: 'X', note: 'no desk' } });
   assert.match(h, /role="dialog" aria-modal="true"/);
 });
+
+test('in cloud showcase mode only Gemini Flash is offered, without a local folder input, and the 3-question quota is shown', () => {
+  const cloudDesk = { slug: 'cloud-automatu', name: 'AutomatU (Cloud)', role: 'Read-only showcase agent', main_canvas: 'AutomatU', attached: ['Work Desks'], owner: 'cloud-gemini-flash' };
+  const cloudModels = { gemini: [{ id: 'gemini-3-flash-preview', name: 'Gemini Flash (Vertex AI)' }] };
+  const cp = { mode: 'cloud', label: 'Recruiter', used_agent_runs: 0, max_agent_runs: 3, agent_remaining: 3, remaining: 3, max_runs: 3 };
+  const pick = agentsHtml({ canvas: 'AutomatU', agent: 'agy', data: { canvas: 'AutomatU', desk: cloudDesk, agent: null, messages: [], models: cloudModels, folder: 'Cloud Showcase', cloud_pass: cp } }, NOW);
+  assert.match(pick, /value="gemini" data-agent-pick="gemini" checked>Gemini/);
+  assert.doesNotMatch(pick, /data-agent-pick="agy"|data-agent-pick="claude"/);
+  assert.doesNotMatch(pick, /id="tkfolder"/, 'cloud mode hides local filesystem folder input');
+  assert.match(pick, /Deploy Gemini agent/);
+  assert.match(pick, /3 of 3 questions left/);
+
+  const active = agentsHtml({ canvas: 'AutomatU', data: { canvas: 'AutomatU', desk: cloudDesk, agent: { agent: 'gemini', model: 'gemini-3-flash-preview', folder: 'Cloud Showcase', state: 'idle', working_on: null, steps: [], said: '' }, messages: [], models: cloudModels, cloud_pass: { ...cp, used_agent_runs: 3, agent_remaining: 0 } } }, NOW);
+  assert.match(active, /Gemini at the AutomatU \(Cloud\) desk/);
+  assert.match(active, /0 of 3 questions left/);
+  assert.match(active, /<textarea id="tktext"[^>]*disabled/);
+  assert.match(active, /class="asksend"[^>]*disabled/);
+});

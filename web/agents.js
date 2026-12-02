@@ -9,7 +9,7 @@
  */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export const AGENT_NAMES = { agy: 'Antigravity', claude: 'Claude' };
+export const AGENT_NAMES = { agy: 'Antigravity', claude: 'Claude', gemini: 'Gemini' };
 
 export function dayOf(at, now = new Date()) {
   const d = new Date(String(at || '').replace(' ', 'T'));
@@ -47,19 +47,28 @@ const SEND_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="
 
 /* The choice of an agent for the desk. A: the window's state; D: the view. */
 function chooseHtml(A, D) {
-  const agent = A.agent || 'agy';
+  const keys = Object.keys(D.models || {});
+  const choices = keys.length ? keys : ['agy', 'claude'];
+  const agent = choices.includes(A.agent) ? A.agent : choices[0];
   const ms = (D.models && D.models[agent]) || [];
   const model = ms.some((m) => m.id === A.model) ? A.model : (ms[0] ? ms[0].id : '');
   const folder = A.folder !== undefined ? A.folder : (D.folder || '');
+  const cp = D.cloud_pass && D.cloud_pass.mode === 'cloud' ? D.cloud_pass : null;
+  const intro = cp
+    ? `No agent is at the ${esc(D.desk.name)} hex yet. Deploy a read-only Vertex AI Gemini Flash agent for this session (${cp.agent_remaining} of ${cp.max_agent_runs} question${cp.max_agent_runs === 1 ? '' : 's'} left — separate from Knowledge Desk Ask).`
+    : `No agent is at the ${esc(D.desk.name)} desk yet. Choose one: AutomatU starts it and keeps it until you detach it or close AutomatU.`;
+  const workIn = cp
+    ? `<input type="hidden" name="folder" value="${esc(folder)}">`
+    : `<label class="tk-l" for="tkfolder">Works in</label><input id="tkfolder" name="folder" type="text" value="${esc(folder)}" placeholder="the project's folder, e.g. E:\\Coding CLI\\Portfolio" spellcheck="false">`;
   return `<form class="tk-choose" data-agentform="1">` +
-    `<p class="mt">No agent is at the ${esc(D.desk.name)} desk yet. Choose one: AutomatU starts it and keeps it until you detach it or close AutomatU.</p>` +
+    `<p class="mt">${intro}</p>` +
     `<div class="tk-l">Agent</div><div class="tk-seg" role="radiogroup" aria-label="Agent">` +
-    ['agy', 'claude'].map((a) => `<label class="${a === agent ? 'on' : ''}"><input type="radio" name="agent" value="${a}" data-agent-pick="${a}"${a === agent ? ' checked' : ''}>${AGENT_NAMES[a]}</label>`).join('') + `</div>` +
+    choices.map((a) => `<label class="${a === agent ? 'on' : ''}"><input type="radio" name="agent" value="${esc(a)}" data-agent-pick="${esc(a)}"${a === agent ? ' checked' : ''}>${esc(AGENT_NAMES[a] || a)}</label>`).join('') + `</div>` +
     `<label class="tk-l" for="tkmodel">Model</label><select id="tkmodel" name="model" data-agent-model="1">` +
     ms.map((m) => `<option value="${esc(m.id)}"${m.id === model ? ' selected' : ''}>${esc(m.name)}</option>`).join('') + `</select>` +
-    `<label class="tk-l" for="tkfolder">Works in</label><input id="tkfolder" name="folder" type="text" value="${esc(folder)}" placeholder="the project's folder, e.g. E:\\Coding CLI\\Portfolio" spellcheck="false">` +
+    workIn +
     (A.said ? `<p class="said">${esc(A.said)}</p>` : '') +
-    `<button type="submit" class="kbtn"${A.busy ? ' disabled' : ''}>Place the agent</button></form>`;
+    `<button type="submit" class="kbtn"${A.busy ? ' disabled' : ''}>${cp ? 'Deploy Gemini agent' : 'Place the agent'}</button></form>`;
 }
 
 /* One line of the chat. wide: the side panel shows the work in hand and the queue,
@@ -143,18 +152,28 @@ export function agentsHtml(A, now = new Date()) {
     if (wide) side = earlier || `<div class="mt">Nothing has been said at this desk yet.</div>`;
   } else {
     const ag = D.agent; dot = true;
+    const cp = D.cloud_pass && D.cloud_pass.mode === 'cloud' ? D.cloud_pass : null;
     const model = ((D.models && D.models[ag.agent]) || []).find((m) => m.id === ag.model);
     title = `${AGENT_NAMES[ag.agent] || ag.agent} at the ${D.desk.name} desk`;
-    sub = `${model ? model.name : ag.model} · ${STATE[ag.state] || ag.state}`;
-    detach = `<button type="button" class="tk-link" data-agent-detach="1" title="Take the agent off the desk: it stops, with what it started">Detach</button>`;
+    sub = cp
+      ? `${model ? model.name : ag.model} · ${cp.agent_remaining} of ${cp.max_agent_runs} question${cp.max_agent_runs === 1 ? '' : 's'} left`
+      : `${model ? model.name : ag.model} · ${STATE[ag.state] || ag.state}`;
+    detach = `<button type="button" class="tk-link" data-agent-detach="1" title="${cp ? 'Remove this read-only session agent and clear its chat' : 'Take the agent off the desk: it stops, with what it started'}">Detach</button>`;
     const lines = (D.messages || []).map((m) => lineHtml(m, ag, now, wide)).join('');
-    body = lines || `<p class="mt">Give the agent work. It answers here; a permission it needs is asked here too.</p>`;
+    body = lines || `<p class="mt">${cp ? `Ask how ${esc(D.canvas)} works at a high level. Powered by Vertex AI Gemini Flash with verified citations (${cp.agent_remaining} of ${cp.max_agent_runs} questions left).` : 'Give the agent work. It answers here; a permission it needs is asked here too.'}</p>`;
     const busy = ag.state !== 'idle';
+    const exhausted = !!(cp && cp.agent_remaining <= 0);
+    const placeholder = cp
+      ? (exhausted ? `All ${cp.max_agent_runs} Hex Agent questions used on this pass` : A.busy ? 'Asking Vertex AI Gemini Flash…' : `Ask a high-level question about ${D.canvas}…`)
+      : (busy ? 'Queued until the agent is free…' : 'Give the agent work…');
+    const hint = cp
+      ? (A.busy ? 'Asking Vertex AI Gemini Flash over A2A…' : exhausted ? `All ${cp.max_agent_runs} Hex Agent questions used — Knowledge Desk Ask and maps stay open` : `Read-only Gemini Flash · ${cp.agent_remaining} of ${cp.max_agent_runs} question${cp.max_agent_runs === 1 ? '' : 's'} left`)
+      : (wide ? (busy ? 'Sent while it works, it waits in the queue' : 'It starts as soon as you send') : ag.folder);
     foot = `<form class="askbox tk-form" data-agentsend="1"><label class="vh" for="tktext">Message the agent</label>` +
-      `<textarea id="tktext" name="text" rows="2" placeholder="${busy ? 'Queued until the agent is free…' : 'Give the agent work…'}">${esc(A.draft || '')}</textarea>` +
-      `<div class="askrow"><span class="mt${wide ? ' tk-hint' : ''}">${wide ? (busy ? 'Sent while it works, it waits in the queue' : 'It starts as soon as you send') : esc(ag.folder)}</span>` +
+      `<textarea id="tktext" name="text" rows="2" placeholder="${esc(placeholder)}"${exhausted ? ' disabled' : ''}>${esc(A.draft || '')}</textarea>` +
+      `<div class="askrow"><span class="mt${wide ? ' tk-hint' : ''}">${esc(hint)}</span>` +
       (ag.working_on && !wide ? `<button type="button" class="kbtn quiet" data-agent-stop="1">Stop</button>` : '') +
-      `<button type="submit" class="asksend" aria-label="Send"${A.busy ? ' disabled' : ''}>${SEND_ICON}</button></div></form>` +
+      `<button type="submit" class="asksend" aria-label="Send"${A.busy || exhausted ? ' disabled' : ''}>${SEND_ICON}</button></div></form>` +
       (A.said ? `<p class="said">${esc(A.said)}</p>` : '');
     foot = `<div class="tk-foot col">${foot}</div>`;
     if (wide) side = sideHtml(D, ag, now);

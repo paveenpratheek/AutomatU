@@ -205,7 +205,10 @@ function renderMain() {
        desk's Main canvas; a green dot while an agent is at the desk. */
     (view === 'root' ? cells.map((c) => {
       const name = reg[c.id].name, desk = deskOf(name);
-      return (reg[c.id].repos || []).length || desk ? agentsBoxHtml(c, name, desk ? desk.sitting : [], desk ? desk.name : '', placedOn(name)) : '';
+      const cloud = !!(S.pass && S.pass.required);
+      return (reg[c.id].repos || []).length || desk || cloud
+        ? agentsBoxHtml(c, name, desk ? desk.sitting : [], desk ? desk.name : (cloud ? name + ' (Cloud)' : ''), placedOn(name))
+        : '';
     }).join('') : '') +
     `</div>` +
     `<div class="legend">` + [['#E4E4E4', 'Canvas'], [TONES[0], 'Totem'], [mix(TONES[0], 0.4), 'Sub-totem or box: open'], ['#FFFFFF', 'Box with content: read'], ['#C6613F', 'Selected'], ['#E3A48C', 'Tracked by a desk']]
@@ -1434,7 +1437,7 @@ async function reloadAfterPassChange() {
   } catch (_) {}
   render();
   if (S.repo) { loadCode(); if (S.tab === 'code') loadTimeline(true); }
-  loadNotices(); loadDesks(); loadKd();
+  loadNotices(); loadDesks(); loadKd(); loadPlaced(); loadChats();
   if (inKd('flows')) openWorkflows();
   if (inKd('monitoring')) loadMon();
 }
@@ -1573,8 +1576,23 @@ function talkPost(path, body, done) {
   const T = S.talk;
   if (!T || T.busy) return;
   T.busy = true; T.said = '';
+  renderTalk();
   return post('/api/desk-agents/' + path, { canvas: T.canvas, ...body })
-    .then((j) => { if (j && j.canvas) { T.data = j; if (done) done(); } else T.said = (j && j.detail) || 'AutomatU did not take that.'; })
+    .then((j) => {
+      if (j && j.canvas) {
+        T.data = j;
+        if (j.cloud_pass && S.pass) {
+          S.pass = {
+            ...S.pass,
+            used_agent_runs: j.cloud_pass.used_agent_runs,
+            max_agent_runs: j.cloud_pass.max_agent_runs,
+            agent_remaining: j.cloud_pass.agent_remaining,
+          };
+          renderChrome();
+        }
+        if (done) done();
+      } else T.said = (j && j.detail) || 'AutomatU did not take that.';
+    })
     .catch(() => { T.said = 'AutomatU could not be reached.'; })
     .then(() => { T.busy = false; renderTalk(); loadTalk(); });
 }

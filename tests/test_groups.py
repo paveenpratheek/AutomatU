@@ -127,9 +127,11 @@ def test_cloud_groups_url_switch_forwards_with_bearer_and_keeps_cloud_showcase_i
     ov = tc.get("/api/groups").json()
     assert ov["up"] is False and "bearer token" in ov["note"]
 
-    # Cloud showcase mode keeps groups blocked even if AUTOMATU_GROUPS_URL is set
+    # Cloud showcase mode returns a static read-only mock chat (zero real groups leaked) and keeps POST blocked
     monkeypatch.setenv("AUTOMATU_MODE", "cloud")
     monkeypatch.setenv("AUTOMATU_WORKDESKS_TOKEN", "tok-cloud-owner")
     ov_cloud = tc.get("/api/groups").json()
-    assert ov_cloud["up"] is False and "cloud showcase has none" in ov_cloud["note"]
+    assert ov_cloud["up"] is True and ov_cloud["mock"] is True
+    assert [g["group"] for g in ov_cloud["groups"]] == ["Demo_Builder_Chat"]
+    assert "cloud_chat" not in str(ov_cloud)
     assert tc.post("/api/groups/make", json={"name": "x", "members": ["A"]}, headers=PAGE).status_code == 403

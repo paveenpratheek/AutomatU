@@ -187,17 +187,34 @@ def _pass(a) -> None:
     import os
     from .passes import create_pass, list_passes, revoke_pass
     if a.pass_action == "create":
-        r = create_pass(a.label, max_runs=a.runs)
-        print(f"demo pass for {r['label']}: {r['code']}  ({r['max_runs']} runs, hint {r['hint']})")
+        r = create_pass(
+            a.label,
+            max_runs=a.runs,
+            max_agent_runs=a.agent_runs,
+            max_mcp_calls=a.mcp_calls,
+            max_mcp_chars=a.mcp_chars,
+        )
+        print(
+            f"demo pass for {r['label']}: {r['code']}  "
+            f"({r['max_runs']} runs, {r['max_agent_runs']} agent, "
+            f"{r['max_mcp_calls']} mcp/{r['max_mcp_chars']} chars, hint {r['hint']})"
+        )
         pub = (os.environ.get("AUTOMATU_PUBLIC_URL") or "<your-cloud-url>").rstrip("/")
         print(f"  share link: {pub}/?pass={r['code']}")
+        print(f"  MCP endpoint: {pub}/mcp  (Authorization: Bearer {r['code']})")
     elif a.pass_action == "list":
         rows = list_passes()
         if not rows:
             print("no demo passes yet: automatu pass create --label \"Recruiter\"")
             return
         for r in rows:
-            print(f"  {r['hint']}  {r['status']:9s}  {r['used_runs']}/{r['max_runs']} runs  {r['label']}")
+            print(
+                f"  {r['hint']}  {r['status']:9s}  "
+                f"{r['used_runs']}/{r['max_runs']} runs  "
+                f"{r['used_agent_runs']}/{r['max_agent_runs']} agent  "
+                f"{r['used_mcp_calls']}/{r['max_mcp_calls']} mcp ({r['used_mcp_chars']}/{r['max_mcp_chars']} ch)  "
+                f"{r['label']}"
+            )
     elif a.pass_action == "revoke":
         r = revoke_pass(a.code)
         print(f"revoked {r['hint']} ({r['label']})")
@@ -268,9 +285,12 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("file"); ing.set_defaults(fn=_ingest_showcase)
     ps = sub.add_parser("pass", help="manage one-time demo passes for the cloud showcase")
     ps_sub = ps.add_subparsers(dest="pass_action", required=True)
-    ps_c = ps_sub.add_parser("create", help="create a demo pass code with a run cap")
+    ps_c = ps_sub.add_parser("create", help="create a demo pass code with run, agent, and MCP caps")
     ps_c.add_argument("--label", required=True, help="who this pass is for (e.g. 'Google Recruiter')")
-    ps_c.add_argument("--runs", type=int, default=3, help="how many live queries this pass allows (default 3)")
+    ps_c.add_argument("--runs", type=int, default=3, help="how many Knowledge Desk Ask queries this pass allows (default 3)")
+    ps_c.add_argument("--agent-runs", type=int, default=3, help="how many Cloud Hex Agent questions this pass allows (default 3)")
+    ps_c.add_argument("--mcp-calls", type=int, default=5, help="how many remote Showcase MCP calls this pass allows (default 5)")
+    ps_c.add_argument("--mcp-chars", type=int, default=6000, help="total remote Showcase MCP characters allowed across calls (default 6000)")
     ps_c.set_defaults(fn=_pass)
     ps_sub.add_parser("list", help="list all demo passes and their usage").set_defaults(fn=_pass)
     ps_r = ps_sub.add_parser("revoke", help="revoke a demo pass by its code or hint")
