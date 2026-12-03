@@ -1257,7 +1257,8 @@ function renderKd() {
 /* What the chat shows and what the user has picked or typed: kept across the
    reads every few seconds, so a refresh never resets the composer. */
 const CH = { sel: null, motive: null, mode: 'reply', tag: 'Discuss', to: [], draft: '', busy: false,
-  said: '', problem: '', newer: false, seen: {}, dialog: null, focusSel: null, newg: { name: '', members: [] }, closeF: {}, drawn: '' };
+  said: '', problem: '', newer: false, seen: {}, dialog: null, focusSel: null, newg: { name: '', members: [], codes: {} }, closeF: {}, drawn: '',
+  codeFor: null };   // the builder whose code is being set in the members panel (box 44)
 
 function loadChats() {
   return getJson('/api/groups').then((j) => {
@@ -1273,7 +1274,7 @@ function loadChats() {
    reads every few seconds never redraw over what is being typed. */
 function renderChats(force) {
   renderChrome();
-  if (!force && typingIn('.ch-comp, .ch-dlg, .ch-addb') && CH.drawn) return;
+  if (!force && typingIn('.ch-comp, .ch-dlg, .ch-addb, .ch-code') && CH.drawn) return;
   const M = motiveOf(S.groups, CH.sel, CH.motive);
   if (M) CH.motive = M.motive;
   const key = CH.sel + '/' + (M ? M.motive : ''), n = M ? (M.lines || []).length : 0;
@@ -1289,6 +1290,8 @@ function renderChats(force) {
   setHtml($('stage'), html);
   const nb = $('stage').querySelector('#chatmsgs');
   if (nb) nb.scrollTop = (was == null || atBottom || !box) ? nb.scrollHeight : keep;
+  // Codes typed in Add group chat go back into their fields here, never into the HTML (t-58c4e06bb7).
+  for (const inp of $('stage').querySelectorAll('[data-newg-code]')) inp.value = CH.newg.codes[inp.dataset.newgCode] || '';
   // Focus moves only when the user's act asks for it: a dialog opening, or back to the builder field after Add.
   const want = CH.focusSel && $('stage').querySelector(CH.focusSel);
   CH.focusSel = null;
@@ -1298,7 +1301,10 @@ function renderChats(force) {
 function chatClick(el) {
   const d = el.dataset;
   CH.said = ''; CH.problem = '';
-  if (d.chatGroup != null) { CH.sel = d.chatGroup; CH.motive = null; CH.mode = 'reply'; CH.to = []; S.tab = 'chats'; return render(); }
+  if (d.chatGroup != null) { CH.sel = d.chatGroup; CH.motive = null; CH.mode = 'reply'; CH.to = []; CH.codeFor = null; S.tab = 'chats'; return render(); }
+  if (d.chatCode != null) { CH.codeFor = d.chatCode; CH.focusSel = '#chatcode'; return renderChats(true); }
+  if (d.chatCodeCancel != null) { CH.codeFor = null; return renderChats(true); }
+  if (d.chatRemove != null) return chatRemove(d.chatRemove);
   if (d.chatMotive != null) { CH.motive = d.chatMotive; CH.mode = 'reply'; CH.to = []; return renderChats(true); }
   if (d.chatMode != null) { CH.mode = d.chatMode; return renderChats(true); }
   if (d.chatTag != null) { CH.tag = d.chatTag; return renderChats(true); }
@@ -1306,7 +1312,7 @@ function chatClick(el) {
   if (d.chatJump != null) { const b = $('stage').querySelector('#chatmsgs'); if (b) b.scrollTop = b.scrollHeight; return renderChats(true); }
   if (d.chatDialog != null) {
     CH.dialog = d.chatDialog || null;
-    if (CH.dialog === 'new') CH.newg = { name: '', members: [] };
+    if (CH.dialog === 'new') CH.newg = { name: '', members: [], codes: {} };
     if (CH.dialog === 'close') CH.closeF = {};
     CH.focusSel = CH.dialog ? '.ch-dlg input, .ch-dlg textarea' : null;
     if (S.tab !== 'chats') { S.tab = 'chats'; loadChats(); return render(); }
@@ -1319,13 +1325,34 @@ function chatClick(el) {
     CH.focusSel = '#ngadd';
     return renderChats(true);
   }
-  if (d.newgRemove != null) { CH.newg.members = CH.newg.members.filter((x) => x !== d.newgRemove); return renderChats(true); }
+  if (d.newgRemove != null) { CH.newg.members = CH.newg.members.filter((x) => x !== d.newgRemove); delete CH.newg.codes[d.newgRemove]; return renderChats(true); }
+}
+
+/* Removing a builder from the group shown: the user's own act, asked once.
+   Its past messages stay; its code still works in its other groups (box 44). */
+function chatRemove(name) {
+  const group = CH.sel;
+  if (!group || !window.confirm(`Remove ${name} from ${group}? Its past messages stay; it can no longer read, post or be named here. Its code still works in its other groups.`)) return;
+  const { path, body } = chatAsk('remove', null, group, { name });
+  CH.problem = ''; CH.said = `Removing ${name} from ${group}…`; CH.drawn = ''; renderChats(true);
+  post(path, body).then((j) => {
+    const problem = j.problem || (typeof j.detail === 'string' ? j.detail : '');
+    if (j.groups) S.groups = { up: j.up, note: j.note, groups: j.groups };
+    if (problem) CH.problem = problem;
+    else {
+      CH.to = CH.to.filter((x) => x !== name);
+      if (CH.codeFor === name) CH.codeFor = null;
+      CH.said = `${name} removed from ${group}. Its past messages stay.`;
+    }
+    CH.drawn = ''; render();
+  }).catch((err) => { CH.problem = 'AutomatU could not remove it: ' + err.message; CH.drawn = ''; renderChats(true); });
 }
 
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'chattext') CH.draft = t.value;
   else if (t.closest && t.closest('.ch-dlg')) {
+    if (t.dataset && t.dataset.newgCode != null) CH.newg.codes[t.dataset.newgCode] = t.value;
     if (t.name === 'name') CH.newg.name = t.value;
     if (t.name === 'conclusion') CH.closeF.conclusion = t.value;
   }
@@ -1334,6 +1361,7 @@ document.addEventListener('input', (e) => {
 /* Enter sends, Shift+Enter breaks the line; in the dialog's builder field, Enter adds the builder. */
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && CH.dialog && S.tab === 'chats') { CH.dialog = null; return renderChats(true); }
+  if (e.key === 'Escape' && CH.codeFor && S.tab === 'chats') { CH.codeFor = null; return renderChats(true); }
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   if (e.target.id === 'chattext') { e.preventDefault(); e.target.form.requestSubmit(); }
   else if (e.target.id === 'ngadd') { e.preventDefault(); const b = $('stage').querySelector('[data-newg-add]'); if (b) b.click(); }
@@ -1345,13 +1373,17 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const kind = f.dataset.chatform, fd = new FormData(f), M = motiveOf(S.groups, CH.sel, CH.motive);
   if (kind === 'make') CH.newg.name = String(fd.get('name') || '').trim();
-  const { path, body } = chatAsk(kind, fd, CH.sel, { ...CH, members: CH.newg.members }, !!(M && M.open));
+  const { path, body } = chatAsk(kind, fd, CH.sel, { ...CH, members: CH.newg.members, codes: CH.newg.codes }, !!(M && M.open));
+  if (kind === 'code' && body.code.length < 4) { CH.problem = 'A code needs at least 4 characters, with no spaces.'; return renderChats(true); }
   if (kind === 'send') {
     if (!body.text) return;
     if (!body.motive && !body.to.length) { CH.problem = 'Name whom it is for: pick at least one @name.'; return renderChats(true); }
     CH.busy = true; CH.draft = body.text;
   }
-  CH.said = ''; CH.problem = '';
+  CH.said = kind === 'code' ? `Saving ${body.name}'s code…` : ''; CH.problem = '';
+  // A typed code leaves the page as soon as it is sent (t-58c4e06bb7); if it is refused, the user types it again.
+  if (kind === 'code') CH.codeFor = null;
+  if (kind === 'make') CH.newg.codes = {};
   if (kind !== 'send') { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }
   CH.drawn = ''; renderChats(true);
   post(path, body).then((j) => {
@@ -1368,10 +1400,20 @@ document.addEventListener('submit', (e) => {
       const b = $('stage').querySelector('#chatmsgs'); if (b) b.scrollTop = b.scrollHeight;
     } else if (kind === 'make') {
       CH.sel = body.name; CH.motive = null; CH.dialog = null;
-      CH.said = `${body.name} made: tell each builder, in its own app, to join it under its name.`;
+      const G = (S.groups.groups || []).find((g) => g.group === body.name);
+      const none = G ? (G.members || []).filter((m) => m.has_code === false).map((m) => m.name) : [];
+      CH.newg = { name: '', members: [], codes: {} };
+      CH.said = none.length ? `${body.name} made. Set a code for ${none.join(', ')} before it can join.`
+        : `${body.name} made: tell each builder, in its own app, its code and to join under its name.`;
+    } else if (kind === 'code') {
+      CH.said = `${body.name}'s code is set, in every group. Tell ${body.name} the code in its own app.`;
     } else if (kind === 'close') {
       CH.dialog = null; CH.said = `${body.motive} closed.`;
-    } else if (kind === 'add') CH.said = 'Added: ' + body.members.join(', ') + '.';
+    } else if (kind === 'add') {
+      const G = (S.groups.groups || []).find((g) => g.group === body.group);
+      const none = G ? (G.members || []).filter((m) => body.members.includes(m.name) && m.has_code === false).map((m) => m.name) : [];
+      CH.said = 'Added: ' + body.members.join(', ') + '.' + (none.length ? ` Set a code for ${none.join(', ')} before it can join.` : '');
+    }
     CH.drawn = '';
     render();
   }).catch((err) => { CH.busy = false; CH.problem = 'AutomatU could not send it: ' + err.message; CH.drawn = ''; renderChats(true); });
@@ -2059,7 +2101,7 @@ document.addEventListener('click', (e) => {
   }
   const kds = e.target.closest('[data-kdsec]');
   if (kds) { S.kdSec = kds.dataset.kdsec; S.deskRun = null; if (S.kdSec === 'flows') openWorkflows(); if (S.kdSec === 'monitoring') loadMon(); return render(); }
-  const chb = e.target.closest('[data-chat-group], [data-chat-motive], [data-chat-mode], [data-chat-tag], [data-chat-to], [data-chat-jump], [data-chat-dialog], [data-newg-add], [data-newg-remove]');
+  const chb = e.target.closest('[data-chat-group], [data-chat-motive], [data-chat-mode], [data-chat-tag], [data-chat-to], [data-chat-jump], [data-chat-dialog], [data-newg-add], [data-newg-remove], [data-chat-code], [data-chat-code-cancel], [data-chat-remove]');
   if (chb && !chb.disabled) return chatClick(chb);
   const kdb = e.target.closest('button[data-kd]');
   if (kdb) return kdClick(kdb);

@@ -110,7 +110,7 @@ test('each form sends what the server takes', () => {
     { group: 'G', text: 'x', kind: 'Raise', to: ['a'], motive: null });
   assert.deepEqual(chatAsk('send', fd({ text: 'x' }), 'G', { mode: 'reply', motive: 'M-1', tag: 'Discuss', to: ['a'] }, false).body.motive, null,
     'a closed motive takes no reply: it opens a new one');
-  assert.deepEqual(chatAsk('make', fd({ name: ' Build ' }), null, { members: ['a', 'b'] }), { path: '/api/groups/make', body: { name: 'Build', members: ['a', 'b'] } });
+  assert.deepEqual(chatAsk('make', fd({ name: ' Build ' }), null, { members: ['a', 'b'] }), { path: '/api/groups/make', body: { name: 'Build', members: ['a', 'b'], codes: {} } });
   assert.deepEqual(chatAsk('close', fd({ conclusion: ' Done. ' }), 'G', { motive: 'M-2' }), { path: '/api/groups/close', body: { group: 'G', motive: 'M-2', conclusion: 'Done.' } });
   assert.deepEqual(chatAsk('add', fd({ members: 'c d' }), 'G'), { path: '/api/groups/add', body: { group: 'G', members: ['c', 'd'] } });
 });
@@ -127,4 +127,52 @@ test('a read-only mock showcase chat shows motives and coloured bubbles without 
   assert.doesNotMatch(stage, /data-chat-dialog="close"/, 'no Close motive button in mock mode');
   assert.doesNotMatch(stage, /data-chatform="send"/, 'no composer send form in mock mode');
   assert.doesNotMatch(stage, /data-chatform="add"/, 'no add builder form in mock mode');
+});
+
+// Box 44: builder codes and removing a member (Work Desks box 28, t-3b76978097)
+const CODED = { up: true, groups: [{ ...G, members: [
+  { ...MEMBERS[0], has_code: true }, { ...MEMBERS[1], has_code: false }] }] };
+
+test('the members panel says whether each builder has a code, never the code, and offers Set code and Remove', () => {
+  const h = chatHtml(CODED, 'AutomatU_Chat', { motive: 'M-2' }, NOW);
+  assert.match(h, /Joined · code set<\/span>/);
+  assert.match(h, /Not joined yet · <em>no code yet<\/em><\/span>/);
+  assert.match(h, /data-chat-code="AutomatU_Local" aria-label="Change AutomatU_Local's code">Change code<\/button>/);
+  assert.match(h, /data-chat-code="AutomatU_GCloud" aria-label="Set AutomatU_GCloud's code">Set code<\/button>/);
+  assert.match(h, /data-chat-remove="AutomatU_GCloud" aria-label="Remove AutomatU_GCloud from AutomatU_Chat">Remove<\/button>/);
+  assert.match(h, /class="ch-warn">A builder with no code can't join/, 'a builder with no code is called out');
+  assert.doesNotMatch(h, /data-chat-remove="User"/, 'the user is never removed');
+  assert.doesNotMatch(h, /data-chatform="code"/, 'the code form opens only when asked');
+  // an older server with no has_code: nothing claimed either way, no warning
+  const old = chatHtml(S, 'AutomatU_Chat', { motive: 'M-2' }, NOW);
+  assert.doesNotMatch(old, /code set|no code yet|ch-warn/);
+  // the read-only showcase mock: no controls at all
+  const mock = chatHtml({ ...CODED, mock: true }, 'AutomatU_Chat', { motive: 'M-2' }, NOW);
+  assert.doesNotMatch(mock, /data-chat-code|data-chat-remove|ch-warn|code set/);
+});
+
+test('setting a code is a password field that never carries a value, and says the old one stops', () => {
+  const set = chatHtml(CODED, 'AutomatU_Chat', { motive: 'M-2', codeFor: 'AutomatU_GCloud' }, NOW);
+  assert.match(set, /<form class="ch-code" data-chatform="code" aria-label="Set AutomatU_GCloud's code">/);
+  assert.match(set, /<input id="chatcode" name="code" type="password" minlength="4" maxlength="128" autocomplete="new-password"/);
+  assert.doesNotMatch(set, /id="chatcode"[^>]*value=/, 'the page never writes a code into the field');
+  assert.doesNotMatch(set, /The old code stops/);
+  const change = chatHtml(CODED, 'AutomatU_Chat', { motive: 'M-2', codeFor: 'AutomatU_Local' }, NOW);
+  assert.match(change, /The old code stops working at once, in every group\./);
+});
+
+test('Add group chat takes a code for each builder named, as a password field drawn empty', () => {
+  const ng = newGroupHtml(S, { name: 'Build', members: ['AutomatU_Local', 'New_One'], codes: { New_One: 'Agent47' } });
+  assert.match(ng, /<input type="password" data-newg-code="AutomatU_Local" maxlength="128" autocomplete="new-password"/);
+  assert.match(ng, /<input type="password" data-newg-code="New_One" maxlength/);
+  assert.doesNotMatch(ng, /Agent47/, 'a typed code is never written into the HTML (t-58c4e06bb7)');
+  assert.match(ng, /its code and to join under its name/);
+});
+
+test('the code, remove and make forms send what the server takes, and no blank code', () => {
+  const fd = (o) => ({ get: (k) => o[k] ?? null });
+  assert.deepEqual(chatAsk('make', fd({ name: 'B' }), null, { members: ['a', 'b', 'c'], codes: { a: ' Agent47 ', b: '  ', z: 'nope' } }).body,
+    { name: 'B', members: ['a', 'b', 'c'], codes: { a: 'Agent47' } }, 'blank and unnamed builders send no code');
+  assert.deepEqual(chatAsk('code', fd({ code: ' Agent47 ' }), 'G', { codeFor: 'a' }), { path: '/api/groups/code', body: { name: 'a', code: 'Agent47', group: 'G' } });
+  assert.deepEqual(chatAsk('remove', null, 'G', { name: 'a' }), { path: '/api/groups/remove', body: { group: 'G', name: 'a' } });
 });

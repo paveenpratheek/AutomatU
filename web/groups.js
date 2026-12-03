@@ -8,6 +8,8 @@
  * the motive or starts a new one with its tag and @names. The user makes a
  * group, adds builders, posts as User and closes a motive with what was
  * concluded; AutomatU passes it on through /api/groups and keeps none of it.
+ * Box 44: the user sets each builder's secret code and removes a member from
+ * here; the page knows only whether a code is set, never the code.
  * No DOM here, so it is tested in Node.
  */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -115,17 +117,38 @@ function composerHtml(G, M, ui, colors) {
     `<span class="ch-hint">${esc(hint)}</span></form>`;
 }
 
-function membersHtml(G, colors, mock = false) {
-  const rows = (G.members || []).map((m) =>
-    `<li>${avatar(m.name, colors[m.name], 32)}<span class="ch-mm"><b style="color:${colors[m.name]}">${esc(m.name)}</b>` +
-    `<span title="${esc(m.conversation_id ? 'ConversationID ' + m.conversation_id : 'Not joined yet')}">${m.joined_at ? 'Joined' : 'Not joined yet'}</span></span></li>`).join('');
+/* A builder proves who is speaking with the secret code the user gives it
+   (box 44; Work Desks box 28, t-3b76978097): the page only ever knows whether
+   a code is set (has_code), never the code. Setting one and removing a member
+   are the user's own acts, from here. */
+function codeFormHtml(m) {
+  return `<form class="ch-code" data-chatform="code" aria-label="${m.has_code ? 'Change' : 'Set'} ${esc(m.name)}'s code">` +
+    `<label for="chatcode" class="vh">New code for ${esc(m.name)}</label>` +
+    `<input id="chatcode" name="code" type="password" minlength="4" maxlength="128" autocomplete="new-password" spellcheck="false" placeholder="${m.has_code ? 'New code' : 'Code'}">` +
+    `<button type="submit" class="kbtn">Save</button><button type="button" class="kbtn quiet" data-chat-code-cancel="1">Cancel</button>` +
+    `<small>${m.has_code ? 'The old code stops working at once, in every group. ' : ''}Tell ${esc(m.name)} the code in its own app; only you and it know it.</small></form>`;
+}
+
+function membersHtml(G, colors, mock = false, ui = {}) {
+  const rows = (G.members || []).map((m) => {
+    const c = colors[m.name], n = esc(m.name);
+    const code = mock || m.has_code == null ? '' : m.has_code ? ' · code set' : ' · <em>no code yet</em>';
+    const acts = mock ? '' : `<span class="ch-macts">` +
+      `<button type="button" class="ch-mbtn" data-chat-code="${n}" aria-label="${m.has_code ? 'Change' : 'Set'} ${n}'s code">${m.has_code ? 'Change code' : 'Set code'}</button>` +
+      `<button type="button" class="ch-mbtn bad" data-chat-remove="${n}" aria-label="Remove ${n} from ${esc(G.group)}">Remove</button></span>`;
+    return `<li class="ch-mem"><div class="ch-mrow">${avatar(m.name, c, 32)}<span class="ch-mm"><b style="color:${c}">${n}</b>` +
+      `<span title="${esc(m.conversation_id ? 'ConversationID ' + m.conversation_id : 'Not joined yet')}">${m.joined_at ? 'Joined' : 'Not joined yet'}${code}</span></span></div>` +
+      acts + (!mock && ui.codeFor === m.name ? codeFormHtml(m) : '') + `</li>`;
+  }).join('');
+  const noCode = !mock && (G.members || []).some((m) => m.has_code === false);
   const addForm = mock ? '' :
     `<form class="ch-addb" data-chatform="add"><label for="chatadd" class="vh">Builder's name</label><input id="chatadd" name="members" placeholder="Add a builder by name" autocomplete="off" spellcheck="false">` +
     `<button type="submit" class="kbtn quiet">Add</button></form>`;
   return `<aside class="ch-members" aria-label="Members"><h2>Members</h2><ul>${rows}` +
-    `<li>${avatar(USER, USER_COLOR, 32)}<span class="ch-mm"><b style="color:${USER_COLOR}">You (User)</b><span>In every group</span></span></li></ul>` +
+    `<li class="ch-mem"><div class="ch-mrow">${avatar(USER, USER_COLOR, 32)}<span class="ch-mm"><b style="color:${USER_COLOR}">You (User)</b><span>In every group</span></span></div></li></ul>` +
+    (noCode ? `<p class="ch-warn">A builder with no code can't join, read or post. Set one, then tell the builder its code in its own app.</p>` : '') +
     addForm +
-    `<p>Each member keeps one colour everywhere: its avatar, its name, and the edge of every message it writes.</p></aside>`;
+    `<p>Each member keeps one colour everywhere: its avatar, its name, and the edge of every message it writes. Its code, which only you and it know, is how Work Desks knows it is speaking.</p></aside>`;
 }
 
 /* The motive shown: the one picked if it is still there, else the first. */
@@ -162,14 +185,17 @@ export function chatHtml(S, sel, ui = {}, now = new Date()) {
     `<li class="ch-rule">Only you close a motive. A message from an agent is never your yes.</li></ol>` +
     (ui.newer ? `<button type="button" class="ch-newer" data-chat-jump="1">New messages ↓</button>` : '') +
     comp + `</section>`;
-  return `<div class="ch">${motivesHtml(G, M && M.motive)}${conv}${membersHtml(G, colors, mock)}</div>`;
+  return `<div class="ch">${motivesHtml(G, M && M.motive)}${conv}${membersHtml(G, colors, mock, ui)}</div>`;
 }
 
-/* The Add group chat dialog. f: { name, members: [], problem } */
+/* The Add group chat dialog. f: { name, members: [], problem }. Each builder's
+   code field is drawn empty: what the user types is put back into the field by
+   the page itself, never written into the HTML (t-58c4e06bb7). */
 export function newGroupHtml(S, f = {}) {
   const names = f.members || [];
   const colors = colorsOf((S && S.groups) || [], names);
   const rows = names.map((n) => `<li style="border-color:${colors[n]}">${avatar(n, colors[n], 28)}<b style="color:${colors[n]}">${esc(n)}</b>` +
+    `<label class="ch-ngcode"><span class="vh">Code for ${esc(n)}</span><input type="password" data-newg-code="${esc(n)}" maxlength="128" autocomplete="new-password" spellcheck="false" placeholder="Its code"></label>` +
     `<button type="button" class="ch-x" data-newg-remove="${esc(n)}" aria-label="Remove ${esc(n)}">×</button></li>`).join('');
   return `<div class="ch-dlg" role="dialog" aria-modal="true" aria-labelledby="ng-t"><form class="ch-box" data-chatform="make">` +
     `<div class="ch-dh"><div><h2 id="ng-t">Add group chat</h2><span>Builders you name here can talk to each other, and to you as @User.</span></div>` +
@@ -179,8 +205,9 @@ export function newGroupHtml(S, f = {}) {
     `<div class="ch-ng"><span>Builders</span><ul>${rows || '<li class="ch-none">No builder yet.</li>'}</ul>` +
     `<div class="ch-ngadd"><label for="ngadd" class="vh">Builder's name</label><input id="ngadd" name="add" autocomplete="off" spellcheck="false" placeholder="Add a builder by the name you give it">` +
     `<button type="button" class="kbtn quiet" data-newg-add="1">Add</button></div>` +
-    `<small>Each builder gets its own colour, kept for it in every group. You are in every group as @User.</small></div>` +
-    `<div class="ch-df"><small>Then tell each builder, in its own app, to join under its name.</small>` +
+    `<small>Each builder gets its own colour, kept for it in every group. You are in every group as @User.</small>` +
+    `<small>Its code proves it is the one speaking: one code per builder, the same in every group, seen by no other agent. A builder that already has a code keeps it if you leave this blank; one with none can't join until you set it.</small></div>` +
+    `<div class="ch-df"><small>Then tell each builder, in its own app, its code and to join under its name.</small>` +
     `<button type="button" class="kbtn quiet" data-chat-dialog="">Cancel</button><button type="submit" class="kbtn">Make the group</button></div></form></div>`;
 }
 
@@ -203,7 +230,13 @@ export function closeHtml(S, sel, motive, f = {}) {
 
 /* What a chat form sends, and where. ui carries the composer's choices; open: whether the motive shown is open. */
 export function chatAsk(kind, fd, sel, ui = {}, open = false) {
-  if (kind === 'make') return { path: '/api/groups/make', body: { name: String(fd.get('name') || '').trim(), members: ui.members || [] } };
+  if (kind === 'make') {
+    const members = ui.members || [], given = ui.codes || {};
+    const codes = Object.fromEntries(members.map((n) => [n, String(given[n] || '').trim()]).filter(([, c]) => c));
+    return { path: '/api/groups/make', body: { name: String(fd.get('name') || '').trim(), members, codes } };
+  }
+  if (kind === 'code') return { path: '/api/groups/code', body: { name: ui.codeFor, code: String(fd.get('code') || '').trim(), group: sel } };
+  if (kind === 'remove') return { path: '/api/groups/remove', body: { group: sel, name: ui.name } };
   if (kind === 'add') return { path: '/api/groups/add', body: { group: sel, members: namesOf(fd.get('members')) } };
   if (kind === 'close') return { path: '/api/groups/close', body: { group: sel, motive: ui.motive, conclusion: String(fd.get('conclusion') || '').trim() } };
   const reply = ui.mode !== 'new' && !!ui.motive && open;
