@@ -835,12 +835,14 @@ def represent_groups() -> dict:
                         "conversation_id": "demo-conv-local",
                         "added_at": "2026-12-02T06:00:00+00:00",
                         "joined_at": "2026-12-02T06:05:00+00:00",
+                        "has_code": True,
                     },
                     {
                         "name": "Cloud_Builder",
                         "conversation_id": "demo-conv-cloud",
                         "added_at": "2026-12-02T06:00:01+00:00",
                         "joined_at": "2026-12-02T06:06:00+00:00",
+                        "has_code": True,
                     },
                 ],
                 "motives": [

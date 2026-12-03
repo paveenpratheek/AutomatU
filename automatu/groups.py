@@ -86,16 +86,42 @@ def overview() -> dict:
         return {"up": False, "note": f"Work Desks' groups could not be read: {type(e).__name__}: {e}"[:300], "groups": []}
 
 
-def make(name: str, members: list[str]) -> dict:
+def make(name: str, members: list[str], codes: dict[str, str] | None = None) -> dict:
     if cloud_url():
-        return _http("POST", "/groups/make", {"name": name, "members": members})
-    return _store().make_group(name, members)
+        payload: dict = {"name": name, "members": members}
+        if codes:
+            payload["codes"] = codes
+        return _http("POST", "/groups/make", payload)
+    return _store().make_group(name, members, codes=codes)
 
 
-def add(group: str, members: list[str]) -> dict:
+def add(group: str, members: list[str], codes: dict[str, str] | None = None) -> dict:
     if cloud_url():
-        return _http("POST", "/groups/add", {"group": group, "members": members})
-    return _store().add_members(group, members)
+        payload: dict = {"group": group, "members": members}
+        if codes:
+            payload["codes"] = codes
+        return _http("POST", "/groups/add", payload)
+    return _store().add_members(group, members, codes=codes)
+
+
+def set_code(name: str, code: str, group: str | None = None) -> dict:
+    """Set or rotate a builder's secret code (stored hashed in Work Desks, t-ee0215aed4)."""
+    grp = (group or "").strip() or None
+    if cloud_url():
+        return _http("POST", "/groups/code", {"name": name, "code": code, "group": grp})
+    g = _store()
+    if grp:
+        g.check_member(grp, name)
+        g.set_code(name, code)
+        return g.view(grp)
+    return g.set_code(name, code)
+
+
+def remove(group: str, name: str) -> dict:
+    """Remove a builder member from a group while keeping past messages (t-ee0215aed4)."""
+    if cloud_url():
+        return _http("POST", "/groups/remove", {"group": group, "name": name})
+    return _store().remove_member(group, name)
 
 
 def post(group: str, text: str, kind: str | None, to: list[str], motive: str | None) -> dict:

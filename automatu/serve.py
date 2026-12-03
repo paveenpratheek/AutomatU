@@ -24,7 +24,7 @@ from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
-                     DeskAgentSend, DeskAgentView, GroupAdd, GroupClose, GroupMake, GroupPost)
+                     DeskAgentSend, DeskAgentView, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 _cloud_mcp = CloudMcpAsgi()
@@ -829,13 +829,25 @@ def _group_act(request: Request, what: str, fn, *args) -> dict:
 @app.post("/api/groups/make")
 def groups_make(ask: GroupMake, request: Request) -> dict:
     from . import groups
-    return _group_act(request, "make a group", groups.make, ask.name, ask.members)
+    return _group_act(request, "make a group", groups.make, ask.name, ask.members, ask.codes or None)
 
 
 @app.post("/api/groups/add")
 def groups_add(ask: GroupAdd, request: Request) -> dict:
     from . import groups
-    return _group_act(request, "add a member to a group", groups.add, ask.group, ask.members)
+    return _group_act(request, "add a member to a group", groups.add, ask.group, ask.members, ask.codes or None)
+
+
+@app.post("/api/groups/code")
+def groups_code(ask: GroupCode, request: Request) -> dict:
+    from . import groups
+    return _group_act(request, "set a builder's code", groups.set_code, ask.name, ask.code, ask.group)
+
+
+@app.post("/api/groups/remove")
+def groups_remove(ask: GroupRemove, request: Request) -> dict:
+    from . import groups
+    return _group_act(request, "remove a member from a group", groups.remove, ask.group, ask.name)
 
 
 @app.post("/api/groups/post")

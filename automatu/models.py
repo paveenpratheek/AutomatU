@@ -314,17 +314,32 @@ class DeskAgentAnswer(BaseModel):
     allow: bool
 
 
-# ------------------------------------------------------------- chat groups (box 41)
+# ------------------------------------------------------------- chat groups (box 41, 44)
 
 class GroupMake(BaseModel):
-    """The user makes a group and names the builders in it."""
+    """The user makes a group and names the builders in it (with optional secret codes)."""
     name: str
     members: list[str]
+    codes: dict[str, str] = {}
 
 
 class GroupAdd(BaseModel):
     group: str
     members: list[str]
+    codes: dict[str, str] = {}
+
+
+class GroupCode(BaseModel):
+    """Set or rotate one builder's secret code across all chat groups (t-ee0215aed4)."""
+    name: str
+    code: str
+    group: str | None = None
+
+
+class GroupRemove(BaseModel):
+    """Remove a builder from a group while keeping its past messages (t-ee0215aed4)."""
+    group: str
+    name: str
 
 
 class GroupPost(BaseModel):

@@ -35,11 +35,22 @@ def c(monkeypatch):
 
 def test_the_user_makes_a_group_posts_as_user_and_closes_a_motive_from_the_page(c):
     assert c.get("/api/groups").json() == {"up": True, "note": "", "groups": []}
-    j = c.post("/api/groups/make", json={"name": "build", "members": ["claude-t", "agy-t"]}, headers=PAGE).json()
+    j = c.post("/api/groups/make", json={"name": "build", "members": ["claude-t", "agy-t"], "codes": {"claude-t": "synth-au-1111"}},
+               headers=PAGE).json()
     assert j["problem"] == "" and [m["name"] for m in j["groups"][0]["members"]] == ["agy-t", "claude-t"]
+    assert {m["name"]: m["has_code"] for m in j["groups"][0]["members"]} == {"agy-t": False, "claude-t": True}
+    assert "synth-au-1111" not in str(j)
+    j = c.post("/api/groups/code", json={"group": "build", "name": "agy-t", "code": "synth-au-2222"}, headers=PAGE).json()
+    assert j["problem"] == "" and {m["name"]: m["has_code"] for m in j["groups"][0]["members"]} == {"agy-t": True, "claude-t": True}
+    assert "synth-au-2222" not in str(j)
+    dup_code = c.post("/api/groups/code", json={"group": "build", "name": "agy-t", "code": "synth-au-1111"}, headers=PAGE).json()
+    assert "another builder already has that code" in dup_code["problem"] and dup_code["done"] is None
     j = c.post("/api/groups/post", json={"group": "build", "text": "Which port?", "kind": "Raise", "to": ["claude-t"]},
                headers=PAGE).json()
     assert j["done"]["line"] == "M-1 #Raise @claude-t: Which port?" and j["done"]["author"] == "User"
+    leak = c.post("/api/groups/post", json={"group": "build", "text": "Do not leak synth-au-1111!", "motive": "M-1"},
+                  headers=PAGE).json()
+    assert "may not contain a builder's secret code" in leak["problem"] and leak["done"] is None
     j = c.post("/api/groups/post", json={"group": "build", "text": "And this", "kind": "Raise", "to": ["claude-t"]},
                headers=PAGE).json()
     assert j["done"]["motive"] == "M-2", "the user may hold as many open motives as they like"
@@ -48,12 +59,19 @@ def test_the_user_makes_a_group_posts_as_user_and_closes_a_motive_from_the_page(
     j = c.post("/api/groups/close", json={"group": "build", "motive": "M-1", "conclusion": "Port 7798."}, headers=PAGE).json()
     ms = j["groups"][0]["motives"]
     assert [(m["motive"], m["open"]) for m in ms] == [("M-2", True), ("M-1", False)] and ms[1]["conclusion"] == "Port 7798."
-    j = c.post("/api/groups/add", json={"group": "build", "members": ["third-t"]}, headers=PAGE).json()
+    j = c.post("/api/groups/add", json={"group": "build", "members": ["third-t"], "codes": {"third-t": "synth-au-3333"}}, headers=PAGE).json()
     assert "third-t" in [m["name"] for m in j["groups"][0]["members"]]
+    assert {m["name"]: m["has_code"] for m in j["groups"][0]["members"]}["third-t"] is True
+    bad_rm = c.post("/api/groups/remove", json={"group": "build", "name": "User"}, headers=PAGE).json()
+    assert "User is in every group" in bad_rm["problem"] and bad_rm["done"] is None
+    j = c.post("/api/groups/remove", json={"group": "build", "name": "third-t"}, headers=PAGE).json()
+    assert j["problem"] == "" and [m["name"] for m in j["groups"][0]["members"]] == ["agy-t", "claude-t"]
 
 
 def test_only_automatus_own_page_changes_a_group(c):
     for path, body in [("make", {"name": "g", "members": ["a"]}), ("add", {"group": "g", "members": ["b"]}),
+                       ("code", {"name": "a", "code": "synth-own-1111"}),
+                       ("remove", {"group": "g", "name": "a"}),
                        ("post", {"group": "g", "text": "x", "kind": "Discuss", "to": ["a"]}),
                        ("close", {"group": "g", "motive": "M-1", "conclusion": "x"})]:
         assert c.post("/api/groups/" + path, json=body, headers={"origin": "http://evil.example"}).status_code == 403
@@ -91,11 +109,24 @@ def test_cloud_groups_url_switch_forwards_with_bearer_and_keeps_cloud_showcase_i
         if req.url.path == "/groups/make":
             if body["name"] == "dup":
                 return httpx.Response(400, json={"error": "there is already a group called dup"})
-            g = {"group": body["name"], "members": [{"name": m, "conversation_id": None} for m in body["members"]], "motives": []}
+            codes = body.get("codes") or {}
+            g = {"group": body["name"],
+                 "members": [{"name": m, "conversation_id": None, "has_code": bool(codes.get(m))} for m in body["members"]],
+                 "motives": []}
             state["groups"] = [g]
             return httpx.Response(200, json=g)
         if req.url.path == "/groups/add":
-            state["groups"][0]["members"].append({"name": body["members"][0], "conversation_id": None})
+            codes = body.get("codes") or {}
+            state["groups"][0]["members"].append({"name": body["members"][0], "conversation_id": None,
+                                                  "has_code": bool(codes.get(body["members"][0]))})
+            return httpx.Response(200, json=state["groups"][0])
+        if req.url.path == "/groups/code":
+            for m in state["groups"][0]["members"]:
+                if m["name"] == body["name"]:
+                    m["has_code"] = True
+            return httpx.Response(200, json=state["groups"][0])
+        if req.url.path == "/groups/remove":
+            state["groups"][0]["members"] = [m for m in state["groups"][0]["members"] if m["name"] != body["name"]]
             return httpx.Response(200, json=state["groups"][0])
         if req.url.path == "/groups/post":
             return httpx.Response(200, json={"group": body["group"], "motive": "M-1", "opened": True, "author": "User",
@@ -114,8 +145,12 @@ def test_cloud_groups_url_switch_forwards_with_bearer_and_keeps_cloud_showcase_i
     assert j["problem"] == "" and j["groups"][0]["group"] == "cloud_chat"
     bad = tc.post("/api/groups/make", json={"name": "dup", "members": ["A"]}, headers=PAGE).json()
     assert "already a group called dup" in bad["problem"] and bad["done"] is None
-    j = tc.post("/api/groups/add", json={"group": "cloud_chat", "members": ["C"]}, headers=PAGE).json()
-    assert len(j["groups"][0]["members"]) == 3
+    j = tc.post("/api/groups/add", json={"group": "cloud_chat", "members": ["C"], "codes": {"C": "synth-url-33"}}, headers=PAGE).json()
+    assert len(j["groups"][0]["members"]) == 3 and j["groups"][0]["members"][2]["has_code"] is True
+    j = tc.post("/api/groups/code", json={"group": "cloud_chat", "name": "A", "code": "synth-url-11"}, headers=PAGE).json()
+    assert j["problem"] == "" and j["groups"][0]["members"][0]["has_code"] is True
+    j = tc.post("/api/groups/remove", json={"group": "cloud_chat", "name": "C"}, headers=PAGE).json()
+    assert j["problem"] == "" and [m["name"] for m in j["groups"][0]["members"]] == ["A", "B"]
     j = tc.post("/api/groups/post", json={"group": "cloud_chat", "text": "Hi", "kind": "Raise", "to": ["A"]}, headers=PAGE).json()
     assert j["done"]["line"] == "M-1 #Raise @A: Hi"
     j = tc.post("/api/groups/close", json={"group": "cloud_chat", "motive": "M-1", "conclusion": "Done."}, headers=PAGE).json()
@@ -133,5 +168,8 @@ def test_cloud_groups_url_switch_forwards_with_bearer_and_keeps_cloud_showcase_i
     ov_cloud = tc.get("/api/groups").json()
     assert ov_cloud["up"] is True and ov_cloud["mock"] is True
     assert [g["group"] for g in ov_cloud["groups"]] == ["Demo_Builder_Chat"]
+    assert all(m["has_code"] is True for m in ov_cloud["groups"][0]["members"])
     assert "cloud_chat" not in str(ov_cloud)
     assert tc.post("/api/groups/make", json={"name": "x", "members": ["A"]}, headers=PAGE).status_code == 403
+    assert tc.post("/api/groups/code", json={"name": "A", "code": "synth-cloud-11"}, headers=PAGE).status_code == 403
+    assert tc.post("/api/groups/remove", json={"group": "x", "name": "A"}, headers=PAGE).status_code == 403
