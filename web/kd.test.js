@@ -228,6 +228,11 @@ test('the representation banner and Ask pass bar explain skeleton mode, cover-le
   const expired = repBannerHtml({ required: true, unlocked: false, active: false, expired: true });
   assert.match(expired, /1-hour pass session ended.*second <b>Pass Code<\/b>/);
 
+  const unlocked2h = repBannerHtml({ required: true, unlocked: true, active: true, label: 'Double Pass', remaining: 6, max_runs: 6, ttl_hours: 2 });
+  assert.match(unlocked2h, /2-hour session.*6 of 6 live Ask runs left/);
+  const expired2h = repBannerHtml({ required: true, unlocked: false, active: false, expired: true, ttl_hours: 2 });
+  assert.match(expired2h, /2-hour pass session ended/);
+
   assert.equal(passBarHtml(null), '');
   assert.equal(passBarHtml({ required: false, active: true }), '');
   const ask = passBarHtml({ required: true, unlocked: false, active: false });

@@ -193,11 +193,12 @@ def _pass(a) -> None:
             max_agent_runs=a.agent_runs,
             max_mcp_calls=a.mcp_calls,
             max_mcp_chars=a.mcp_chars,
+            hours=a.hours,
         )
         print(
             f"demo pass for {r['label']}: {r['code']}  "
             f"({r['max_runs']} runs, {r['max_agent_runs']} agent, "
-            f"{r['max_mcp_calls']} mcp/{r['max_mcp_chars']} chars, hint {r['hint']})"
+            f"{r['max_mcp_calls']} mcp/{r['max_mcp_chars']} chars, {r['ttl_hours']}h, hint {r['hint']})"
         )
         pub = (os.environ.get("AUTOMATU_PUBLIC_URL") or "<your-cloud-url>").rstrip("/")
         print(f"  share link: {pub}/?pass={r['code']}")
@@ -209,7 +210,7 @@ def _pass(a) -> None:
             return
         for r in rows:
             print(
-                f"  {r['hint']}  {r['status']:9s}  "
+                f"  {r['hint']}  {r['status']:9s}  {str(r['ttl_hours']) + 'h':>4s}  "
                 f"{r['used_runs']}/{r['max_runs']} runs  "
                 f"{r['used_agent_runs']}/{r['max_agent_runs']} agent  "
                 f"{r['used_mcp_calls']}/{r['max_mcp_calls']} mcp ({r['used_mcp_chars']}/{r['max_mcp_chars']} ch)  "
@@ -291,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     ps_c.add_argument("--agent-runs", type=int, default=3, help="how many Cloud Hex Agent questions this pass allows (default 3)")
     ps_c.add_argument("--mcp-calls", type=int, default=5, help="how many remote Showcase MCP calls this pass allows (default 5)")
     ps_c.add_argument("--mcp-chars", type=int, default=6000, help="total remote Showcase MCP characters allowed across calls (default 6000)")
+    ps_c.add_argument("--hours", type=float, default=None, help="session unlock duration in hours from first use (default: 1h)")
     ps_c.set_defaults(fn=_pass)
     ps_sub.add_parser("list", help="list all demo passes and their usage").set_defaults(fn=_pass)
     ps_r = ps_sub.add_parser("revoke", help="revoke a demo pass by its code or hint")

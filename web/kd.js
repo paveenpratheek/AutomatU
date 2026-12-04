@@ -89,8 +89,14 @@ export function citations(answer) {
    remaining, max_runs, busy, err } - cloud representation mode & 1-hour pass
    unlock (boxes 34 and 36, t-ffe932fcde, t-d7ad38cf69). Locally (P.required
    false) nothing is drawn. */
+function sessionLabel(P) {
+  const h = P && P.ttl_hours != null ? P.ttl_hours : 1;
+  return `${h}-hour`;
+}
+
 export function repBannerHtml(P) {
   if (!P || !P.required) return '';
+  const dur = sessionLabel(P);
   if (P.unlocked) {
     const runs = P.remaining > 0
       ? `${P.remaining} of ${P.max_runs} live Ask run${P.max_runs === 1 ? '' : 's'} left`
@@ -109,10 +115,10 @@ export function repBannerHtml(P) {
         `<p class="mt">Read-only showcase scope: <code>canvases</code>, <code>outline</code> (titles only), and <code>ask</code> (top 3 built-work citations). Budget: ${P.max_mcp_calls ?? 5} calls · ${P.max_mcp_chars ?? 6000} chars total · 1,500 chars/call.</p></div></details>`
       : '';
     return `<div class="repbar-in ok"><span class="rep-pill ok">Pass unlocked</span>` +
-      `<span class="rep-tx"><b>${esc(P.label)}</b> · Real AutomatU records unlocked (1-hour session) · ${runs}${agentPart}${mcpPart}</span>${mcpGuide}</div>`;
+      `<span class="rep-tx"><b>${esc(P.label)}</b> · Real AutomatU records unlocked (${esc(dur)} session) · ${runs}${agentPart}${mcpPart}</span>${mcpGuide}</div>`;
   }
   const lead = P.expired
-    ? `<b>1-hour pass session ended</b> — this view is back in representation mode. Enter your second <b>Pass Code</b> (provided in my cover letter or resume) to unlock AutomatU again.`
+    ? `<b>${esc(dur)} pass session ended</b> — this view is back in representation mode. Enter your second <b>Pass Code</b> (provided in my cover letter or resume) to unlock AutomatU again.`
     : P.revoked
       ? `<b>Pass Code revoked</b> — this view is for representation only. Enter a valid <b>Pass Code</b> (provided in my cover letter or resume) to access AutomatU.`
       : `<b>For representation only</b> — this skeleton shows how AutomatU arranges canvases, code clusters, commit details, and thought graphs. A <b>Pass Code</b> is needed to access AutomatU and use AutomatU as it is meant to be (provided in my cover letter or resume).`;
@@ -125,14 +131,15 @@ export function repBannerHtml(P) {
 
 export function passBarHtml(P) {
   if (!P || !P.required) return '';
+  const dur = sessionLabel(P);
   if (P.active) {
     return `<div class="passbar ok"><span class="asktag">Demo pass</span><b>${esc(P.label)}</b>` +
-      `<span class="mt">${P.remaining} of ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} left · 1-hour session</span></div>`;
+      `<span class="mt">${P.remaining} of ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} left · ${esc(dur)} session</span></div>`;
   }
   const lead = P.exhausted
-    ? `<b>${esc(P.label)}</b> used all ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} — enter your second Pass Code to ask more (real maps stay unlocked for your 1-hour session)`
+    ? `<b>${esc(P.label)}</b> used all ${P.max_runs} live run${P.max_runs === 1 ? '' : 's'} — enter your second Pass Code to ask more (real maps stay unlocked for your ${esc(dur)} session)`
     : P.expired
-      ? 'Your 1-hour pass session ended — enter your second Pass Code (from the cover letter or resume) to unlock AutomatU and live queries'
+      ? `Your ${esc(dur)} pass session ended — enter your second Pass Code (from the cover letter or resume) to unlock AutomatU and live queries`
       : P.revoked
         ? 'This Pass Code was revoked — enter a valid Pass Code from the cover letter or resume'
         : 'Representation mode — enter your Pass Code (provided in the cover letter or resume) to unlock AutomatU and run live queries';

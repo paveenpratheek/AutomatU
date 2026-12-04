@@ -64,12 +64,31 @@ def _as_utc(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
-def _ttl_state(first_used_at: datetime | None, now_utc: datetime | None = None) -> tuple[bool, str | None]:
+def _effective_ttl(ttl_seconds: int | None = None) -> int:
+    return int(ttl_seconds) if ttl_seconds is not None else pass_ttl_seconds()
+
+
+def _ttl_hours_val(eff_ttl: int) -> int | float:
+    hrs = round(eff_ttl / 3600, 2)
+    return int(hrs) if hrs == int(hrs) else hrs
+
+
+def _ttl_phrase(eff_ttl: int) -> str:
+    return f"{_ttl_hours_val(eff_ttl)}-hour"
+
+
+def _ttl_state(
+    first_used_at: datetime | None,
+    now_utc: datetime | None = None,
+    *,
+    ttl_seconds: int | None = None,
+) -> tuple[bool, str | None]:
     started = _as_utc(first_used_at)
     if started is None:
         return False, None
+    eff = _effective_ttl(ttl_seconds)
     now = now_utc or datetime.now(timezone.utc)
-    exp = started + timedelta(seconds=pass_ttl_seconds())
+    exp = started + timedelta(seconds=eff)
     return now >= exp, exp.isoformat()
 
 
@@ -98,8 +117,10 @@ def _unlocked_status(
     max_mcp_chars: int,
     used_mcp_chars: int,
     expires_at: str | None,
+    ttl_seconds: int | None = None,
     ok: bool | None = None,
 ) -> dict:
+    eff_ttl = _effective_ttl(ttl_seconds)
     rem = max(0, max_runs - used_runs)
     agent_rem = max(0, max_agent_runs - used_agent_runs)
     mcp_calls_rem = max(0, max_mcp_calls - used_mcp_calls)
@@ -110,6 +131,8 @@ def _unlocked_status(
         "active": rem > 0,
         "exhausted": rem == 0,
         "expires_at": expires_at,
+        "ttl_seconds": eff_ttl,
+        "ttl_hours": _ttl_hours_val(eff_ttl),
         "label": label,
         "hint": hint,
         "used_runs": used_runs,
@@ -137,6 +160,7 @@ def create_pass(
     max_agent_runs: int = DEFAULT_AGENT_RUNS,
     max_mcp_calls: int = DEFAULT_MCP_CALLS,
     max_mcp_chars: int = DEFAULT_MCP_CHARS,
+    hours: float | None = None,
 ) -> dict:
     """Issues a new one-time demo pass for a recruiter or reviewer, storing
     only its SHA-256 hash and a masked hint in Postgres."""
@@ -151,6 +175,12 @@ def create_pass(
         raise ValueError("max_mcp_calls must be between 0 and 100")
     if int(max_mcp_chars) < 0 or int(max_mcp_chars) > 50000:
         raise ValueError("max_mcp_chars must be between 0 and 50000")
+    ttl_sec: int | None = None
+    if hours is not None:
+        h_val = float(hours)
+        if h_val <= 0 or h_val > 168:
+            raise ValueError("hours must be greater than 0 and at most 168")
+        ttl_sec = max(1, int(round(h_val * 3600)))
     max_runs = int(max_runs)
     max_agent_runs = int(max_agent_runs)
     max_mcp_calls = int(max_mcp_calls)
@@ -162,10 +192,11 @@ def create_pass(
     conn = db()
     row = conn.execute(
         "INSERT INTO demo_pass "
-        "(code_hash, hint, label, max_runs, max_agent_runs, max_mcp_calls, max_mcp_chars) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING created_at",
-        (code_hash, hint, label, max_runs, max_agent_runs, max_mcp_calls, max_mcp_chars),
+        "(code_hash, hint, label, max_runs, max_agent_runs, max_mcp_calls, max_mcp_chars, ttl_seconds) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING created_at",
+        (code_hash, hint, label, max_runs, max_agent_runs, max_mcp_calls, max_mcp_chars, ttl_sec),
     ).fetchone()
+    eff_ttl = _effective_ttl(ttl_sec)
     return {
         "code": code,
         "hint": hint,
@@ -182,6 +213,8 @@ def create_pass(
         "max_mcp_chars": max_mcp_chars,
         "used_mcp_chars": 0,
         "mcp_chars_remaining": max_mcp_chars,
+        "ttl_seconds": eff_ttl,
+        "ttl_hours": _ttl_hours_val(eff_ttl),
         "created_at": row[0].isoformat() if row and row[0] else "",
     }
 
@@ -198,10 +231,11 @@ def _row_status(
     max_mcp_calls: int = 0,
     used_mcp_chars: int = 0,
     max_mcp_chars: int = 0,
+    ttl_seconds: int | None = None,
 ) -> str:
     if revoked_at is not None:
         return "revoked"
-    expired, _ = _ttl_state(first_used_at)
+    expired, _ = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
     if expired:
         return "expired"
     mcp_exhausted = (used_mcp_calls >= max_mcp_calls) or (used_mcp_chars >= max_mcp_chars)
@@ -216,7 +250,7 @@ def list_passes() -> list[dict]:
     """Lists every issued demo pass, newest first, without exposing raw codes."""
     rows = db().execute(
         "SELECT hint, label, max_runs, used_runs, max_agent_runs, used_agent_runs, "
-        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, "
+        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, "
         "       created_at, first_used_at, last_used_at, revoked_at "
         "FROM demo_pass ORDER BY created_at DESC"
     ).fetchall()
@@ -232,12 +266,14 @@ def list_passes() -> list[dict]:
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         created_at,
         first_used_at,
         last_used_at,
         revoked_at,
     ) in rows:
-        expired, expires_at = _ttl_state(first_used_at)
+        eff_ttl = _effective_ttl(ttl_seconds)
+        expired, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
         dead = bool(revoked_at or expired)
         out.append({
             "hint": hint,
@@ -254,6 +290,8 @@ def list_passes() -> list[dict]:
             "max_mcp_chars": max_mcp_chars,
             "used_mcp_chars": used_mcp_chars,
             "mcp_chars_remaining": 0 if dead else max(0, max_mcp_chars - used_mcp_chars),
+            "ttl_seconds": eff_ttl,
+            "ttl_hours": _ttl_hours_val(eff_ttl),
             "status": _row_status(
                 used_runs,
                 max_runs,
@@ -265,6 +303,7 @@ def list_passes() -> list[dict]:
                 max_mcp_calls=max_mcp_calls,
                 used_mcp_chars=used_mcp_chars,
                 max_mcp_chars=max_mcp_chars,
+                ttl_seconds=ttl_seconds,
             ),
             "created_at": created_at.isoformat() if created_at else None,
             "first_used_at": first_used_at.isoformat() if first_used_at else None,
@@ -339,7 +378,7 @@ def pass_status(session_token: str | None, *, cloud: bool) -> dict:
         }
     row = db().execute(
         "SELECT hint, label, max_runs, used_runs, max_agent_runs, used_agent_runs, "
-        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, "
+        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, "
         "       first_used_at, revoked_at "
         "FROM demo_pass WHERE session_hash = %s",
         (_sha256(session_token),),
@@ -366,29 +405,35 @@ def pass_status(session_token: str | None, *, cloud: bool) -> dict:
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         first_used_at,
         revoked_at,
     ) = row
+    eff_ttl = _effective_ttl(ttl_seconds)
     if revoked_at is not None:
         return {
             "required": True,
             "unlocked": False,
             "active": False,
             "revoked": True,
+            "ttl_seconds": eff_ttl,
+            "ttl_hours": _ttl_hours_val(eff_ttl),
             "label": label,
             "hint": hint,
             "used_runs": used_runs,
             "max_runs": max_runs,
             "remaining": 0,
         }
-    expired, expires_at = _ttl_state(first_used_at)
-    if expired:
+    expired, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
+    if expired or eff_ttl <= 0:
         return {
             "required": True,
             "unlocked": False,
             "active": False,
             "expired": True,
             "expires_at": expires_at,
+            "ttl_seconds": eff_ttl,
+            "ttl_hours": _ttl_hours_val(eff_ttl),
             "label": label,
             "hint": hint,
             "used_runs": used_runs,
@@ -407,12 +452,13 @@ def pass_status(session_token: str | None, *, cloud: bool) -> dict:
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=used_mcp_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
     )
 
 
 def redeem_pass(code: str, existing_session: str | None = None, *, async_notify: bool = True) -> tuple[dict, str]:
     """Validates a pass code, binds a single browser session token to it for
-    the 1-hour session window, and notifies the user by email."""
+    its configured session window, and notifies the user by email."""
     cleaned = _clean_code(code)
     if not cleaned:
         raise ValueError("enter a pass code")
@@ -420,7 +466,7 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
     conn = db()
     row = conn.execute(
         "SELECT hint, label, max_runs, used_runs, max_agent_runs, used_agent_runs, "
-        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, "
+        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, "
         "       session_hash, first_used_at, revoked_at "
         "FROM demo_pass WHERE code_hash = %s",
         (code_hash,),
@@ -438,15 +484,17 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         session_hash,
         first_used_at,
         revoked_at,
     ) = row
     if revoked_at is not None:
         raise ValueError("this pass code has been revoked")
-    expired, _ = _ttl_state(first_used_at)
-    if expired:
-        raise ValueError("this pass code's 1-hour session has ended — enter your second pass code to continue")
+    eff_ttl = _effective_ttl(ttl_seconds)
+    expired, _ = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
+    if expired or eff_ttl <= 0:
+        raise ValueError(f"this pass code's {_ttl_phrase(eff_ttl)} session has ended — enter your second pass code to continue")
     same_browser = bool(session_hash and existing_session and _sha256(existing_session) == session_hash)
     if session_hash and not same_browser:
         raise ValueError("this one-time pass code has already been redeemed in another session")
@@ -462,7 +510,7 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
         (new_hash, code_hash),
     ).fetchone()
     started = updated[0] if updated else first_used_at
-    _, expires_at = _ttl_state(started)
+    _, expires_at = _ttl_state(started, ttl_seconds=ttl_seconds)
     if first_used_at is None:
         notify_pass_event(
             "Pass redeemed",
@@ -484,6 +532,7 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=used_mcp_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
         ok=True,
     )
     return status, token
@@ -491,11 +540,11 @@ def redeem_pass(code: str, existing_session: str | None = None, *, async_notify:
 
 def consume_run(session_token: str | None, question: str, only: str | None = "built", *, async_notify: bool = True) -> dict:
     """Atomically consumes one live query run from the caller's redeemed pass
-    within its 1-hour session window and dispatches an email alert."""
+    within its session window and dispatches an email alert."""
     if not session_token:
         raise ValueError("enter your pass code (from the cover letter or resume) to run a live query")
     sh = _sha256(session_token)
-    ttl = pass_ttl_seconds()
+    default_ttl = pass_ttl_seconds()
     conn = db()
     row = conn.execute(
         "UPDATE demo_pass "
@@ -505,27 +554,29 @@ def consume_run(session_token: str | None, question: str, only: str | None = "bu
         "WHERE session_hash = %s "
         "  AND revoked_at IS NULL "
         "  AND used_runs < max_runs "
-        "  AND %s > 0 "
-        "  AND (first_used_at IS NULL OR first_used_at + (%s * interval '1 second') > now()) "
+        "  AND COALESCE(ttl_seconds, %s) > 0 "
+        "  AND (first_used_at IS NULL OR first_used_at + (COALESCE(ttl_seconds, %s) * interval '1 second') > now()) "
         "RETURNING hint, label, used_runs, max_runs, max_agent_runs, used_agent_runs, "
-        "          max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, first_used_at",
-        (sh, ttl, ttl),
+        "          max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, first_used_at",
+        (sh, default_ttl, default_ttl),
     ).fetchone()
     if not row:
         check = conn.execute(
-            "SELECT label, max_runs, used_runs, first_used_at, revoked_at FROM demo_pass WHERE session_hash = %s",
+            "SELECT label, max_runs, used_runs, ttl_seconds, first_used_at, revoked_at FROM demo_pass WHERE session_hash = %s",
             (sh,),
         ).fetchone()
         if not check:
             raise ValueError("enter your pass code (from the cover letter or resume) to run a live query")
-        _, max_runs, used_runs, first_used_at, revoked_at = check
+        _, max_runs, used_runs, ttl_seconds, first_used_at, revoked_at = check
+        eff_ttl = _effective_ttl(ttl_seconds)
+        phrase = _ttl_phrase(eff_ttl)
         if revoked_at is not None:
             raise ValueError("this pass code has been revoked")
-        if _ttl_state(first_used_at)[0] or ttl <= 0:
-            raise ValueError("this pass code's 1-hour session has ended — enter your second pass code to run a live query")
+        if _ttl_state(first_used_at, ttl_seconds=ttl_seconds)[0] or eff_ttl <= 0:
+            raise ValueError(f"this pass code's {phrase} session has ended — enter your second pass code to run a live query")
         raise ValueError(
             f"this pass code has used all {max_runs} of its live runs — "
-            "the unlocked maps and citations remain open for the rest of your 1-hour session"
+            f"the unlocked maps and citations remain open for the rest of your {phrase} session"
         )
     (
         hint,
@@ -538,9 +589,10 @@ def consume_run(session_token: str | None, question: str, only: str | None = "bu
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         first_used_at,
     ) = row
-    _, expires_at = _ttl_state(first_used_at)
+    _, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
     notify_pass_event(
         "Live query run",
         label=label,
@@ -563,6 +615,7 @@ def consume_run(session_token: str | None, question: str, only: str | None = "bu
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=used_mcp_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -578,7 +631,7 @@ def consume_agent_run(
     if not session_token:
         raise ValueError("enter your pass code (from the cover letter or resume) to ask a Cloud Hex Agent")
     sh = _sha256(session_token)
-    ttl = pass_ttl_seconds()
+    default_ttl = pass_ttl_seconds()
     conn = db()
     row = conn.execute(
         "UPDATE demo_pass "
@@ -588,28 +641,30 @@ def consume_agent_run(
         "WHERE session_hash = %s "
         "  AND revoked_at IS NULL "
         "  AND used_agent_runs < max_agent_runs "
-        "  AND %s > 0 "
-        "  AND (first_used_at IS NULL OR first_used_at + (%s * interval '1 second') > now()) "
+        "  AND COALESCE(ttl_seconds, %s) > 0 "
+        "  AND (first_used_at IS NULL OR first_used_at + (COALESCE(ttl_seconds, %s) * interval '1 second') > now()) "
         "RETURNING hint, label, used_runs, max_runs, max_agent_runs, used_agent_runs, "
-        "          max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, first_used_at",
-        (sh, ttl, ttl),
+        "          max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, first_used_at",
+        (sh, default_ttl, default_ttl),
     ).fetchone()
     if not row:
         check = conn.execute(
-            "SELECT label, max_agent_runs, used_agent_runs, first_used_at, revoked_at "
+            "SELECT label, max_agent_runs, used_agent_runs, ttl_seconds, first_used_at, revoked_at "
             "FROM demo_pass WHERE session_hash = %s",
             (sh,),
         ).fetchone()
         if not check:
             raise ValueError("enter your pass code (from the cover letter or resume) to ask a Cloud Hex Agent")
-        _, max_agent_runs, used_agent_runs, first_used_at, revoked_at = check
+        _, max_agent_runs, used_agent_runs, ttl_seconds, first_used_at, revoked_at = check
+        eff_ttl = _effective_ttl(ttl_seconds)
+        phrase = _ttl_phrase(eff_ttl)
         if revoked_at is not None:
             raise ValueError("this pass code has been revoked")
-        if _ttl_state(first_used_at)[0] or ttl <= 0:
-            raise ValueError("this pass code's 1-hour session has ended — enter your second pass code to continue")
+        if _ttl_state(first_used_at, ttl_seconds=ttl_seconds)[0] or eff_ttl <= 0:
+            raise ValueError(f"this pass code's {phrase} session has ended — enter your second pass code to continue")
         raise ValueError(
             f"this pass code has used all {max_agent_runs} of its Cloud Hex Agent questions — "
-            "Knowledge Desk Ask and the unlocked maps remain available for your 1-hour session"
+            f"Knowledge Desk Ask and the unlocked maps remain available for your {phrase} session"
         )
     (
         hint,
@@ -622,9 +677,10 @@ def consume_agent_run(
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         first_used_at,
     ) = row
-    _, expires_at = _ttl_state(first_used_at)
+    _, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
     agent_rem = max(0, max_agent_runs - used_agent_runs)
     notify_pass_event(
         "Cloud Hex Agent question",
@@ -652,6 +708,7 @@ def consume_agent_run(
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=used_mcp_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -665,7 +722,7 @@ def check_mcp_pass(code: str) -> dict:
         raise ValueError("Authorization: Bearer <pass-code> is required")
     row = db().execute(
         "SELECT hint, label, max_runs, used_runs, max_agent_runs, used_agent_runs, "
-        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, "
+        "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, "
         "       first_used_at, revoked_at "
         "FROM demo_pass WHERE code_hash = %s",
         (_sha256(cleaned),),
@@ -683,14 +740,16 @@ def check_mcp_pass(code: str) -> dict:
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         first_used_at,
         revoked_at,
     ) = row
     if revoked_at is not None:
         raise ValueError("this pass code has been revoked")
-    expired, expires_at = _ttl_state(first_used_at)
-    if expired or pass_ttl_seconds() <= 0:
-        raise ValueError("this pass code's 1-hour session has ended")
+    eff_ttl = _effective_ttl(ttl_seconds)
+    expired, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
+    if expired or eff_ttl <= 0:
+        raise ValueError(f"this pass code's {_ttl_phrase(eff_ttl)} session has ended")
     return _unlocked_status(
         hint=hint,
         label=label,
@@ -703,6 +762,7 @@ def check_mcp_pass(code: str) -> dict:
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=used_mcp_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -713,7 +773,7 @@ def reserve_mcp_call(code: str, tool_name: str) -> tuple[dict, int]:
     if not cleaned:
         raise ValueError("Authorization: Bearer <pass-code> is required")
     ch = _sha256(cleaned)
-    ttl = pass_ttl_seconds()
+    default_ttl = pass_ttl_seconds()
     conn = db()
     row = conn.execute(
         "UPDATE demo_pass "
@@ -725,25 +785,26 @@ def reserve_mcp_call(code: str, tool_name: str) -> tuple[dict, int]:
         "  AND used_mcp_calls < max_mcp_calls "
         "  AND used_mcp_chars < max_mcp_chars "
         "  AND (max_mcp_chars - used_mcp_chars) >= LEAST(max_mcp_chars, %s) "
-        "  AND %s > 0 "
-        "  AND (first_used_at IS NULL OR first_used_at + (%s * interval '1 second') > now()) "
+        "  AND COALESCE(ttl_seconds, %s) > 0 "
+        "  AND (first_used_at IS NULL OR first_used_at + (COALESCE(ttl_seconds, %s) * interval '1 second') > now()) "
         "RETURNING hint, label, max_runs, used_runs, max_agent_runs, used_agent_runs, "
-        "          max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, first_used_at",
-        (ch, MCP_MIN_CALL_CHARS, ttl, ttl),
+        "          max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, first_used_at",
+        (ch, MCP_MIN_CALL_CHARS, default_ttl, default_ttl),
     ).fetchone()
     if not row:
         check = conn.execute(
-            "SELECT max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, first_used_at, revoked_at "
+            "SELECT max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, first_used_at, revoked_at "
             "FROM demo_pass WHERE code_hash = %s",
             (ch,),
         ).fetchone()
         if not check:
             raise ValueError("that pass code was not recognised")
-        max_calls, used_calls, max_chars, used_chars, first_used_at, revoked_at = check
+        max_calls, used_calls, max_chars, used_chars, ttl_seconds, first_used_at, revoked_at = check
+        eff_ttl = _effective_ttl(ttl_seconds)
         if revoked_at is not None:
             raise ValueError("this pass code has been revoked")
-        if _ttl_state(first_used_at)[0] or ttl <= 0:
-            raise ValueError("this pass code's 1-hour session has ended")
+        if _ttl_state(first_used_at, ttl_seconds=ttl_seconds)[0] or eff_ttl <= 0:
+            raise ValueError(f"this pass code's {_ttl_phrase(eff_ttl)} session has ended")
         if used_calls >= max_calls:
             raise ValueError(
                 f"Showcase MCP call limit reached ({used_calls}/{max_calls} calls used). "
@@ -764,9 +825,10 @@ def reserve_mcp_call(code: str, tool_name: str) -> tuple[dict, int]:
         used_mcp_calls,
         max_mcp_chars,
         used_mcp_chars,
+        ttl_seconds,
         first_used_at,
     ) = row
-    _, expires_at = _ttl_state(first_used_at)
+    _, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
     allowed_chars = min(MCP_MAX_RESPONSE_CHARS, max(0, max_mcp_chars - used_mcp_chars))
     status = _unlocked_status(
         hint=hint,
@@ -780,6 +842,7 @@ def reserve_mcp_call(code: str, tool_name: str) -> tuple[dict, int]:
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=used_mcp_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
     )
     return status, allowed_chars
 
@@ -835,7 +898,7 @@ def record_mcp_chars(
     with conn.transaction():
         row = conn.execute(
             "SELECT hint, label, max_runs, used_runs, max_agent_runs, used_agent_runs, "
-            "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, first_used_at "
+            "       max_mcp_calls, used_mcp_calls, max_mcp_chars, used_mcp_chars, ttl_seconds, first_used_at "
             "FROM demo_pass WHERE code_hash = %s FOR UPDATE",
             (ch,),
         ).fetchone()
@@ -852,6 +915,7 @@ def record_mcp_chars(
             used_mcp_calls,
             max_mcp_chars,
             used_mcp_chars,
+            ttl_seconds,
             first_used_at,
         ) = row
         rem_before = max(0, max_mcp_chars - used_mcp_chars)
@@ -870,7 +934,7 @@ def record_mcp_chars(
             "UPDATE demo_pass SET used_mcp_chars = %s, last_used_at = now() WHERE code_hash = %s",
             (new_used_chars, ch),
         )
-    _, expires_at = _ttl_state(first_used_at)
+    _, expires_at = _ttl_state(first_used_at, ttl_seconds=ttl_seconds)
     extra = [
         f"MCP tool:   {tool_name}",
         f"Chars sent: {len(final_text)} ({new_used_chars}/{max_mcp_chars} total used)",
@@ -899,6 +963,7 @@ def record_mcp_chars(
         max_mcp_chars=max_mcp_chars,
         used_mcp_chars=new_used_chars,
         expires_at=expires_at,
+        ttl_seconds=ttl_seconds,
     )
     return final_text, status
 

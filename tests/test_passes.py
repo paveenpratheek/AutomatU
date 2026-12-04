@@ -182,3 +182,66 @@ def test_cli_pass_create_list_and_revoke(store, capsys):
     assert main(["pass", "revoke", hint]) == 0
     rev = capsys.readouterr().out
     assert f"revoked {hint}" in rev
+
+
+def test_per_pass_hours_override_keeps_2h_pass_active_after_1h_pass_expires(store, capsys):
+    from automatu.cli import main
+    from automatu.passes import (
+        check_mcp_pass,
+        consume_agent_run,
+        consume_run,
+        create_pass,
+        list_passes,
+        pass_status,
+        redeem_pass,
+        reserve_mcp_call,
+    )
+
+    p1 = create_pass("Default 1h Pass", max_runs=3)
+    p2 = create_pass(
+        "Double 2h Pass",
+        max_runs=6,
+        max_agent_runs=6,
+        max_mcp_calls=10,
+        max_mcp_chars=12000,
+        hours=2,
+    )
+    assert p1["ttl_hours"] == 1 and p1["ttl_seconds"] == 3600
+    assert p2["ttl_hours"] == 2 and p2["ttl_seconds"] == 7200
+
+    _, tok1 = redeem_pass(p1["code"], async_notify=False)
+    _, tok2 = redeem_pass(p2["code"], async_notify=False)
+
+    # At 90 minutes: 1h pass is expired, while 2h pass remains unlocked across browser, Ask, Hex Agent, and MCP.
+    store.db().execute("UPDATE demo_pass SET first_used_at = now() - interval '90 minutes'")
+    st1 = pass_status(tok1, cloud=True)
+    st2 = pass_status(tok2, cloud=True)
+    assert st1["unlocked"] is False and st1["expired"] is True and st1["ttl_hours"] == 1
+    assert st2["unlocked"] is True and st2["active"] is True and st2["ttl_hours"] == 2
+
+    with pytest.raises(ValueError, match="1-hour session has ended"):
+        consume_run(tok1, "Q?", async_notify=False)
+    assert consume_run(tok2, "Q?", async_notify=False)["remaining"] == 5
+    assert consume_agent_run(tok2, "AutomatU", "How?", async_notify=False)["agent_remaining"] == 5
+    assert check_mcp_pass(p2["code"])["ttl_hours"] == 2
+    mcp_st, cap = reserve_mcp_call(p2["code"], "canvases")
+    assert mcp_st["mcp_calls_remaining"] == 9 and cap == 1500
+
+    # At 125 minutes: 2h pass also expires with a 2-hour message.
+    store.db().execute("UPDATE demo_pass SET first_used_at = now() - interval '125 minutes'")
+    st2_exp = pass_status(tok2, cloud=True)
+    assert st2_exp["unlocked"] is False and st2_exp["expired"] is True and st2_exp["ttl_hours"] == 2
+    with pytest.raises(ValueError, match="2-hour session has ended"):
+        consume_run(tok2, "Late?", async_notify=False)
+    with pytest.raises(ValueError, match="2-hour session has ended"):
+        check_mcp_pass(p2["code"])
+
+    # CLI --hours flag works cleanly
+    assert main([
+        "pass", "create", "--label", "CLI 2h",
+        "--runs", "6", "--agent-runs", "6", "--mcp-calls", "10", "--mcp-chars", "12000", "--hours", "2",
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "6 runs, 6 agent, 10 mcp/12000 chars, 2h" in out
+    by_label = {r["label"]: r for r in list_passes()}
+    assert by_label["CLI 2h"]["ttl_hours"] == 2
