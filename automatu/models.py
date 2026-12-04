@@ -601,9 +601,16 @@ class FoundBox(BaseModel):
     canvas: str
     address: str
     name: str
-    score: float
-    words: str
+    score: float                # how close in meaning, as embedded; the order also leans to built work
+    words: str                  # begins with the state, e.g. "[planned: 0 of 5 done]", so a skim sees it first
     hex: Hex | None = None
+    # How far the box is built, from its checklist and its totem (t-781b128e5f):
+    # built, partly built, planned, "in a plan, no checklist", or record - a box
+    # outside every build plan, such as how something works.
+    state: str = "record"
+    done: int = 0               # its "[x]" lines
+    total: int = 0              # all its checklist lines
+    built_by: list[str] = []    # the commits named on its "[x]" lines
 
 
 class ShelfBox(BaseModel):

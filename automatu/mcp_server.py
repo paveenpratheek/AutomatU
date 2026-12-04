@@ -95,9 +95,12 @@ def outline(canvas: str) -> OutlineAnswer:
 
 @server.tool(annotations=READ_ONLY)
 @said
-def find(query: str, k: int = 8) -> FindAnswer:
-    """The boxes about a subject, by meaning, across every bound canvas - best first. k: how many, up to 25."""
-    return context.find_boxes(query, k)
+def find(query: str, k: int = 8, state: str | None = None) -> FindAnswer:
+    """The boxes about a subject, by meaning, across every bound canvas - best first. k: how many, up to 25.
+    Each box says how far it is built: built, partly built, planned, "in a plan, no checklist", or record (outside
+    every build plan: how something works, a rule). A planned box is work not built yet: never answer from it as
+    how things work now. Among close matches, what exists comes first. state: only boxes in that state."""
+    return context.find_boxes(query, k, state)
 
 
 @server.tool(annotations=READ_ONLY)

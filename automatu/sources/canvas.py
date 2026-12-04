@@ -200,6 +200,18 @@ def without_ids(text: str) -> tuple[str, list[str]]:
     return _put_back(words, kept), cites
 
 
+_CHECK = re.compile(r"(?:^|\s)[-*]\s*\[([ xX])\]")
+
+
+def checklist_of(text: str) -> tuple[int, int]:
+    """How many of a box's checklist lines ("- [x] ...", "- [ ] ...") are done,
+    and how many there are: what says how far a plan box is built. A note's
+    name can run onto its first line ("Built: - [ ] ..."), so a mark counts
+    wherever a dash brings it, not only at a line's start."""
+    marks = _CHECK.findall(text or "")
+    return sum(1 for m in marks if m in "xX"), len(marks)
+
+
 def ticks_of(text: str) -> list[str]:
     """The commits named on a box's ticked lines ("- [x] ... (b439557)"): what
     says the box is built, and with which commit (t-5f4103c65a)."""

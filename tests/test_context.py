@@ -179,3 +179,66 @@ def test_a_box_read_for_its_words_only_leaves_out_its_code_and_keeps_its_citatio
     b = context.box_context("30", "R", words_only=True)
     assert b.stack == [] and b.decisions == [] and b.behind is None and "words_only" in b.note
     assert "t-0123456789" in b.cites, "the ids its words name come with it"
+
+
+# ------------------------------------------------------------- find says how far a box is built (t-f71f55efdc)
+
+def test_a_checklist_is_counted_wherever_a_dash_brings_its_mark():
+    from automatu.sources.canvas import checklist_of
+    assert checklist_of("Built: - [ ] settings\n- [x] the guard (1e3275d)\n- [X] tried") == (2, 3), "a note's name runs onto its first line"
+    assert checklist_of("a [x] with no dash is no checklist line") == (0, 0)
+    assert checklist_of("") == (0, 0)
+
+
+def test_a_box_is_built_partly_built_planned_or_a_record():
+    assert context.box_state("- [x] a\n- [x] b", True) == ("built", 2, 2)
+    assert context.box_state("- [x] a\n- [ ] b", True) == ("partly built", 1, 2)
+    assert context.box_state("Built: - [ ] a\n- [ ] b", True) == ("planned", 0, 2)
+    assert context.box_state("How it works: words only", True) == ("in a plan, no checklist", 0, 0)
+    assert context.box_state("How it works: words only", False) == ("record", 0, 0)
+
+
+def _find_canvas(monkeypatch, closeness):
+    """A canvas of four boxes, each as close to the question as closeness says."""
+    import numpy as np
+    script = ('<Canvas name="C"><Totem name="Plan" plan="X">'
+              '<Area name="40. Settings"><Note name="Built">- [ ] the settings\n- [ ] the guard reads them</Note></Area>'
+              '<Area name="30. Agents"><Note name="Built">- [x] the chat (5f94581)\n- [ ] tried with Claude</Note></Area>'
+              '<Area name="31. Reads"><Note name="Built">- [x] reads run without a card (1e3275d)</Note></Area>'
+              '</Totem><Totem name="How it works"><Area name="The guard"><Note name="How">every call is judged</Note></Area></Totem></Canvas>')
+    monkeypatch.setattr(context, "_canvases", lambda: ["C"])
+    monkeypatch.setattr(context, "read_canvas_script", lambda c: script)
+    monkeypatch.setattr(context, "all_bindings", lambda: [])
+    monkeypatch.setattr("automatu.embed.embed_texts", lambda texts: [np.array([1.0, 0.0])])
+    monkeypatch.setattr("automatu.embed.normalise", lambda v: v)
+    vec = lambda c: np.array([c, (1 - c * c) ** 0.5])
+    monkeypatch.setattr("automatu.profile.section_vectors",
+                        lambda canvas: ({s.address: vec(closeness[s.name]) for s in canvas.sections}, 0))
+
+
+def test_find_says_how_far_each_box_is_built_and_leans_to_what_exists(monkeypatch):
+    # The benchmark's Q4: a planned box (40) was the closest match and was answered from as if built.
+    _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})
+    a = context.find_boxes("may a command run without asking")
+    by = {b.name: b for b in a.boxes}
+    assert [b.name for b in a.boxes] == ["The guard", "40. Settings", "30. Agents", "31. Reads"], \
+        "a record of how it works, close behind, comes before a plan; a plan far ahead keeps its place"
+    assert (by["40. Settings"].state, by["40. Settings"].done, by["40. Settings"].total) == ("planned", 0, 2)
+    assert by["40. Settings"].words.startswith("[planned: 0 of 2 done] 40. Settings")
+    assert by["30. Agents"].state == "partly built" and by["30. Agents"].built_by == ["5f94581"]
+    assert by["31. Reads"].state == "built" and by["31. Reads"].built_by == ["1e3275d"]
+    assert by["The guard"].state == "record" and by["The guard"].words.startswith("[record] The guard")
+    assert by["40. Settings"].score == 0.66, "the score stays the closeness in meaning; only the order leans"
+
+
+def test_find_keeps_only_the_state_asked_for(monkeypatch):
+    _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})
+    assert [b.name for b in context.find_boxes("reads", state="built").boxes] == ["31. Reads"]
+    with pytest.raises(ValueError, match="state is one of"):
+        context.find_boxes("reads", state="done")
+
+
+def test_a_box_with_no_checklist_in_a_bound_plan_says_so(monkeypatch):
+    _find_canvas(monkeypatch, {"40. Settings": 0.1, "The guard": 0.9, "30. Agents": 0.1, "31. Reads": 0.1})
+    monkeypatch.setattr(context, "all_bindings", lambda: [{"canvas": "C", "repo": "r", "totem": "How it works", "plan": None}])
+    assert context.find_boxes("guard", k=1).boxes[0].state == "in a plan, no checklist"

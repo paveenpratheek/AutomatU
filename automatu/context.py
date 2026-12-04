@@ -15,7 +15,7 @@ import threading
 from .models import (AddedCanvas, AgentsAnswer, BoxContext, BoxFile, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
                      OutlineAnswer, OutlineBox, RelatedBox, ShelfAnswer, ShelfBox, SinceAnswer, SinceRepo, SinceWrite, StackCommit,
                      StackRegion, TimelineCommit)
-from .sources.canvas import canvas_history, read_canvas_at, read_canvas_script, sections, totem_ids
+from .sources.canvas import canvas_history, checklist_of, read_canvas_at, read_canvas_script, sections, totem_ids, totem_plans
 
 MAX_STACK = 30      # regions listed under a box; the rest are counted
 MAX_DECISIONS = 20
@@ -389,9 +389,46 @@ def _related(canvas: str, address: str) -> list[RelatedBox]:
 
 # ------------------------------------------------------------- the boxes about a subject
 
-def find_boxes(query: str, k: int = 8) -> FindAnswer:
+STATES = ("built", "partly built", "planned", "in a plan, no checklist", "record")
+# How far find leans to work that exists when two boxes are close in meaning: a
+# planned box must be this much closer than a built one, or than a record of how
+# something works, to come first (t-11c417bcb6; set by hand, revisit on a benchmark).
+LEAN = {"built": 0.04, "record": 0.04, "partly built": 0.02, "in a plan, no checklist": 0.02, "planned": 0.0}
+
+
+def box_state(words: str, in_plan: bool) -> tuple[str, int, int]:
+    """How far a box is built, from its checklist, and the counts behind it: built
+    (every line ticked), partly built, planned (nothing ticked); with no checklist,
+    a box in a build plan says nothing either way, and a box outside every plan
+    is a record - how something works, a rule, a design (t-781b128e5f, from t-f71f55efdc)."""
+    done, total = checklist_of(words)
+    if total:
+        return ("built" if done == total else "planned" if done == 0 else "partly built"), done, total
+    return ("in a plan, no checklist" if in_plan else "record"), 0, 0
+
+
+def _state_line(state: str, done: int, total: int) -> str:
+    return f"[{state}: {done} of {total} done]" if total else f"[{state}]"
+
+
+def _plan_totems_of(canvas: str, script: str) -> set[str] | None:
+    """The totems of every build plan on a canvas: those a bound repository's plan
+    runs over and those labelled with a plan; None when a binding takes every box."""
+    names = set(totem_plans(script))
+    for b in all_bindings():
+        if b["canvas"] == canvas:
+            t = plan_totems(b, script)
+            if t is None:
+                return None
+            names |= t
+    return names
+
+
+def find_boxes(query: str, k: int = 8, state: str | None = None) -> FindAnswer:
     """The boxes about a subject, by meaning, across every canvas the user added -
-    the same local embeddings alignment uses."""
+    the same local embeddings alignment uses. Each says how far it is built, and
+    among close matches what exists comes first (t-f71f55efdc); state keeps only
+    the boxes in that state."""
     import numpy as np
 
     from .embed import embed_texts, normalise
@@ -399,6 +436,8 @@ def find_boxes(query: str, k: int = 8) -> FindAnswer:
     from .sources.canvas import Canvas
     if not query or not query.strip():
         raise ValueError("give a subject to look for")
+    if state is not None and state not in STATES:
+        raise ValueError("state is one of: " + ", ".join(STATES))
     q = normalise(embed_texts([query.strip()])[0])
     hits = []
     for c in _canvases():
@@ -408,14 +447,21 @@ def find_boxes(query: str, k: int = 8) -> FindAnswer:
             continue
         secs = sections(script)
         ids = {name: tid for tid, name in totem_ids(script).items()}
+        plan = _plan_totems_of(c, script)
         vecs, _ = section_vectors(Canvas(name=c, sections=secs))
         for s in secs:
             v = vecs.get(s.address)
-            if v is not None:
-                hits.append((float(np.dot(q, v)), c, s, hex_of(c, script, s, ids)))
+            if v is None:
+                continue
+            st, done, total = box_state(s.words, plan is None or s.totem in plan)
+            if state is None or st == state:
+                sc = float(np.dot(q, v))
+                hits.append((sc + LEAN[st], sc, c, s, hex_of(c, script, s, ids), st, done, total))
     hits.sort(key=lambda h: -h[0])
-    return FindAnswer(query=query, boxes=[FoundBox(canvas=c, address=s.address, name=s.name, score=round(sc, 4), words=s.words[:400],
-                                                   hex=h) for sc, c, s, h in hits[:max(1, min(k, 25))]])
+    return FindAnswer(query=query, boxes=[
+        FoundBox(canvas=c, address=s.address, name=s.name, score=round(sc, 4), words=(_state_line(st, done, total) + " " + s.words)[:400],
+                 hex=h, state=st, done=done, total=total, built_by=list(s.ticks))
+        for _, sc, c, s, h, st, done, total in hits[:max(1, min(k, 25))]])
 
 
 # ------------------------------------------------------------- what changed since
