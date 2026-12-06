@@ -231,6 +231,22 @@ def test_find_says_how_far_each_box_is_built_and_leans_to_what_exists(monkeypatc
     assert by["40. Settings"].score == 0.66, "the score stays the closeness in meaning; only the order leans"
 
 
+def test_find_says_what_is_still_left_on_a_box_not_fully_built(monkeypatch):
+    # Drift test part 2: "6 of 8 done" and not which 2 left every take-over answer partial (t-48f903aaad).
+    _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})
+    by = {b.name: b for b in context.find_boxes("agents").boxes}
+    assert by["30. Agents"].left == ["tried with Claude"]
+    assert by["40. Settings"].left == ["the settings", "the guard reads them"]
+    assert by["31. Reads"].left == [] and by["The guard"].left == [], "a built box or a record has nothing left"
+
+
+def test_unticked_lines_are_read_wherever_a_dash_brings_them():
+    from automatu.sources.canvas import unticked_of
+    assert unticked_of("Built: - [ ] settings\n- [x] the guard (1e3275d)\n- [ ] tried - with Claude") == ["settings", "tried - with Claude"]
+    assert unticked_of("- [ ] one - [ ] two on one line") == ["one", "two on one line"]
+    assert unticked_of("") == []
+
+
 def test_find_keeps_only_the_state_asked_for(monkeypatch):
     _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})
     assert [b.name for b in context.find_boxes("reads", state="built").boxes] == ["31. Reads"]

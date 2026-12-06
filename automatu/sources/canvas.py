@@ -212,6 +212,15 @@ def checklist_of(text: str) -> tuple[int, int]:
     return sum(1 for m in marks if m in "xX"), len(marks)
 
 
+_LEFT = re.compile(r"(?:^|\s)[-*]\s*\[ \]\s*(.+?)(?=\s[-*]\s*\[[ xX]\]|\n|$)")
+
+
+def unticked_of(text: str) -> list[str]:
+    """The words of each "- [ ]" line, in order: what is still to do on a box.
+    A mark counts wherever a dash brings it, as in checklist_of."""
+    return [m.strip() for m in _LEFT.findall(text or "") if m.strip()]
+
+
 def ticks_of(text: str) -> list[str]:
     """The commits named on a box's ticked lines ("- [x] ... (b439557)"): what
     says the box is built, and with which commit (t-5f4103c65a)."""

@@ -15,7 +15,7 @@ import threading
 from .models import (AddedCanvas, AgentsAnswer, BoxContext, BoxFile, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
                      OutlineAnswer, OutlineBox, RelatedBox, ShelfAnswer, ShelfBox, SinceAnswer, SinceRepo, SinceWrite, StackCommit,
                      StackRegion, TimelineCommit)
-from .sources.canvas import canvas_history, checklist_of, read_canvas_at, read_canvas_script, sections, totem_ids, totem_plans
+from .sources.canvas import canvas_history, checklist_of, read_canvas_at, read_canvas_script, sections, totem_ids, totem_plans, unticked_of
 
 MAX_STACK = 30      # regions listed under a box; the rest are counted
 MAX_DECISIONS = 20
@@ -394,6 +394,9 @@ STATES = ("built", "partly built", "planned", "in a plan, no checklist", "record
 # planned box must be this much closer than a built one, or than a record of how
 # something works, to come first (t-11c417bcb6; set by hand, revisit on a benchmark).
 LEAN = {"built": 0.04, "record": 0.04, "partly built": 0.02, "in a plan, no checklist": 0.02, "planned": 0.0}
+# What is left on a box that find gives whole beside its words: enough lines for
+# any plan box so far, kept to a few hundred tokens (t-48f903aaad).
+LEFT_LINES, LEFT_CHARS = 12, 200
 
 
 def box_state(words: str, in_plan: bool) -> tuple[str, int, int]:
@@ -460,7 +463,8 @@ def find_boxes(query: str, k: int = 8, state: str | None = None) -> FindAnswer:
     hits.sort(key=lambda h: -h[0])
     return FindAnswer(query=query, boxes=[
         FoundBox(canvas=c, address=s.address, name=s.name, score=round(sc, 4), words=(_state_line(st, done, total) + " " + s.words)[:400],
-                 hex=h, state=st, done=done, total=total, built_by=list(s.ticks))
+                 hex=h, state=st, done=done, total=total, built_by=list(s.ticks),
+                 left=[x[:LEFT_CHARS] for x in unticked_of(s.words)[:LEFT_LINES]] if done < total else [])
         for _, sc, c, s, h, st, done, total in hits[:max(1, min(k, 25))]])
 
 

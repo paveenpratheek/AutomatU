@@ -611,6 +611,10 @@ class FoundBox(BaseModel):
     done: int = 0               # its "[x]" lines
     total: int = 0              # all its checklist lines
     built_by: list[str] = []    # the commits named on its "[x]" lines
+    # What is still to do: its "[ ]" lines, whole, however far into the box they
+    # sit - words stops at 400 characters, which left an agent taking over a
+    # partly built box with "6 of 8 done" and not which 2 (t-48f903aaad).
+    left: list[str] = []
 
 
 class ShelfBox(BaseModel):

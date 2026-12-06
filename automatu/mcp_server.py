@@ -99,7 +99,8 @@ def find(query: str, k: int = 8, state: str | None = None) -> FindAnswer:
     """The boxes about a subject, by meaning, across every bound canvas - best first. k: how many, up to 25.
     Each box says how far it is built: built, partly built, planned, "in a plan, no checklist", or record (outside
     every build plan: how something works, a rule). A planned box is work not built yet: never answer from it as
-    how things work now. Among close matches, what exists comes first. state: only boxes in that state."""
+    how things work now. A box not fully built lists what is still to do (left). Among close matches, what exists
+    comes first. state: only boxes in that state."""
     return context.find_boxes(query, k, state)
 
 
