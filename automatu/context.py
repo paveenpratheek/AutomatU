@@ -15,7 +15,7 @@ import threading
 from .models import (AddedCanvas, AgentsAnswer, BoxContext, BoxFile, CanvasesAnswer, Decision, Drift, FindAnswer, FoundBox, Hex, MapRef, Notice, NoticesAnswer,
                      OutlineAnswer, OutlineBox, RelatedBox, ShelfAnswer, ShelfBox, SinceAnswer, SinceRepo, SinceWrite, StackCommit,
                      StackRegion, TimelineCommit)
-from .sources.canvas import canvas_history, checklist_of, read_canvas_at, read_canvas_script, sections, totem_ids, totem_plans, unticked_of
+from .sources.canvas import NoteXDown, canvas_history, checklist_of, read_canvas_at, read_canvas_script, sections, totem_ids, totem_plans, unticked_of
 
 MAX_STACK = 30      # regions listed under a box; the rest are counted
 MAX_DECISIONS = 20
@@ -150,6 +150,8 @@ def box_context(box: str, canvas: str | None = None, words_only: bool = False) -
     for c in canvases:
         try:
             script = read_canvas_script(c)
+        except NoteXDown:
+            raise      # not "no box called that": NoteX itself is down (t-868586c01b)
         except RuntimeError:
             if canvas:
                 raise
@@ -446,8 +448,10 @@ def find_boxes(query: str, k: int = 8, state: str | None = None) -> FindAnswer:
     for c in _canvases():
         try:
             script = read_canvas_script(c)
+        except NoteXDown:
+            raise      # an empty answer would read as "nothing on this subject" (t-868586c01b)
         except RuntimeError:
-            continue
+            continue   # one canvas NoteX cannot read does not stop the others
         secs = sections(script)
         ids = {name: tid for tid, name in totem_ids(script).items()}
         plan = _plan_totems_of(c, script)

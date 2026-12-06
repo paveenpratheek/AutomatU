@@ -18,6 +18,12 @@ import urllib.request
 from dataclasses import dataclass, field
 
 NOTEX_RUNTIME = os.environ.get("NOTEX_RUNTIME", "E:/Coding CLI/Project NoteX/plugin/runtime.json")
+NOTEX_DOWN = "NoteX's engine is not running: open NoteX in ter-manager and start it."
+
+
+class NoteXDown(RuntimeError):
+    """NoteX is not answering at all - unlike one canvas it cannot read, this
+    stops a search across canvases instead of being skipped (t-868586c01b)."""
 
 
 @dataclass
@@ -108,7 +114,7 @@ def _notex_get(path: str) -> dict:
         with open(NOTEX_RUNTIME, encoding="utf-8") as f:
             rt = json.load(f)
     except (OSError, ValueError):
-        raise RuntimeError("NoteX's engine is not running: open NoteX in ter-manager and start it.")
+        raise NoteXDown(NOTEX_DOWN)
     req = urllib.request.Request(rt["url"] + path, headers={"x-notex-token": rt["token"]})
     try:
         with urllib.request.urlopen(req, timeout=60) as res:
@@ -120,7 +126,7 @@ def _notex_get(path: str) -> dict:
             msg = None
         raise RuntimeError(msg or "NoteX answered " + str(e.code))
     except urllib.error.URLError:
-        raise RuntimeError("NoteX's engine is not running: open NoteX in ter-manager and start it.")
+        raise NoteXDown(NOTEX_DOWN)
 
 
 @dataclass
@@ -356,7 +362,7 @@ def _canvas_dir(name: str) -> str:
         with open(os.path.join(data_dir, "config.json"), encoding="utf-8") as f:
             workspace = json.load(f).get("workspace")
     except (OSError, ValueError, KeyError):
-        raise RuntimeError("NoteX's engine is not running: open NoteX in ter-manager and start it.")
+        raise NoteXDown(NOTEX_DOWN)
     if not workspace:
         raise RuntimeError("NoteX has no File Fabric workspace yet.")
     if not name or os.path.basename(name) != name or name in (".", ".."):

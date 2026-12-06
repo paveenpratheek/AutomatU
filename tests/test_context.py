@@ -254,6 +254,29 @@ def test_find_keeps_only_the_state_asked_for(monkeypatch):
         context.find_boxes("reads", state="done")
 
 
+def test_find_and_box_say_notex_is_down_instead_of_finding_nothing(monkeypatch, tmp_path):
+    # Drift rerun: with NoteX off, find answered "boxes: []" for every question (t-868586c01b).
+    from automatu.sources import canvas as cv
+    monkeypatch.setattr(cv, "NOTEX_RUNTIME", str(tmp_path / "no-runtime.json"))
+    with pytest.raises(cv.NoteXDown, match="NoteX's engine is not running"):
+        cv.read_canvas_script("C")
+    _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})
+    monkeypatch.setattr(context, "read_canvas_script", lambda c: (_ for _ in ()).throw(cv.NoteXDown(cv.NOTEX_DOWN)))
+    with pytest.raises(cv.NoteXDown, match="not running"):
+        context.find_boxes("agents")
+    with pytest.raises(cv.NoteXDown, match="not running"):
+        context.box_context("30")
+
+
+def test_find_still_skips_one_canvas_notex_cannot_read(monkeypatch):
+    _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})
+    read = context.read_canvas_script
+    monkeypatch.setattr(context, "_canvases", lambda: ["Gone", "C"])
+    monkeypatch.setattr(context, "read_canvas_script",
+                        lambda c: (_ for _ in ()).throw(RuntimeError("no canvas called Gone")) if c == "Gone" else read(c))
+    assert len(context.find_boxes("agents").boxes) == 4
+
+
 def test_a_box_with_no_checklist_in_a_bound_plan_says_so(monkeypatch):
     _find_canvas(monkeypatch, {"40. Settings": 0.1, "The guard": 0.9, "30. Agents": 0.1, "31. Reads": 0.1})
     monkeypatch.setattr(context, "all_bindings", lambda: [{"canvas": "C", "repo": "r", "totem": "How it works", "plan": None}])
