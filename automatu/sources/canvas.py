@@ -18,7 +18,7 @@ import urllib.request
 from dataclasses import dataclass, field
 
 NOTEX_RUNTIME = os.environ.get("NOTEX_RUNTIME", "E:/Coding CLI/Project NoteX/plugin/runtime.json")
-NOTEX_DOWN = "NoteX's engine is not running: open NoteX in ter-manager and start it."
+NOTEX_DOWN = "NoteX's engine is not running: open CanvasX Studio, which starts it."
 
 
 class NoteXDown(RuntimeError):
