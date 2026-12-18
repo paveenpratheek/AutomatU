@@ -24,7 +24,7 @@ from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
-                     DeskAgentSend, DeskAgentView, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
+                     DeskAgentSend, DeskAgentView, DesignMake, DesignRemove, DesignSave, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 _cloud_mcp = CloudMcpAsgi()
@@ -871,6 +871,54 @@ async def no_cache(request, call_next):
 
 
 from .desk_agents import A2AMount  # noqa: E402
+
+# ------------------------------------------------------------- the Build Planner (box 45, t-4350e5719a)
+
+@app.get("/api/planner")
+def planner_view() -> dict:
+    """The cards, and the user's designs by name. On this PC only (t-0ead826462)."""
+    _local_only("open the Build Planner")
+    from . import planner
+    return {"cards": [{**c.model_dump(), "path": planner.path_of(c)} for c in planner.cards()], "designs": planner.designs()}
+
+
+@app.get("/api/planner/design")
+def planner_design(id: int) -> dict:
+    _local_only("open the Build Planner")
+    from . import planner
+    try:
+        return planner.design(id)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+def _planner_act(request: Request, what: str, fn, *args) -> dict:
+    """A change to a design, the user's own act: only from AutomatU's own page."""
+    _own_page(request, what)
+    _local_only(what)
+    from . import planner
+    try:
+        return {"design": fn(planner, *args), "problem": "", "stale": False}
+    except planner.Stale as e:
+        return {"design": None, "problem": str(e), "stale": True}
+    except ValueError as e:
+        return {"design": None, "problem": str(e), "stale": False}
+
+
+@app.post("/api/planner/make")
+def planner_make(ask: DesignMake, request: Request) -> dict:
+    return _planner_act(request, "make a design", lambda p: p.make(ask.name))
+
+
+@app.post("/api/planner/save")
+def planner_save(ask: DesignSave, request: Request) -> dict:
+    return _planner_act(request, "change a design", lambda p: p.save(ask.id, ask.rev, ask.name, ask.cards, ask.lines))
+
+
+@app.post("/api/planner/remove")
+def planner_remove(ask: DesignRemove, request: Request) -> dict:
+    return _planner_act(request, "remove a design", lambda p: p.remove(ask.id))
+
 
 # Remote Showcase MCP (cloud mode, pass-gated Streamable HTTP, t-1c7ca5ec95) MUST sit before StaticFiles("/").
 app.router.routes.append(Route("/mcp", endpoint=_cloud_mcp, methods=["GET", "POST", "DELETE"]))

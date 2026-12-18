@@ -18,6 +18,9 @@
                                   the boxes the code has moved past, and work in progress
   automatu notices close ID --by NAME (--done | --still-right | --ignored) "what, or why"
                                   close a notice, saying what was done
+  automatu cards add FILE         add cards to the Build Planner from a JSON list, or
+                                  bring the ones already there up to date
+  automatu cards list             the Build Planner's cards, as that JSON
   automatu mcp                    the MCP server over stdio, for agents on any platform (read-only)
   automatu export-showcase --canvas NAME [--canvas NAME ...] --out FILE [--newest-only]
                                   the page for those canvases, scrubbed, as one file
@@ -244,6 +247,25 @@ def _mcp(a) -> None:
     run()
 
 
+def _cards(a) -> None:
+    import json
+    from pathlib import Path
+
+    from pydantic import ValidationError
+
+    from . import planner
+    from .models import LibraryCard
+    if a.action == "list":
+        print(json.dumps([c.model_dump(exclude={"id"}) for c in planner.cards()], indent=2, ensure_ascii=False))
+        return
+    try:
+        cards = [LibraryCard(**c) for c in json.loads(Path(a.file).read_text(encoding="utf-8-sig"))]
+    except (OSError, json.JSONDecodeError, TypeError, ValidationError) as e:
+        raise ValueError(f"{a.file} is not a list of cards: {e}") from None
+    r = planner.add_cards(cards)
+    print(f"{r['added']} added, {r['updated']} brought up to date")
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="automatu", description="Brings a project's sources together and aligns its code under its plan.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -298,6 +320,12 @@ def main(argv: list[str] | None = None) -> int:
     ps_r = ps_sub.add_parser("revoke", help="revoke a demo pass by its code or hint")
     ps_r.add_argument("code", help="the full pass code or its AU-XXXX-**** hint")
     ps_r.set_defaults(fn=_pass)
+    cd = sub.add_parser("cards", help="the Build Planner's cards")
+    cd_sub = cd.add_subparsers(dest="action", required=True)
+    cd_a = cd_sub.add_parser("add", help="add cards from a JSON list, or update the ones already there")
+    cd_a.add_argument("file")
+    cd_a.set_defaults(fn=_cards)
+    cd_sub.add_parser("list", help="the cards, as that JSON").set_defaults(fn=_cards)
     cs = sub.add_parser("check-secrets", help="scan for secrets, real pass codes, and personal info")
     cs.add_argument("--repo", default=".", help="repository folder (default: current directory)")
     cs_grp = cs.add_mutually_exclusive_group()

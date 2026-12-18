@@ -1,0 +1,215 @@
+"""The Build Planner (t-4350e5719a): the architecture of projects already built,
+kept as cards the user imports into a new design, places in a space and
+connects - instead of discussing the same design again.
+
+A card is named by its path, project > job > method > tools (t-861054f778). The
+job says what it can stand in for: a card is swapped for another with the same
+job, and what one gives is compared with what the next takes - a line that does
+not match is marked, never refused (t-cb5d066e79).
+
+A card placed in a design is the design's own copy. Where it came from is
+written here, from the library, when it is first placed, and no save of a
+design ever writes a library card (t-9b763d34c1).
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import psycopg
+
+from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, PlacedCard, PlanLine
+from .store import db
+
+MAX_CARDS, MAX_LINES, MAX_NAME = 200, 600, 120
+_FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes"
+
+
+class Stale(ValueError):
+    """The design was saved elsewhere since this copy of it was read."""
+
+
+def path_of(card) -> str:
+    """project > job > method > tools, leaving out what is not said."""
+    return " > ".join(x for x in (card.project, card.job, card.method, card.tools) if x)
+
+
+# ------------------------------------------------------------- the cards
+
+def _clean(text: str, what: str, need: bool = True) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if need and not text:
+        raise ValueError(f"a card needs its {what}")
+    if ">" in text:
+        raise ValueError(f"a card's {what} cannot hold '>', which parts its path: {text!r}")
+    if len(text) > MAX_NAME:
+        raise ValueError(f"a card's {what} is a name, at most {MAX_NAME} characters: {text[:40]!r}...")
+    return text
+
+
+def add_cards(cards: list[LibraryCard]) -> dict:
+    """Adds cards to the library, all or none. One with the same path as a card
+    already there brings that card up to date; designs keep their copies."""
+    rows = []
+    for c in cards:
+        for ref in c.boxes:
+            if not re.match(r"^h:[^/]+/[^/]+/.+", ref):
+                raise ValueError(f"a card's boxes are hex refs, h:<canvas>/<totem id>/<box>: {ref!r}")
+        rows.append((_clean(c.project, "project"), _clean(c.job, "job"), _clean(c.method, "method"), _clean(c.tools, "tools", False),
+                     _clean(c.works_on, "works_on", False), *(json.dumps([_clean(x, k) for x in v]) for k, v in
+                                                             (("takes", c.takes), ("gives", c.gives), ("finds", c.finds))), json.dumps(c.boxes)))
+    added = updated = 0
+    conn = db()
+    with conn.transaction():
+        for r in rows:
+            new = conn.execute(
+                "INSERT INTO plan_card (project, job, method, tools, works_on, takes, gives, finds, boxes) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (project, job, method, tools) DO UPDATE SET "
+                "works_on = EXCLUDED.works_on, takes = EXCLUDED.takes, gives = EXCLUDED.gives, finds = EXCLUDED.finds, "
+                "boxes = EXCLUDED.boxes RETURNING (xmax = 0)", r).fetchone()[0]
+            added, updated = added + bool(new), updated + (not new)
+    return {"added": added, "updated": updated}
+
+
+def cards(query: str = "") -> list[LibraryCard]:
+    """The library, by job. With a query, the cards holding every word of it in
+    their names, what they work on, or what they are found by."""
+    out = [LibraryCard(**dict(zip(_FIELDS.split(", "), r)))
+           for r in db().execute(f"SELECT {_FIELDS} FROM plan_card ORDER BY lower(job), lower(project), lower(method), id")]
+    words = re.findall(r"\w+", query.lower())
+    return [c for c in out if all(w in _said(c) for w in words)]
+
+
+def _said(c: LibraryCard) -> str:
+    return " ".join([path_of(c), c.works_on, *c.takes, *c.gives, *c.finds]).lower()
+
+
+# ------------------------------------------------------------- the designs
+
+def designs() -> list[dict]:
+    return [{"id": i, "name": n, "cards": k, "saved_at": at.isoformat()} for i, n, k, at in db().execute(
+        "SELECT id, name, jsonb_array_length(cards), saved_at FROM plan_design WHERE removed_at IS NULL ORDER BY lower(name)")]
+
+
+def design(design_id: int) -> dict:
+    r = db().execute("SELECT id, name, cards, lines, rev, saved_at FROM plan_design WHERE id = %s AND removed_at IS NULL",
+                     (design_id,)).fetchone()
+    if r is None:
+        raise ValueError("no such design: it was removed, or never made")
+    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat()}
+
+
+def _design_name(name: str) -> str:
+    name = re.sub(r"\s+", " ", name or "").strip()
+    if not name:
+        raise ValueError("name the design")
+    if len(name) > MAX_NAME:
+        raise ValueError(f"a design's name is at most {MAX_NAME} characters")
+    return name
+
+
+def make(name: str) -> dict:
+    name = _design_name(name)
+    try:
+        i = db().execute("INSERT INTO plan_design (name) VALUES (%s) RETURNING id", (name,)).fetchone()[0]
+    except psycopg.errors.UniqueViolation:
+        raise ValueError(f"there is a design called {name!r} already") from None
+    return design(i)
+
+
+def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine]) -> dict:
+    """The design as it stands on the page. The library is only read."""
+    if len(placed) > MAX_CARDS or len(lines) > MAX_LINES:
+        raise ValueError(f"a design holds at most {MAX_CARDS} cards and {MAX_LINES} lines")
+    name = _design_name(name)
+    ids = [c.id for c in placed]
+    if len(set(ids)) != len(ids):
+        raise ValueError("two cards in the design have the same id")
+    conn = db()
+    with conn.transaction():
+        row = conn.execute("SELECT rev, cards FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
+        if row is None:
+            raise ValueError("no such design: it was removed, or never made")
+        if row[0] != rev:
+            raise Stale("this design was changed in another window since it was opened here")
+        before = {c["id"]: c for c in row[1]}
+        out = [_kept(c, before.get(c.id)) for c in placed]
+        seen, wires = set(), []
+        for ln in lines:
+            if ln.a not in ids or ln.b not in ids:
+                raise ValueError("a line joins two cards of the design")
+            if ln.a != ln.b and (ln.a, ln.b) not in seen:
+                seen.add((ln.a, ln.b))
+                wires.append({"a": ln.a, "b": ln.b})
+        try:
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), design_id))
+        except psycopg.errors.UniqueViolation:
+            raise ValueError(f"there is a design called {name!r} already") from None
+    return design(design_id)
+
+
+def _kept(c: PlacedCard, before: dict | None) -> dict:
+    """One placed card as it is stored. Where it came from is the library's word
+    at the moment it was placed or swapped in, never the page's."""
+    d = c.model_dump()
+    for k in ("job", "method"):
+        d[k] = _clean(d[k], k)
+    for k in ("tools", "works_on"):
+        d[k] = _clean(d[k], k, False)
+    d["takes"], d["gives"] = [_clean(x, "takes") for x in c.takes], [_clean(x, "gives") for x in c.gives]
+    if c.card is None:
+        return {**d, "project": "", "was": "", "boxes": []}
+    if before and before.get("card") == c.card:
+        return {**d, **{k: before[k] for k in ("project", "was", "boxes")}}
+    row = db().execute(f"SELECT {_FIELDS} FROM plan_card WHERE id = %s", (c.card,)).fetchone()
+    if row is None:
+        raise ValueError("the card it was made from is not in the library")
+    lib = LibraryCard(**dict(zip(_FIELDS.split(", "), row)))
+    return {**d, "project": lib.project, "was": path_of(lib), "boxes": lib.boxes}
+
+
+def remove(design_id: int) -> None:
+    """Off the list; its row stays in the store."""
+    design(design_id)
+    db().execute("UPDATE plan_design SET removed_at = now() WHERE id = %s", (design_id,))
+
+
+# ------------------------------------------------------------- for an agent
+
+HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, canvas, words_only=true), then the decisions they cite with "
+       "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
+       "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
+       "not match. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
+
+
+def matches(gives: list[str], takes: list[str]) -> bool | None:
+    """Whether what one card gives is something the next takes; None when either does not say."""
+    if not gives or not takes:
+        return None
+    return bool({g.lower() for g in gives} & {t.lower() for t in takes})
+
+
+def for_agent(name: str = "") -> DesignAnswer:
+    """One design in words, for an agent asked whether it holds together."""
+    listed = designs()
+    if not name.strip():
+        return DesignAnswer(designs=[d["name"] for d in listed])
+    hit = [d for d in listed if d["name"].lower() == name.strip().lower()]
+    if not hit:
+        raise ValueError(f"no design called {name!r} - there are: " + (", ".join(d["name"] for d in listed) or "none yet"))
+    d = design(hit[0]["id"])
+    placed = {c["id"]: PlacedCard(**c) for c in d["cards"]}
+    say = {i: path_of(c) or c.method for i, c in placed.items()}
+    joined = {x for ln in d["lines"] for x in (ln["a"], ln["b"])}
+    lines = []
+    for ln in d["lines"]:
+        a, b = placed[ln["a"]], placed[ln["b"]]
+        ok = matches(a.gives, b.takes)
+        lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], matches=ok,
+                                why="" if ok else "one of them does not say" if ok is None else
+                                f"gives {', '.join(a.gives)}; takes {', '.join(b.takes)}"))
+    return DesignAnswer(
+        designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW,
+        cards=[DesignCard(path=say[i], came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
+                          takes=c.takes, gives=c.gives, boxes=c.boxes, joined=i in joined) for i, c in placed.items()])

@@ -1,0 +1,332 @@
+/*
+ * The Build Planner on the page (box 45): what planner.js draws, put on the
+ * stage, with placing, moving, joining, the zoom, and saving. A design saves
+ * itself shortly after each change; a save made on an older copy than the
+ * store's is refused and said, so two windows never write over each other.
+ */
+import { H, W, cardsHtml, cut, dropCard, fitTo, inspectorHtml, join, libraryHtml, linesHtml, place, refOf, requestText, setCard, sideHtml, spaceHint,
+  swapCard, words } from './planner.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const P = { cards: null, designs: null, d: null, sel: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false };
+let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
+
+const DKEY = 'automatu.design';
+const lastOpen = () => { try { return +localStorage.getItem(DKEY) || 0; } catch (_) { return 0; } };
+const keepOpen = (id) => { try { localStorage.setItem(DKEY, id || ''); } catch (_) { /* a private window keeps none */ } };
+
+async function ask(path, body, keepalive = false) {
+  const r = await fetch('/api/planner' + path, body
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive } : undefined);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'the server answered ' + r.status);
+  return j;
+}
+function say(text, bad = false) {
+  P.said = text; P.bad = bad;
+  const el = $('.pl-said');
+  if (el) { el.textContent = text; el.classList.toggle('bad', bad); }
+}
+function showDialog(kind) {
+  P.dialog = kind; draw();
+  const i = $('.pl-dlg input');
+  if (i) { i.focus(); i.select(); }
+}
+
+export const planner = {
+  side: () => sideHtml(P),
+  title: () => (P.d ? P.d.name : 'Build Planner'),
+  attach(h) { host = h; },
+
+  async load() {
+    try {
+      const j = await ask('');
+      P.cards = j.cards; P.designs = j.designs; P.failed = '';
+      if (!P.d && P.designs.length) return await open((P.designs.find((d) => d.id === lastOpen()) || P.designs[0]).id);
+    } catch (e) { P.failed = 'The Build Planner could not be read: ' + e.message; }
+    host.redraw(); draw();
+  },
+
+  /* The page redraws every few seconds; the planner draws only its own changes. */
+  render() { if (!$('.plpage')) draw(); },
+
+  click(el) {
+    const d = el.dataset;
+    if (el.disabled) return;
+    if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'delete') return showDialog(d.pl);
+    if (d.pl === 'nodialog') { P.dialog = ''; return draw(); }
+    if (d.pl === 'open') return flush().then(() => open(+d.id));
+    if (!P.d) return;
+    const library = () => P.cards.find((c) => c.id === +d.id);
+    if (d.pl === 'reload') return open(P.d.id);
+    if (d.pl === 'add') { const r = place(P.d, library()); change(r.d); return show(r.id); }   // not picked: several are added in a row
+    if (d.pl === 'own') {
+      const r = place(P.d, null);
+      change(r.d, r.id); show(r.id);
+      return $('.pl-ins [data-plf=method]').select();
+    }
+    if (d.pl === 'pick') {
+      if (P.moved) { P.moved = false; return; }   // the click that ends a move picks nothing
+      P.sel = P.sel === d.id ? null : d.id;
+      return draw();
+    }
+    if (d.pl === 'close') { P.sel = null; return draw(); }
+    if (d.pl === 'line' || d.pl === 'cut') return change(cut(P.d, d.a, d.b));
+    if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
+    if (d.pl === 'drop') return change(dropCard(P.d, P.sel), null);
+    if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
+    if (d.pl === 'fit') { P.view = null; return applyView(); }
+    if (d.pl === 'box') {
+      const r = refOf(d.ref);
+      if (r && !host.openBox(r)) say(`${r.box} is not on the map: add the ${r.canvas} canvas in Main.`, true);
+      return;
+    }
+    if (d.pl === 'ask') {
+      return flush().then(() => navigator.clipboard.writeText(requestText(P.d.name)))
+        .then(() => say('Copied. Paste it to Claude or Gemini.'))
+        .catch(() => { P.dialog = 'ask'; draw(); $('.pl-dlg textarea').select(); });   // the browser refused: copied by hand
+    }
+  },
+
+  escape() {
+    if (P.dialog) P.dialog = ''; else if (P.sel) P.sel = null; else return false;
+    draw();
+    return true;
+  },
+};
+
+async function open(id) {
+  try {
+    P.d = await ask('/design?id=' + id);
+    Object.assign(P, { sel: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
+    keepOpen(id);
+  } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
+  host.redraw(); draw();
+}
+
+/* ------------------------------------------------------------ saving */
+
+function change(d, sel = P.sel) { P.d = d; P.sel = sel; draw(); later(); }
+function later() {
+  if (P.stale) return;
+  say('Saving…');
+  clearTimeout(timer);
+  timer = setTimeout(save, 500);
+}
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines });
+
+async function save() {
+  clearTimeout(timer); timer = null;
+  if (!P.d || P.stale) return;
+  if (saving) { again = true; return; }
+  saving = true;
+  const id = P.d.id;
+  try {
+    const j = await ask('/save', asSaved());
+    if (P.d && P.d.id === id) settle(j);
+  } catch (e) { say('Not saved: ' + e.message, true); }
+  saving = false;
+  if (again) { again = false; await save(); }
+}
+/* What the store made of it: the new revision, and where each card came from,
+   which is the store's to say. */
+function settle(j) {
+  if (!j.design) { P.stale = j.stale; say('Not saved: ' + j.problem, true); if (j.stale) draw(); return; }
+  P.d.rev = j.design.rev;
+  const at = new Map(j.design.cards.map((c) => [c.id, c]));
+  for (const c of P.d.cards) { const s = at.get(c.id); if (s && s.card === c.card) Object.assign(c, { project: s.project, was: s.was, boxes: s.boxes }); }
+  const row = (P.designs || []).find((x) => x.id === j.design.id);
+  if (row) { row.name = j.design.name; row.cards = j.design.cards.length; }
+  if (!again && !timer) say('Saved');
+  host.redraw();
+}
+/* Everything changed is in the store before another design is opened. */
+async function flush() {
+  if (timer) await save();
+  while (saving) await new Promise((r) => setTimeout(r, 30));
+}
+addEventListener('pagehide', () => { if (timer && P.d && !P.stale) ask('/save', asSaved(), true).catch(() => {}); });
+
+/* ------------------------------------------------------------ drawing */
+
+function dialogHtml() {
+  if (!P.dialog) return '';
+  if (P.dialog === 'ask') {
+    return `<div class="ch-dlg pl-dlg" role="dialog" aria-modal="true" aria-label="Ask an agent"><div class="ch-box"><div class="ch-dh"><h2>Ask an agent</h2>` +
+      `<button type="button" class="ch-x" data-pl="nodialog" aria-label="Close">×</button></div>` +
+      `<label>Copy this and paste it to Claude or Gemini<textarea rows="7" readonly>${esc(requestText(P.d.name))}</textarea></label></div></div>`;
+  }
+  const name = (v, hint) => `<label>Name<input name="name" maxlength="120" autocomplete="off" required value="${esc(v)}" placeholder="${hint}"></label>`;
+  const [title, inner, ok] = {
+    new: () => ['New design', name('', 'My new RAG'), 'Create'],
+    rename: () => ['Rename the design', name(P.d.name, ''), 'Rename'],
+    delete: () => ['Delete this design?', `<p>${esc(P.d.name)} leaves the list, with its cards and lines. The cards on the left stay.</p>`, 'Delete'],
+  }[P.dialog]();
+  return `<div class="ch-dlg pl-dlg" role="dialog" aria-modal="true" aria-label="${title}"><form class="ch-box" data-plform="${P.dialog}">` +
+    `<div class="ch-dh"><h2>${title}</h2><button type="button" class="ch-x" data-pl="nodialog" aria-label="Close">×</button></div>${inner}` +
+    `<p class="said bad" role="alert" hidden></p><div class="ch-df"><button type="button" class="kbtn quiet" data-pl="nodialog">Cancel</button>` +
+    `<button type="submit" class="kbtn">${ok}</button></div></form></div>`;
+}
+
+function draw() {
+  const stage = $('#stage');
+  if ($('.app').dataset.tab !== 'plan') return;
+  if (!$('.plpage')) {
+    stage.innerHTML = '<div class="plpage"><aside class="pl-left" aria-label="Cards"><label class="pl-find"><span class="vh">Find a card</span>' +
+      `<input id="plq" type="search" autocomplete="off" placeholder="Find a card" value="${esc(P.q)}"></label><div class="pl-cards"></div></aside>` +
+      '<div class="pl-mid"></div><aside class="pl-ins" aria-label="The card picked" hidden></aside><div class="pl-over"></div></div>';
+  }
+  $('.pl-cards').innerHTML = libraryHtml(P);
+  drawInspector();
+  drawMid();
+  $('.pl-over').innerHTML = dialogHtml();
+}
+function drawMid() {
+  const mid = $('.pl-mid');
+  if (!P.d) {
+    mid.innerHTML = `<div class="pl-start"><h2>${P.failed ? 'Not available' : 'Design with what you have built'}</h2>` +
+      `<p>${esc(P.failed || 'Make a design, bring in cards from your projects, and connect them.')}</p>` +
+      (P.failed ? '' : '<button type="button" class="kbtn" data-pl="new">New design</button>') + '</div>';
+    return;
+  }
+  if (!$('#plspace')) {
+    const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
+    mid.innerHTML = `<div class="pl-bar">${b('own', 'Add your own card')}${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
+      `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('rename', 'Rename')}${b('delete', 'Delete')}</div>` +
+      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
+      '<div class="pl-hint"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
+      '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
+  }
+  $('[data-pl=reload]').hidden = !P.stale;
+  say(P.said, P.bad);
+  drawSpace();
+  applyView();
+}
+function drawSpace() { $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); }
+function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null); }
+function drawInspector() { const ins = $('.pl-ins'), html = inspectorHtml(P); ins.hidden = !html; ins.innerHTML = html; }
+
+function applyView() {
+  const space = $('#plspace'), r = space.getBoundingClientRect();
+  if (!P.view) P.view = fitTo(P.d.cards, r.width, r.height);
+  const V = P.view, dot = 24 * V.z;
+  $('#plworld').style.transform = `translate(${V.tx}px, ${V.ty}px) scale(${V.z})`;
+  space.style.backgroundSize = `${dot}px ${dot}px`;
+  space.style.backgroundPosition = `${V.tx}px ${V.ty}px`;
+}
+/* A card added out of sight brings the whole design into view. */
+function show(id) {
+  const c = P.d.cards.find((x) => x.id === id), V = P.view, r = $('#plspace').getBoundingClientRect();
+  const l = c.x * V.z + V.tx, t = c.y * V.z + V.ty;
+  if (l < 0 || t < 0 || l + W * V.z > r.width || t + H * V.z > r.height) { P.view = null; applyView(); }
+}
+function zoomAt(x, y, z2) {
+  const V = P.view, z = Math.max(0.3, Math.min(2, z2));
+  V.tx = x - (x - V.tx) * (z / V.z); V.ty = y - (y - V.ty) * (z / V.z); V.z = z;
+  applyView();
+}
+/* A point on the screen, in the space's own units. */
+function inSpace(e) {
+  const r = $('#plspace').getBoundingClientRect(), V = P.view;
+  return { x: (e.clientX - r.left - V.tx) / V.z, y: (e.clientY - r.top - V.ty) / V.z };
+}
+
+/* ------------------------------------------------------------ moving and joining */
+
+const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
+
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
+  const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e);
+  P.moved = false;
+  if (out) {
+    P.drag = { kind: 'line', a: P.d.cards.find((c) => c.id === out.dataset.out), x: p.x, y: p.y };
+    e.preventDefault();
+  } else if (card) {
+    const c = P.d.cards.find((x) => x.id === card.dataset.cid);
+    P.drag = { kind: 'card', c, el: card, dx: p.x - c.x, dy: p.y - c.y, sx: e.clientX, sy: e.clientY };
+  } else if (!within(e, 'button, .hit')) P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty };
+});
+document.addEventListener('pointermove', (e) => {
+  const D = P.drag;
+  if (!D || !$('#plspace')) return;
+  if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; return applyView(); }
+  const p = inSpace(e);
+  if (D.kind === 'line') { D.x = p.x; D.y = p.y; return drawLines(); }
+  if (!P.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;   // a click that shook is not a move
+  P.moved = true;
+  D.c.x = Math.round(p.x - D.dx); D.c.y = Math.round(p.y - D.dy);
+  D.el.style.left = D.c.x + 'px'; D.el.style.top = D.c.y + 'px';
+  drawLines();
+});
+document.addEventListener('pointerup', (e) => {
+  const D = P.drag;
+  P.drag = null;
+  if (!D || !$('#plspace')) return;
+  if (D.kind === 'card' && P.moved) return later();
+  if (D.kind !== 'line') return;
+  const over = document.elementFromPoint(e.clientX, e.clientY), to = over && over.closest('.pl-card');
+  if (to && to.dataset.cid !== D.a.id) return change(join(P.d, D.a.id, to.dataset.cid));
+  drawLines();
+});
+document.addEventListener('pointercancel', () => { if (P.drag) { P.drag = null; if ($('#plspace')) drawSpace(); } });
+document.addEventListener('wheel', (e) => {
+  const sp = within(e, '#plspace');
+  if (!sp || !P.view) return;
+  e.preventDefault();
+  const r = sp.getBoundingClientRect();
+  zoomAt(e.clientX - r.left, e.clientY - r.top, P.view.z * Math.exp(-e.deltaY * 0.0015));
+}, { passive: false });
+
+/* A library card dragged onto the space lands where it is let go. */
+const CARD = 'text/x-plan-card';
+document.addEventListener('dragstart', (e) => { const l = within(e, '.pl-cards .pl-lib'); if (l) e.dataTransfer.setData(CARD, l.dataset.id); });
+document.addEventListener('dragover', (e) => { if (within(e, '#plspace') && e.dataTransfer.types.includes(CARD)) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  const card = P.d && within(e, '#plspace') && P.cards.find((c) => c.id === +e.dataTransfer.getData(CARD));
+  if (!card) return;
+  e.preventDefault();
+  const p = inSpace(e);
+  change(place(P.d, card, { x: Math.round(p.x - W / 2), y: Math.round(p.y - H / 2) }).d);
+});
+
+/* ------------------------------------------------------------ typing */
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'plq') { P.q = e.target.value; $('.pl-cards').innerHTML = libraryHtml(P); return; }
+  const k = e.target.dataset && e.target.dataset.plf;
+  if (!k || k === 'connect' || !P.sel) return;
+  P.d = setCard(P.d, P.sel, { [k]: k === 'takes' || k === 'gives' ? words(e.target.value) : e.target.value });
+  drawSpace();   // the inspector is left alone, so the cursor stays in it
+  later();
+});
+document.addEventListener('change', (e) => {
+  const k = e.target.dataset && e.target.dataset.plf;
+  if (k === 'connect' && e.target.value) change(join(P.d, P.sel, e.target.value));
+});
+
+document.addEventListener('submit', async (e) => {
+  const f = within(e, '[data-plform]');
+  if (!f) return;
+  e.preventDefault();
+  const kind = f.dataset.plform, name = String(new FormData(f).get('name') || '').trim();
+  const refused = (why) => { const p = f.querySelector('.said'); p.textContent = why; p.hidden = false; };
+  try {
+    if (kind === 'rename') {
+      if (P.designs.some((d) => d.id !== P.d.id && d.name.toLowerCase() === name.toLowerCase())) return refused(`There is a design called ${name} already.`);
+      P.dialog = '';
+      change({ ...P.d, name });
+      return host.redraw();
+    }
+    await flush();
+    const j = kind === 'new' ? await ask('/make', { name }) : await ask('/remove', { id: P.d.id });
+    if (j.problem) return refused(j.problem);
+    P.dialog = '';
+    P.designs = (await ask('')).designs;
+    if (kind === 'new') return await open(j.design.id);
+    P.d = null; P.sel = null; keepOpen(0);
+    if (P.designs.length) return await open(P.designs[0].id);
+    host.redraw(); draw();
+  } catch (err) { refused('That did not work: ' + err.message); }
+});
