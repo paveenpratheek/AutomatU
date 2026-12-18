@@ -1,0 +1,155 @@
+"""The Build Planner (box 45, t-4350e5719a): cards made from built projects, and
+designs holding copies of them. Made-up cards, in the test store."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from automatu import planner
+from automatu.models import LibraryCard, PlacedCard, PlanLine
+
+SEARCH = dict(project="Finder", job="Search", method="Hybrid", tools="BM25 + vectors", works_on="documents", takes=["question", "index"],
+              gives=["passages"], finds=["semantic search"], boxes=["h:Finder/tm-1/3. Search"])
+RULES = dict(project="Asker", job="Search", method="By rules", works_on="database tables", takes=["question"], gives=["rows"],
+             finds=["structured data retrieval"], boxes=["h:Asker/tm-2/6. Resolve"])
+ANSWER = dict(project="Finder", job="Answer", method="Cited", takes=["Passages"], gives=["answer"])
+
+
+@pytest.fixture
+def lib(store):
+    store.db().execute("DELETE FROM plan_design; DELETE FROM plan_card")
+    planner.add_cards([LibraryCard(**c) for c in (SEARCH, RULES, ANSWER)])
+    return {c.method: c for c in planner.cards()}
+
+
+def placed(i, c, **over):
+    return PlacedCard(**{"id": i, "card": c.id, **c.model_dump(include={"project", "job", "method", "tools", "works_on", "takes", "gives"}), **over})
+
+
+def test_a_card_is_named_by_its_path_and_found_by_what_it_is_for(lib):
+    assert planner.path_of(lib["Hybrid"]) == "Finder > Search > Hybrid > BM25 + vectors"
+    assert planner.path_of(lib["By rules"]) == "Asker > Search > By rules", "what is not said is left out"
+    assert [c.method for c in planner.cards("structured data")] == ["By rules"]
+    assert [c.method for c in planner.cards("search")] == ["By rules", "Hybrid"], "every card of a job, by project"
+    assert planner.cards("structured vectors") == []
+
+
+def test_cards_are_added_all_or_none_and_the_same_path_is_brought_up_to_date(lib):
+    assert planner.add_cards([LibraryCard(**{**SEARCH, "gives": ["hits"]})]) == {"added": 0, "updated": 1}
+    assert planner.cards("hybrid")[0].gives == ["hits"]
+    for bad in ({**ANSWER, "job": " "}, {**ANSWER, "method": "a > b"}, {**ANSWER, "boxes": ["3. Search"]}):
+        with pytest.raises(ValueError):
+            planner.add_cards([LibraryCard(**{**ANSWER, "project": "New"}), LibraryCard(**bad)])
+    assert planner.cards("new") == []
+
+
+def test_changing_an_imported_card_never_changes_the_original(lib):
+    d = planner.make("My RAG")
+    d = planner.save(d["id"], d["rev"], "My RAG", [placed("c1", lib["Hybrid"], method="Vectors only", tools="", gives=["hits"])], [])
+    c = d["cards"][0]
+    assert (c["method"], c["was"]) == ("Vectors only", "Finder > Search > Hybrid > BM25 + vectors")
+    assert c["boxes"] == ["h:Finder/tm-1/3. Search"]
+    assert planner.cards("hybrid")[0] == lib["Hybrid"], "the library card is as it was"
+    planner.add_cards([LibraryCard(**{**SEARCH, "boxes": ["h:Finder/tm-1/9. Later"]})])
+    again = planner.save(d["id"], d["rev"], "My RAG", [PlacedCard(**c)], [])["cards"][0]
+    assert again["boxes"] == ["h:Finder/tm-1/3. Search"], "nor does a later change of the original reach the copy"
+
+
+def test_where_a_card_came_from_is_the_librarys_word_not_the_pages(lib):
+    d = planner.make("D")
+    forged = placed("c1", lib["Hybrid"]).model_copy(update={"project": "Mine", "was": "Mine > all", "boxes": ["h:X/tm-9/Z"]})
+    own = PlacedCard(id="c2", job="Rerank", method="To find", project="Finder", was="Finder > Rerank", boxes=["h:X/tm-9/Z"])
+    c1, c2 = planner.save(d["id"], d["rev"], "D", [forged, own], [])["cards"]
+    assert (c1["project"], c1["was"]) == ("Finder", "Finder > Search > Hybrid > BM25 + vectors")
+    assert (c2["project"], c2["was"], c2["boxes"]) == ("", "", []), "the user's own card comes from no project"
+    swapped = placed("c1", lib["By rules"])
+    got = planner.save(d["id"], d["rev"] + 1, "D", [swapped], [])["cards"][0]
+    assert (got["project"], got["boxes"]) == ("Asker", ["h:Asker/tm-2/6. Resolve"]), "a swap takes the other card's origin"
+
+
+def test_a_save_made_on_an_older_copy_is_refused_and_loses_nothing(lib):
+    d = planner.make("D")
+    planner.save(d["id"], d["rev"], "D", [placed("c1", lib["Cited"])], [])
+    with pytest.raises(planner.Stale):
+        planner.save(d["id"], d["rev"], "D", [], [])
+    assert len(planner.design(d["id"])["cards"]) == 1
+
+
+def test_lines_join_cards_of_the_design_once(lib):
+    d = planner.make("D")
+    two = [placed("a", lib["Hybrid"]), placed("b", lib["Cited"])]
+    d = planner.save(d["id"], d["rev"], "D", two, [PlanLine(a="a", b="b"), PlanLine(a="a", b="b"), PlanLine(a="a", b="a")])
+    assert d["lines"] == [{"a": "a", "b": "b"}]
+    with pytest.raises(ValueError, match="joins two cards"):
+        planner.save(d["id"], d["rev"], "D", two, [PlanLine(a="a", b="gone")])
+
+
+def test_designs_are_named_once_and_a_removed_one_frees_its_name(lib):
+    d = planner.make(" My   RAG ")
+    assert d["name"] == "My RAG"
+    with pytest.raises(ValueError, match="already"):
+        planner.make("my rag")
+    other = planner.make("Other")
+    with pytest.raises(ValueError, match="already"):
+        planner.save(other["id"], other["rev"], "MY RAG", [], [])
+    assert planner.design(other["id"])["rev"] == other["rev"]
+    planner.remove(d["id"])
+    with pytest.raises(ValueError, match="removed"):
+        planner.design(d["id"])
+    assert [x["name"] for x in planner.designs()] == ["Other"]
+    planner.make("My RAG")
+
+
+def test_an_agent_reads_a_design_with_what_changed_and_what_does_not_match(lib):
+    d = planner.make("My RAG")
+    cards = [placed("a", lib["Hybrid"], tools="vectors"), placed("b", lib["Cited"]), placed("c", lib["By rules"]),
+             PlacedCard(id="e", job="Show", method="A page")]
+    planner.save(d["id"], d["rev"], "My RAG", cards, [PlanLine(a="a", b="b"), PlanLine(a="c", b="b"), PlanLine(a="b", b="e")])
+    r = planner.for_agent("my rag")
+    assert [(c.path, c.changed, c.joined) for c in r.cards] == [
+        ("Finder > Search > Hybrid > vectors", True, True), ("Finder > Answer > Cited", False, True),
+        ("Asker > Search > By rules", False, True), ("Show > A page", False, True)]
+    assert [ln.matches for ln in r.lines] == [True, False, None], "case does not matter; a card that does not say is not judged"
+    assert r.lines[1].why == "gives rows; takes Passages"
+    assert planner.for_agent().designs == ["My RAG"] and not planner.for_agent().cards
+    with pytest.raises(ValueError, match="there are: My RAG"):
+        planner.for_agent("Nope")
+
+
+def test_the_page_changes_designs_and_no_other_page_does(lib, monkeypatch):
+    from fastapi.testclient import TestClient
+    from automatu.serve import app
+    c, own = TestClient(app), {"origin": "http://testserver"}
+    assert [x["path"] for x in c.get("/api/planner").json()["cards"]][0] == "Finder > Answer > Cited"
+    for path, body in (("make", {"name": "D"}), ("save", {"id": 1, "rev": 1, "name": "D"}), ("remove", {"id": 1})):
+        assert c.post("/api/planner/" + path, json=body, headers={"origin": "http://evil.example"}).status_code == 403
+        assert c.post("/api/planner/" + path, json=body).status_code == 403
+    d = c.post("/api/planner/make", json={"name": "D"}, headers=own).json()["design"]
+    body = {"id": d["id"], "rev": d["rev"], "name": "D", "cards": [{"id": "a", "card": lib["Cited"].id, "job": "Answer", "method": "Cited"}], "lines": []}
+    assert c.post("/api/planner/save", json=body, headers=own).json()["design"]["rev"] == d["rev"] + 1
+    assert c.post("/api/planner/save", json=body, headers=own).json()["stale"] is True
+    assert c.post("/api/planner/make", json={"name": "d"}, headers=own).json()["problem"]
+    monkeypatch.setenv("AUTOMATU_MODE", "cloud")
+    assert c.get("/api/planner").status_code == 403, "never in the public showcase"
+    assert c.get("/api/planner/design", params={"id": d["id"]}).status_code == 403
+    assert c.post("/api/planner/remove", json={"id": d["id"]}, headers=own).status_code == 403
+
+
+def test_the_command_adds_cards_from_a_file_and_lists_them_as_one(lib, tmp_path, capsys):
+    from automatu.cli import main
+    f = tmp_path / "cards.json"
+    f.write_text(json.dumps([{**ANSWER, "project": "Third"}]), encoding="utf-8")
+    assert main(["cards", "add", str(f)]) == 0 and "1 added" in capsys.readouterr().out
+    assert main(["cards", "list"]) == 0
+    f.write_text(capsys.readouterr().out, encoding="utf-8")
+    assert main(["cards", "add", str(f)]) == 0 and "0 added, 4 brought up to date" in capsys.readouterr().out
+    f.write_text('[{"job": "x"}]', encoding="utf-8")
+    assert main(["cards", "add", str(f)]) == 1
+
+
+def test_the_agents_tools_answer_from_the_same_store(lib):
+    from automatu import mcp_server
+    r = asyncio.run(mcp_server.server.call_tool("cards", {"query": "structured"}))
+    assert "Asker" in str(r)

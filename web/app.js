@@ -24,6 +24,7 @@ import { AGENT_NAMES, agentsBoxHtml, agentsHtml as deskAgentHtml } from './agent
 import { SECTIONS, HEADS, TONES, DEEP, addFlowStep, askHtml, askText, formBody, kdBarHtml, kdDesksHtml, kdTrackingHtml, kfHtml, mergeOverview, monitoringHtml, moveFlowStep,
   removeFlowStep, repBannerHtml, setFlowField, starterFlow, trackMark, trackedOn } from './kd.js';
 import { addStep, editorHtml, moveStep, normal, removeStep, setPlaced, toSave } from './workflows.js';
+import { planner } from './plannerpage.js';
 import { chatAsk, chatHtml, chatSideHtml, closeHtml, motiveOf, namesOf, newGroupHtml } from './groups.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1027,6 +1028,7 @@ const ICONS = {
   canvas: '<rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 6h12M6 6v7.5" stroke="currentColor" stroke-width="1.3"/>',
   kd: '<path d="M2 12.5h12M3.5 12.5V7h9v5.5M6 7V4.5h4V7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   chats: '<path d="M2.5 3.5h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H6l-2.5 2v-2h-1a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M13.5 6v5.5h-1v1.8l-2-1.8H8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  plan: '<rect x="1.5" y="2.5" width="5.5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9.5" width="5.5" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.25 6.5v5H9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
 };
 const icon = (k) => `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${ICONS[k]}</svg>`;
 const setHtml = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
@@ -1035,6 +1037,7 @@ const setHtml = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = h
    added, the repositories with a code map, or the questions you asked. */
 function sideListHtml() {
   if (S.tab === 'chats') return chatSideHtml(S.groups, CH.sel);
+  if (S.tab === 'plan') return planner.side();
   if (S.tab === 'code') {
     return `<span class="sl-h">Repositories</span>` + (S.repos.length ? S.repos.map((r) => {
       const cv = S.code[r.repo], n = cv ? cv.places.length : '';
@@ -1071,7 +1074,9 @@ function renderChrome() {
   setHtml($('tabs'), [['Main', 'main', 'The hexagon map: find things'], ['Code', 'code', 'The code map: the plan and its code'],
     ['Canvas', 'canvas', target ? 'Open the ' + S.m.reg[target].name + ' canvas, as CanvasX shows it' : 'Pick a canvas on the map first'],
     ['Knowledge Desk', 'kd', 'Ask about your projects, and the junction to Work Desks: the desks, their flows, what they track, and monitoring'],
-    ['Agent Chats', 'chats', "The builders' group chats: their motives, what you say, and what you close (box 42)"]].map(([l, k, why]) =>
+    ['Agent Chats', 'chats', "The builders' group chats: their motives, what you say, and what you close (box 42)"],
+    // The user's designs are private: the cloud showcase has no Build Planner (t-0ead826462).
+    ...(S.pass && S.pass.required ? [] : [['Build Planner', 'plan', 'Design something new with the parts you have already built (box 45)']])].map(([l, k, why]) =>
     `<button type="button" role="tab" class="tab" data-tab="${k}" aria-selected="${S.tab === k}" title="${esc(why)}"${k === 'canvas' && !target ? ' disabled' : ''}>${icon(k)}${l}</button>`).join(''));
   setHtml($('sidelist'), sideListHtml());
   const up = $('kdup');
@@ -1092,6 +1097,7 @@ function renderChrome() {
   } else if (S.tab === 'canvas' && S.m && S.bcanvas) { crumbs = [{ name: 'All canvases', go: 'path:0' }, { name: 'Open canvas', go: '' }]; title = S.m.reg[S.bcanvas].name; }
   else if (S.tab === 'kd') { crumbs = [{ name: 'Knowledge Desk', go: '' }]; title = HEADS[S.kdSec] || 'Knowledge Desk'; }
   else if (S.tab === 'chats') { crumbs = [{ name: 'Agent Chats', go: '' }]; title = CH.sel || 'Agent Chats'; }
+  else if (S.tab === 'plan') { crumbs = [{ name: 'Build Planner', go: '' }]; title = planner.title(); }
   else {
     const cv = S.repo && (S.tRun ? curCode() : S.code[S.repo]);
     crumbs = [{ name: S.repo ? S.repo.split('/').pop() + (cv ? ` · map ${cv.run.id} · ${String(cv.run.head).slice(0, 7)} · ${ist(cv.run.made_at)}` : '') : 'Code map', go: '' }];
@@ -1200,11 +1206,12 @@ function openNoticeRegion(repo, rid) {
 
 export function render() {
   renderChrome();
-  $('panel').hidden = S.tab === 'canvas' || S.tab === 'kd' || S.tab === 'chats' || (S.tab === 'code' && !!S.net);
+  $('panel').hidden = S.tab === 'canvas' || S.tab === 'kd' || S.tab === 'chats' || S.tab === 'plan' || (S.tab === 'code' && !!S.net);
   if (S.tab === 'code') renderCode();
   else if (S.tab === 'canvas') renderBoard();
   else if (S.tab === 'kd') renderKd();
   else if (S.tab === 'chats') renderChats();
+  else if (S.tab === 'plan') planner.render();
   else renderMain();
 }
 
@@ -2101,6 +2108,8 @@ document.addEventListener('click', (e) => {
   }
   const kds = e.target.closest('[data-kdsec]');
   if (kds) { S.kdSec = kds.dataset.kdsec; S.deskRun = null; if (S.kdSec === 'flows') openWorkflows(); if (S.kdSec === 'monitoring') loadMon(); return render(); }
+  const plb = e.target.closest('[data-pl]');
+  if (plb) return planner.click(plb);
   const chb = e.target.closest('[data-chat-group], [data-chat-motive], [data-chat-mode], [data-chat-tag], [data-chat-to], [data-chat-jump], [data-chat-dialog], [data-newg-add], [data-newg-remove], [data-chat-code], [data-chat-code-cancel], [data-chat-remove]');
   if (chb && !chb.disabled) return chatClick(chb);
   const kdb = e.target.closest('button[data-kd]');
@@ -2124,7 +2133,7 @@ document.addEventListener('click', (e) => {
   if (d.tab) {
     if (S.tab !== d.tab) {
       if (d.tab === 'canvas') { const t = boardTarget(); if (t !== S.bcanvas) S.bview = null; S.bcanvas = t; }
-      S.tab = d.tab; if (d.tab === 'code') loadCode(); if (d.tab === 'kd') { loadDesks(); loadKd(); if (S.kdSec === 'flows') openWorkflows(); } if (d.tab === 'chats') { CH.drawn = ''; loadChats(); } render();
+      S.tab = d.tab; if (d.tab === 'code') loadCode(); if (d.tab === 'kd') { loadDesks(); loadKd(); if (S.kdSec === 'flows') openWorkflows(); } if (d.tab === 'chats') { CH.drawn = ''; loadChats(); } render(); if (d.tab === 'plan') planner.load();
     }
     return;
   }
@@ -2188,6 +2197,7 @@ addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (closePic()) return;
   if (S.talk) return closeTalk();
+  if (S.tab === 'plan' && !S.drop && planner.escape()) return;
   if (S.drop) { const k = S.drop; S.drop = null; renderTop(); const f = $({ bell: 'bellbtn', canvases: 'canvasesbtn' }[k] || 'agentsbtn'); if (f) f.focus(); return; }
   if (S.tab === 'code' && S.net) { S.net = null; S.netSel = null; render(); return; }
   if (S.tab === 'code' && S.cr) { S.cr = null; render(); return; }
@@ -2234,6 +2244,7 @@ function fromLink() {
   if (u.get('repo')) { const r = S.repos.find((x) => x.repo.split('/').pop().toLowerCase() === u.get('repo').toLowerCase()); if (r) S.repo = r.repo; }
   if (u.get('tab') === 'code') S.tab = 'code';
   if (u.get('tab') === 'chats') { S.tab = 'chats'; if (u.get('group')) CH.sel = u.get('group'); }
+  if (u.get('tab') === 'plan' && !(S.pass && S.pass.required)) S.tab = 'plan';
   if (u.get('tab') === 'kd') { S.tab = 'kd'; if (SECTIONS.some((x) => x[0] === u.get('sec'))) S.kdSec = u.get('sec'); }
   if (u.get('tab') === 'canvas' && S.m) {
     const name = (u.get('canvas') || '').toLowerCase();
@@ -2256,7 +2267,20 @@ function fromLink() {
   }
 }
 
+/* A plan box behind a card, opened where it sits on the Main map; false when
+   its canvas is not in AutomatU or has no such box now. */
+function openPlanBox({ canvas, box }) {
+  const reg = S.m && S.m.reg;
+  const cid = reg && reg.root.children.find((id) => reg[id].name === canvas);
+  const id = cid && Object.keys(reg).find((k) => reg[k].kind === 'box' && reg[k].canvas === cid && reg[k].name === box);
+  if (!id) return false;
+  S.tab = 'main';
+  if (isLeaf(reg, id)) go(pathTo(reg, reg[id].parent), id, 0, 0, 1); else go(pathTo(reg, id), null, 0, 0, 1);
+  return true;
+}
+
 async function start() {
+  planner.attach({ redraw: () => { if (S.tab === 'plan') renderChrome(); }, openBox: openPlanBox });
   // A link to Agent Chats opens it at once: the chats need neither the pass nor the canvases.
   const early = new URLSearchParams(location.search);
   if (early.get('tab') === 'chats') { S.tab = 'chats'; if (early.get('group')) CH.sel = early.get('group'); loadChats(); }
@@ -2279,6 +2303,7 @@ async function start() {
   loadKd(); loadPlaced();
   if (inKd('monitoring')) loadMon();
   if (S.tab === 'chats') loadChats();
+  if (S.tab === 'plan') planner.load();
   if (S.pendingAsk) { askNow(S.pendingAsk.q, S.pendingAsk.only); S.pendingAsk = null; }
   let pollTick = 0;
   setInterval(() => {

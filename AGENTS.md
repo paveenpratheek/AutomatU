@@ -186,6 +186,7 @@ running. Python 3.12 in `.venv`.
 .venv\Scripts\automatu align <repo>        make a map
 .venv\Scripts\automatu serve [--port N] [--no-watch]   map view on http://127.0.0.1:7790
 .venv\Scripts\automatu calibrate [--write] the placement numbers, on the Harness canvas
+.venv\Scripts\automatu cards add <file>  the Build Planner's cards, from a JSON list (cards list gives it back)
 ```
 
 Settings: `AUTOMATU_DB_URL`, `OLLAMA_URL`, `AUTOMATU_EMBED_MODEL`, `GITX_DIR`,

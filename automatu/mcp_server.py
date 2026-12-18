@@ -15,8 +15,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import context
-from .models import AgentsAnswer, BoxContext, CanvasesAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
+from . import context, planner
+from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardsAnswer, DesignAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
 from .store import migrate
 
 
@@ -60,7 +60,8 @@ server = MCPServer(
         "start here to find a box, then open only that one), box (one box's words, code stacked "
         "under it, related boxes, decisions; words_only for just its words), find (boxes about a subject), since (what changed since a time "
         "or a map), shelf (every box of a canvas with everything under it - large), canvases (the canvases the user added - the only "
-        "ones AutomatU answers about), agents (who answers for what). It only reads: write the canvas yourself through NoteX, and record "
+        "ones AutomatU answers about), agents (who answers for what), cards (parts of the user's built projects, to reuse before designing "
+        "one again), design (a design the user made from them in the Build Planner). It only reads: write the canvas yourself through NoteX, and record "
         "decisions yourself through GitX."),
 )
 
@@ -135,6 +136,24 @@ def canvases() -> CanvasesAnswer:
 def agents() -> AgentsAnswer:
     """Which agents answer for which repository, since when, with their open notices."""
     return context.agents_answer()
+
+
+@server.tool(annotations=READ_ONLY)
+@said
+def cards(query: str = "") -> CardsAnswer:
+    """The parts of projects the user already built, as Build Planner cards: each named project > job > method >
+    tools, with what it works on, takes and gives, and the plan boxes behind it (open them with box). Look here
+    before designing a part again. query: a few words, all of which a card must hold, such as "structured data";
+    none for every card."""
+    return CardsAnswer(query=query, cards=planner.cards(query))
+
+
+@server.tool(annotations=READ_ONLY)
+@said
+def design(name: str = "") -> DesignAnswer:
+    """One design the user made in the Build Planner - its cards, where each came from, and which lines between
+    them match - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
+    return planner.for_agent(name)
 
 
 def run() -> None:

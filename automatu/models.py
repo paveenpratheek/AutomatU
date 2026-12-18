@@ -774,3 +774,91 @@ class Calibration(Strict):
     result: CalibrationResult
     selfTest: SelfTest
     vote: CalibrationVote | None = None
+
+
+# ------------------------------------------------------------- the Build Planner (box 45)
+
+class LibraryCard(BaseModel):
+    """One part of a project already built, named by its path (t-861054f778)."""
+    id: int | None = None
+    project: str
+    job: str
+    method: str
+    tools: str = ""
+    works_on: str = ""
+    takes: list[str] = []
+    gives: list[str] = []
+    finds: list[str] = []      # what someone looking for it would say
+    boxes: list[str] = []      # the hex refs of the plan boxes behind it
+
+
+class PlacedCard(BaseModel):
+    """A card in a design: the design's own copy (t-9b763d34c1), or, with no
+    card, one the user wrote."""
+    id: str
+    card: int | None = None
+    project: str = ""
+    job: str
+    method: str
+    tools: str = ""
+    works_on: str = ""
+    takes: list[str] = []
+    gives: list[str] = []
+    boxes: list[str] = []
+    was: str = ""              # the path of the card it was made from, as it was then
+    x: float = 0
+    y: float = 0
+
+
+class PlanLine(BaseModel):
+    a: str                     # the card that gives
+    b: str                     # the card that takes
+
+
+class DesignMake(BaseModel):
+    name: str
+
+
+class DesignSave(BaseModel):
+    id: int
+    rev: int
+    name: str
+    cards: list[PlacedCard] = []
+    lines: list[PlanLine] = []
+
+
+class DesignRemove(BaseModel):
+    id: int
+
+
+class CardsAnswer(BaseModel):
+    query: str = ""
+    cards: list[LibraryCard] = []
+
+
+class DesignCard(BaseModel):
+    path: str
+    came_from: str
+    changed: bool = False
+    works_on: str = ""
+    takes: list[str] = []
+    gives: list[str] = []
+    boxes: list[str] = []
+    joined: bool = False
+
+
+class DesignLine(BaseModel):
+    source: str
+    target: str
+    matches: bool | None = None
+    why: str = ""
+
+
+class DesignAnswer(BaseModel):
+    """A design as an agent reads it, with the names of every design."""
+    designs: list[str] = []
+    name: str = ""
+    saved_at: str = ""
+    cards: list[DesignCard] = []
+    lines: list[DesignLine] = []
+    how_to_use: str = ""

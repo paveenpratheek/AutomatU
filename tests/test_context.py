@@ -38,7 +38,7 @@ def test_a_repository_is_named_by_its_folder_or_path(monkeypatch):
 def test_every_tool_of_the_mcp_server_only_reads_and_answers_in_a_typed_shape():
     from automatu.mcp_server import server
     tools = asyncio.run(server.list_tools())
-    assert sorted(t.name for t in tools) == ["agents", "box", "canvases", "find", "notices", "outline", "shelf", "since"]
+    assert sorted(t.name for t in tools) == ["agents", "box", "canvases", "cards", "design", "find", "notices", "outline", "shelf", "since"]
     for t in tools:
         assert t.annotations.read_only_hint and not t.annotations.destructive_hint, t.name
         assert t.output_schema, f"{t.name} answers in a typed shape"
