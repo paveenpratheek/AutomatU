@@ -10,6 +10,10 @@ not match is marked, never refused (t-cb5d066e79).
 A card placed in a design is the design's own copy. Where it came from is
 written here, from the library, when it is first placed, and no save of a
 design ever writes a library card (t-9b763d34c1).
+
+A card can carry the protocols it is joined through, MCP and A2A, each with its
+options, and a line can leave one of them for another card (t-9d737027b0). Where
+a bearer token is kept is written there, never the token (t-15abc68b56).
 """
 from __future__ import annotations
 
@@ -18,11 +22,13 @@ import re
 
 import psycopg
 
-from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, PlacedCard, PlanLine
+from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, PlacedCard, PlanLine, Protocol
+from .security_wall import REAL_PASS_RX
 from .store import db
 
-MAX_CARDS, MAX_LINES, MAX_NAME = 200, 600, 120
-_FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes"
+MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS = 200, 600, 120, 8, 200
+_FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
+TYPES = {"stdio": "stdio", "sse": "SSE", "http": "Streamable HTTP"}
 
 
 class Stale(ValueError):
@@ -30,8 +36,10 @@ class Stale(ValueError):
 
 
 def path_of(card) -> str:
-    """project > job > method > tools, leaving out what is not said."""
-    return " > ".join(x for x in (card.project, card.job, card.method, card.tools) if x)
+    """project > job > method > tools, leaving out what is not said. A card for a
+    whole project is named by it once."""
+    project = "" if card.project == card.method else card.project
+    return " > ".join(x for x in (project, card.job, card.method, card.tools) if x)
 
 
 # ------------------------------------------------------------- the cards
@@ -47,6 +55,43 @@ def _clean(text: str, what: str, need: bool = True) -> str:
     return text
 
 
+def looks_secret(text: str) -> bool:
+    """Whether the words hold a token itself and not the name of its place: a
+    demo pass, or a long run mixing letters and digits that is not an
+    environment variable's name. web/planner.js judges the same way."""
+    if REAL_PASS_RX.search(text):
+        return True
+    return any(re.search(r"\d", x) and re.search(r"[A-Za-z]", x) and not re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", x)
+               for x in re.findall(r"[A-Za-z0-9_-]{20,}", text))
+
+
+def _short(text: str, what: str) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > MAX_NAME:
+        raise ValueError(f"{what} is at most {MAX_NAME} characters: {text[:40]!r}...")
+    return text
+
+
+def _protocols(given: list[Protocol]) -> list[dict]:
+    """A card's protocols as they are stored."""
+    if len(given) > MAX_PROTOCOLS:
+        raise ValueError(f"a card carries at most {MAX_PROTOCOLS} protocols")
+    out = []
+    for n, p in enumerate(given, 1):
+        if len(p.tools) > MAX_TOOLS:
+            raise ValueError(f"a protocol names at most {MAX_TOOLS} tools")
+        kind = p.type if p.kind == "MCP" else ""
+        bearer = p.bearer and kind != "stdio"   # a process on this PC has no header to carry one (t-306b6ea05a)
+        token = _short(p.token, "where a token is kept") if bearer else ""
+        if looks_secret(token):
+            raise ValueError("write where the bearer token is kept, such as AUTOMATU_TOKEN, never the token itself")
+        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "type": kind, "bearer": bearer, "token": token,
+                    "tools": [t for t in (_short(t, "a tool's name") for t in p.tools) if t]})
+    if len({p["id"] for p in out}) != len(out):
+        raise ValueError("two protocols on a card have the same id")
+    return out
+
+
 def add_cards(cards: list[LibraryCard]) -> dict:
     """Adds cards to the library, all or none. One with the same path as a card
     already there brings that card up to date; designs keep their copies."""
@@ -57,16 +102,16 @@ def add_cards(cards: list[LibraryCard]) -> dict:
                 raise ValueError(f"a card's boxes are hex refs, h:<canvas>/<totem id>/<box>: {ref!r}")
         rows.append((_clean(c.project, "project"), _clean(c.job, "job"), _clean(c.method, "method"), _clean(c.tools, "tools", False),
                      _clean(c.works_on, "works_on", False), *(json.dumps([_clean(x, k) for x in v]) for k, v in
-                                                             (("takes", c.takes), ("gives", c.gives), ("finds", c.finds))), json.dumps(c.boxes)))
+                                                             (("takes", c.takes), ("gives", c.gives), ("finds", c.finds))), json.dumps(c.boxes), json.dumps(_protocols(c.protocols))))
     added = updated = 0
     conn = db()
     with conn.transaction():
         for r in rows:
             new = conn.execute(
-                "INSERT INTO plan_card (project, job, method, tools, works_on, takes, gives, finds, boxes) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (project, job, method, tools) DO UPDATE SET "
+                "INSERT INTO plan_card (project, job, method, tools, works_on, takes, gives, finds, boxes, protocols) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (project, job, method, tools) DO UPDATE SET "
                 "works_on = EXCLUDED.works_on, takes = EXCLUDED.takes, gives = EXCLUDED.gives, finds = EXCLUDED.finds, "
-                "boxes = EXCLUDED.boxes RETURNING (xmax = 0)", r).fetchone()[0]
+                "boxes = EXCLUDED.boxes, protocols = EXCLUDED.protocols RETURNING (xmax = 0)", r).fetchone()[0]
             added, updated = added + bool(new), updated + (not new)
     return {"added": added, "updated": updated}
 
@@ -81,7 +126,7 @@ def cards(query: str = "") -> list[LibraryCard]:
 
 
 def _said(c: LibraryCard) -> str:
-    return " ".join([path_of(c), c.works_on, *c.takes, *c.gives, *c.finds]).lower()
+    return " ".join([path_of(c), c.works_on, *c.takes, *c.gives, *c.finds, *(w for p in c.protocols for w in (p.kind, *p.tools))]).lower()
 
 
 # ------------------------------------------------------------- the designs
@@ -134,13 +179,16 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
             raise Stale("this design was changed in another window since it was opened here")
         before = {c["id"]: c for c in row[1]}
         out = [_kept(c, before.get(c.id)) for c in placed]
+        carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
         seen, wires = set(), []
         for ln in lines:
             if ln.a not in ids or ln.b not in ids:
                 raise ValueError("a line joins two cards of the design")
-            if ln.a != ln.b and (ln.a, ln.b) not in seen:
-                seen.add((ln.a, ln.b))
-                wires.append({"a": ln.a, "b": ln.b})
+            if ln.p and (ln.a, ln.p) not in carried:
+                raise ValueError("a line leaves a protocol its card does not carry")
+            if ln.a != ln.b and (ln.a, ln.b, ln.p) not in seen:
+                seen.add((ln.a, ln.b, ln.p))
+                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {})})
         try:
             conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
                          (name, json.dumps(out), json.dumps(wires), design_id))
@@ -158,6 +206,7 @@ def _kept(c: PlacedCard, before: dict | None) -> dict:
     for k in ("tools", "works_on"):
         d[k] = _clean(d[k], k, False)
     d["takes"], d["gives"] = [_clean(x, "takes") for x in c.takes], [_clean(x, "gives") for x in c.gives]
+    d["protocols"] = _protocols(c.protocols)
     if c.card is None:
         return {**d, "project": "", "was": "", "boxes": []}
     if before and before.get("card") == c.card:
@@ -180,7 +229,8 @@ def remove(design_id: int) -> None:
 HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, canvas, words_only=true), then the decisions they cite with "
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
-       "not match. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
+       "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -188,6 +238,13 @@ def matches(gives: list[str], takes: list[str]) -> bool | None:
     if not gives or not takes:
         return None
     return bool({g.lower() for g in gives} & {t.lower() for t in takes})
+
+
+def protocol_said(p: Protocol) -> str:
+    """MCP, Streamable HTTP, bearer token kept in AUTOMATU_TOKEN, tools: ask, read"""
+    token = (f"bearer token kept in {p.token}" if p.token else "bearer token, place not said") if p.bearer else ""
+    tools = f"{'tools' if p.kind == 'MCP' else 'skills'}: {', '.join(p.tools)}" if p.tools else ""
+    return ", ".join(x for x in (p.kind, TYPES.get(p.type, ""), token, tools) if x)
 
 
 def for_agent(name: str = "") -> DesignAnswer:
@@ -205,6 +262,10 @@ def for_agent(name: str = "") -> DesignAnswer:
     lines = []
     for ln in d["lines"]:
         a, b = placed[ln["a"]], placed[ln["b"]]
+        through = next((p.kind for p in a.protocols if p.id == ln.get("p")), "")
+        if through:   # joined over a protocol: nothing to compare (t-da7ff76f72)
+            lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], through=through))
+            continue
         ok = matches(a.gives, b.takes)
         lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], matches=ok,
                                 why="" if ok else "one of them does not say" if ok is None else
@@ -212,4 +273,5 @@ def for_agent(name: str = "") -> DesignAnswer:
     return DesignAnswer(
         designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW,
         cards=[DesignCard(path=say[i], came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
-                          takes=c.takes, gives=c.gives, boxes=c.boxes, joined=i in joined) for i, c in placed.items()])
+                          takes=c.takes, gives=c.gives, boxes=c.boxes,
+                          protocols=[protocol_said(p) for p in c.protocols], joined=i in joined) for i, c in placed.items()])

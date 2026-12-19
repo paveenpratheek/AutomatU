@@ -1,8 +1,8 @@
 /* The Build Planner's cards, designs and drawing, with no page (box 45). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, W, byJob, cardsHtml, copyOf, cut, dropCard, findCards, fitTo, freeSpot, inspectorHtml, join, libraryHtml, linePath, linesHtml, matches, pathOf, place, refOf,
-  requestText, setCard, sideHtml, swapCard, swaps, words } from './planner.js';
+import { H, ROW, W, addProtocol, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, findCards, fitTo, freeSpot, heightOf, inspectorHtml, join, libraryHtml, linePath,
+  linesHtml, looksSecret, matches, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
 const RULES = { id: 2, project: 'Asker', job: 'search', method: 'By rules', works_on: 'database tables', takes: ['question'], gives: ['rows'], finds: ['structured data retrieval'], boxes: [] };
@@ -75,10 +75,67 @@ test('a swap keeps the place and the lines, among cards of the same job', () => 
   assert.deepEqual(s.lines, d.lines);
 });
 
+test('a protocol is put on a card, and a line leaves by it', () => {
+  const t = two(), r = addProtocol(t.d, t.a, 'MCP'), q = addProtocol(r.d, t.a, 'A2A');
+  const card = q.d.cards[0];
+  assert.deepEqual(card.protocols.map((p) => [p.id, p.kind, p.type]), [['p1', 'MCP', 'stdio'], ['p2', 'A2A', '']]);
+  assert.equal(heightOf(card), H + 2 * ROW);
+  let d = join(join(q.d, t.a, t.b, 'p1'), t.a, t.b, 'p1');
+  assert.deepEqual(d.lines, [{ a: t.a, b: t.b }, { a: t.a, b: t.b, p: 'p1' }], 'beside the plain line, and once');
+  assert.match(linePath(d.cards[0], d.cards[1], 'p1'), new RegExp(`^M${W} ${H + ROW / 2} `), 'it starts at the protocol');
+  assert.deepEqual(cut(d, t.a, t.b).lines, [{ a: t.a, b: t.b, p: 'p1' }]);
+  assert.deepEqual(dropProtocol(d, t.a, 'p1').lines, [{ a: t.a, b: t.b }], 'a removed protocol takes its lines');
+  assert.equal(addProtocol(dropProtocol(d, t.a, 'p1'), t.a, 'MCP').p, 'p1');
+  d = { ...d, cards: [{ ...d.cards[0], gives: ['rows'] }, d.cards[1]], lines: [{ a: t.a, b: t.b, p: 'p1' }] };
+  assert.doesNotMatch(linesHtml(d), /pl-line bad/, 'joined over a protocol, nothing is compared');
+  assert.match(linesHtml(d), /Hybrid to Cited through MCP/);
+});
+
+test('an MCP has its type, tools and token; over stdio it takes no token', () => {
+  const t = two();
+  let d = addProtocol(t.d, t.a, 'MCP').d;
+  const open = () => inspectorHtml({ d, sel: t.a, port: 'p1', cards: LIB });
+  assert.match(open(), /runs on your PC, so it needs no bearer token/);
+  assert.doesNotMatch(open(), /data-ptf="token"/);
+  d = setProtocol(d, t.a, 'p1', { type: 'http', bearer: true, token: 'ASKER_TOKEN', tools: ['ask', 'read'] });
+  assert.equal(protocolSaid(d.cards[0].protocols[0]), 'Streamable · 2 tools · token');
+  assert.match(open(), /data-ptf="token" value="ASKER_TOKEN"/);
+  assert.match(open(), /Connect through MCP to/);
+  d = setProtocol(d, t.a, 'p1', { type: 'stdio' });
+  assert.deepEqual([d.cards[0].protocols[0].bearer, d.cards[0].protocols[0].token], [false, '']);
+  assert.doesNotMatch(inspectorHtml({ d, sel: t.a, port: null, cards: LIB }), /data-ptf/, 'closed until it is picked');
+});
+
+test('a token itself is told from the name of its place', () => {
+  for (const t of ['ab12'.repeat(8), 'Bearer ' + 'ab12'.repeat(8), 'AU-' + '2345-6789']) assert.ok(looksSecret(t), t);
+  for (const t of ['AUTOMATU_WORKDESKS_TOKEN_2', 'work-desks/secrets/tokens.json, automatu', 'AU-XXXX-XXXX', "the user's password manager", '']) assert.ok(!looksSecret(t), t);
+});
+
+test('a card that grows moves down the ones it would cover', () => {
+  let d = { ...empty(), cards: [{ ...copyOf(HYBRID, 'a', { x: 0, y: 0 }) }, copyOf(CITED, 'b', { x: 20, y: H + 10 }), copyOf(CITED, 'c', { x: 20, y: 2 * H + 20 }), copyOf(CITED, 'z', { x: 500, y: 60 })] };
+  d = addProtocol(d, 'a', 'MCP').d;
+  const [a, b, c, z] = d.cards;
+  assert.ok(b.y >= a.y + heightOf(a) && c.y >= b.y + H);
+  assert.equal(z.y, 60, 'a card beside it stays');
+});
+
+test('a card for a whole project is named once and brings its protocols, which are a copy', () => {
+  const desks = { id: 7, project: 'Desks', job: 'System', method: 'Desks', protocols: [{ id: 'p1', kind: 'MCP', type: 'http', tools: ['ask'], bearer: false, token: '' }] };
+  assert.equal(pathOf(desks), 'System > Desks');
+  assert.deepEqual(findCards([desks, ...LIB], 'mcp ask').map((c) => c.id), [7]);
+  const { d, id } = place(empty(), desks);
+  d.cards[0].protocols[0].tools.push('more');
+  assert.deepEqual(desks.protocols[0].tools, ['ask']);
+  const two = join(place(d, CITED).d, id, 'c2', 'p1');
+  assert.deepEqual(swapCard(two, id, HYBRID).lines, [{ a: id, b: 'c2' }], 'swapped for one with no MCP, the line leaves the card itself');
+  assert.deepEqual(swapCard(two, id, { ...desks, protocols: [{ ...desks.protocols[0], id: 'p9' }] }).lines, [{ a: id, b: 'c2', p: 'p9' }]);
+});
+
 test('what is typed in a card shows as text, never as page', () => {
   const evil = '<img src=x onerror=alert(1)>"\'';
-  const d = { ...empty(), name: evil, cards: [{ ...copyOf(HYBRID, 'c1', { x: 0, y: 0 }), job: evil, method: evil, tools: evil, works_on: evil, gives: [evil], takes: [evil], was: evil, boxes: ['h:C/tm-1/' + evil] }] };
-  const P = { d, sel: 'c1', cards: [{ ...HYBRID, job: evil, method: evil, finds: [] }], designs: [{ id: 9, name: evil, cards: 1 }], q: '' };
+  const d = { ...empty(), name: evil, cards: [{ ...copyOf(HYBRID, 'c1', { x: 0, y: 0 }), job: evil, method: evil, tools: evil, works_on: evil, gives: [evil], takes: [evil], was: evil, boxes: ['h:C/tm-1/' + evil],
+    protocols: [{ id: evil, kind: 'MCP', type: 'http', tools: [evil], bearer: true, token: evil }] }] };
+  const P = { d, sel: 'c1', port: evil, cards: [{ ...HYBRID, job: evil, method: evil, finds: [] }], designs: [{ id: 9, name: evil, cards: 1 }], q: '' };
   for (const html of [cardsHtml(P), inspectorHtml(P), libraryHtml(P), sideHtml(P), linesHtml({ ...d, cards: d.cards.concat({ ...d.cards[0], id: 'c2' }), lines: [{ a: 'c1', b: 'c2' }] })]) assert.doesNotMatch(html, /<img/);
 });
 

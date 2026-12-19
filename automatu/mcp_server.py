@@ -142,7 +142,8 @@ def agents() -> AgentsAnswer:
 @said
 def cards(query: str = "") -> CardsAnswer:
     """The parts of projects the user already built, as Build Planner cards: each named project > job > method >
-    tools, with what it works on, takes and gives, and the plan boxes behind it (open them with box). Look here
+    tools, with what it works on, takes and gives, the protocols it is joined through (MCP, A2A) and the plan
+    boxes behind it (open them with box). Look here
     before designing a part again. query: a few words, all of which a card must hold, such as "structured data";
     none for every card."""
     return CardsAnswer(query=query, cards=planner.cards(query))
@@ -152,7 +153,7 @@ def cards(query: str = "") -> CardsAnswer:
 @said
 def design(name: str = "") -> DesignAnswer:
     """One design the user made in the Build Planner - its cards, where each came from, and which lines between
-    them match - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
+    them match or go through MCP or A2A - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
     return planner.for_agent(name)
 
 

@@ -778,6 +778,16 @@ class Calibration(Strict):
 
 # ------------------------------------------------------------- the Build Planner (box 45)
 
+class Protocol(BaseModel):
+    """One protocol a card is joined through (t-9d737027b0)."""
+    id: str = ""
+    kind: Literal["MCP", "A2A"]
+    tools: list[str] = []      # an MCP server's tools, or an A2A agent's skills
+    type: Literal["", "stdio", "sse", "http"] = ""   # of an MCP; http is Streamable HTTP
+    bearer: bool = False       # whether it is authorized with a bearer token
+    token: str = ""            # where that token is kept, never the token (t-15abc68b56)
+
+
 class LibraryCard(BaseModel):
     """One part of a project already built, named by its path (t-861054f778)."""
     id: int | None = None
@@ -790,6 +800,7 @@ class LibraryCard(BaseModel):
     gives: list[str] = []
     finds: list[str] = []      # what someone looking for it would say
     boxes: list[str] = []      # the hex refs of the plan boxes behind it
+    protocols: list[Protocol] = []
 
 
 class PlacedCard(BaseModel):
@@ -805,6 +816,7 @@ class PlacedCard(BaseModel):
     takes: list[str] = []
     gives: list[str] = []
     boxes: list[str] = []
+    protocols: list[Protocol] = []
     was: str = ""              # the path of the card it was made from, as it was then
     x: float = 0
     y: float = 0
@@ -813,6 +825,7 @@ class PlacedCard(BaseModel):
 class PlanLine(BaseModel):
     a: str                     # the card that gives
     b: str                     # the card that takes
+    p: str = ""                # the protocol of a it leaves by, when it leaves by one
 
 
 class DesignMake(BaseModel):
@@ -844,12 +857,14 @@ class DesignCard(BaseModel):
     takes: list[str] = []
     gives: list[str] = []
     boxes: list[str] = []
+    protocols: list[str] = []  # each in words: its type, its token's place, its tools
     joined: bool = False
 
 
 class DesignLine(BaseModel):
     source: str
     target: str
+    through: str = ""          # MCP or A2A, when the two are joined over one
     matches: bool | None = None
     why: str = ""
 

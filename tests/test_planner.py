@@ -86,6 +86,44 @@ def test_lines_join_cards_of_the_design_once(lib):
         planner.save(d["id"], d["rev"], "D", two, [PlanLine(a="a", b="gone")])
 
 
+MCP = {"id": "p1", "kind": "MCP", "type": "http", "bearer": True, "token": "ASKER_TOKEN", "tools": ["ask", " read "]}
+
+
+def test_a_card_carries_its_protocols_into_a_design_and_a_line_leaves_by_one(lib):
+    planner.add_cards([LibraryCard(project="Desks", job="System", method="Desks", protocols=[MCP, {"kind": "A2A", "tools": ["resume"]}])])
+    c = planner.cards("a2a resume")[0]
+    assert planner.path_of(c) == "System > Desks", "a whole project is named once"
+    assert [(p.id, p.kind, p.tools) for p in c.protocols] == [("p1", "MCP", ["ask", "read"]), ("p2", "A2A", ["resume"])]
+    d = planner.make("D")
+    two = [placed("a", c, protocols=c.protocols), placed("b", lib["Cited"])]
+    lines = [PlanLine(a="a", b="b", p="p1"), PlanLine(a="a", b="b", p="p1"), PlanLine(a="a", b="b", p="p2"), PlanLine(a="a", b="b")]
+    d = planner.save(d["id"], d["rev"], "D", two, lines)
+    assert d["lines"] == [{"a": "a", "b": "b", "p": "p1"}, {"a": "a", "b": "b", "p": "p2"}, {"a": "a", "b": "b"}]
+    r = planner.for_agent("D")
+    assert r.cards[0].protocols == ["MCP, Streamable HTTP, bearer token kept in ASKER_TOKEN, tools: ask, read", "A2A, skills: resume"]
+    assert [(ln.through, ln.matches) for ln in r.lines] == [("MCP", None), ("A2A", None), ("", None)]
+    with pytest.raises(ValueError, match="does not carry"):
+        planner.save(d["id"], d["rev"], "D", two, [PlanLine(a="b", b="a", p="p1")])
+    two[0] = two[0].model_copy(update={"protocols": []})
+    assert planner.save(d["id"], d["rev"], "D", two, [])["cards"][0]["protocols"] == []
+    assert len(planner.cards("a2a resume")[0].protocols) == 2, "the library card keeps its own"
+
+
+def test_a_design_holds_where_a_token_is_kept_and_never_the_token(lib):
+    d = planner.make("D")
+    made_up = "ab12" * 8
+    for bad in (made_up, "Bearer " + made_up, "AU-" + "2345-6789"):
+        with pytest.raises(ValueError, match="never the token itself") as e:
+            planner.save(d["id"], d["rev"], "D", [placed("a", lib["Cited"], protocols=[{**MCP, "token": bad}])], [])
+        assert bad not in str(e.value)
+    for good in ("AUTOMATU_WORKDESKS_TOKEN_2", "work-desks/secrets/tokens.json, automatu", "AU-XXXX-XXXX", "the user's password manager"):
+        d = planner.save(d["id"], d["rev"], "D", [placed("a", lib["Cited"], protocols=[{**MCP, "token": good}])], [])
+        assert d["cards"][0]["protocols"][0]["token"] == good
+    d = planner.save(d["id"], d["rev"], "D", [placed("a", lib["Cited"], protocols=[{**MCP, "type": "stdio"}, {"id": "p2", "kind": "A2A", "type": "sse"}])], [])
+    p1, p2 = d["cards"][0]["protocols"]
+    assert (p1["bearer"], p1["token"], p2["type"]) == (False, "", ""), "stdio takes no token, and only an MCP has a type"
+
+
 def test_designs_are_named_once_and_a_removed_one_frees_its_name(lib):
     d = planner.make(" My   RAG ")
     assert d["name"] == "My RAG"

@@ -1015,14 +1015,32 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-dlg textarea { border: 1px solid #D6D6D2; font-weight: 400; }
 .pl-line.bad path:not(.hit) { stroke: var(--hot); stroke-dasharray: 6 5; }
 .pl-lines .pl-drag { stroke: var(--ink); stroke-dasharray: 3 4; pointer-events: none; }
-.pl-card { position: absolute; width: 224px; height: 92px; }
-.pl-face { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1px; width: 100%; height: 100%; padding: 8px 18px; border: 1px solid #DADADA; border-radius: 14px; background: #FFFFFF; text-align: left; cursor: grab; overflow: hidden; user-select: none; }
+.pl-card { position: absolute; width: 224px; border-radius: 14px; }
+.pl-face { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1px; width: 100%; height: 92px; padding: 8px 18px; border: 1px solid #DADADA; border-radius: 14px; background: #FFFFFF; text-align: left; cursor: grab; overflow: hidden; user-select: none; }
 .pl-face > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .pl-face b { -webkit-line-clamp: 2; }
 .pl-face:hover { border-color: #B5B5B5; }
 .pl-card.own .pl-face { border-style: dashed; }
-.pl-card.on .pl-face { border-color: var(--hot); box-shadow: 0 0 0 1px var(--hot); }
-.pl-dot { position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border: 1.5px solid #9A9993; border-radius: 50%; background: #FFFFFF; }
+.pl-card.on .pl-face, .pl-card.on .pl-row { border-color: var(--hot); }
+.pl-card.on { box-shadow: 0 0 0 1px var(--hot); }
+.pl-face:has(~ .pl-row) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.pl-row { position: relative; height: 30px; border: 1px solid #DADADA; border-top: 0; background: var(--paper-2); }
+.pl-card.own .pl-row { border-style: dashed; border-top: 0; }
+.pl-row:last-child { border-radius: 0 0 14px 14px; }
+.pl-row button { display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 0 16px 0 18px; border: 0; background: transparent; text-align: left; cursor: grab; user-select: none; }
+.pl-row button:hover, .pl-row button[aria-pressed=true] { background: var(--paper-3); }
+.pl-row b, .pl-open b { flex: none; font-size: 12px; font-weight: 500; color: var(--ink); }
+.pl-row span:not(.pl-dot), .pl-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--ink-3); }
+.pl-row .pl-dot { top: 15px; right: -7px; }
+.pl-kinds { display: flex; gap: 6px; margin-bottom: 4px; }
+.pl-kinds .pl-lib { align-items: center; margin: 0; }
+.pl-kinds .kbtn { min-height: 34px; }
+.pl-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; margin-bottom: 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; text-align: left; cursor: pointer; }
+.pl-open:hover, .pl-open[aria-expanded=true] { background: var(--paper-2); }
+.pl-proto { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 1px solid #DADADA; align-items: stretch; }
+.pl-proto .kbtn { align-self: flex-start; min-height: 32px; }
+.pl-proto .pl-none.bad { color: var(--hot-ink); }
+.pl-dot { position: absolute; top: 46px; width: 12px; height: 12px; margin-top: -6px; border: 1.5px solid #9A9993; border-radius: 50%; background: #FFFFFF; }
 .pl-dot.in { left: -6px; pointer-events: none; }
 .pl-dot.out { right: -6px; cursor: crosshair; touch-action: none; }
 .pl-dot.out::after { content: ""; position: absolute; inset: -10px; }
@@ -1043,7 +1061,10 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-from span { color: var(--ink-2); }
 .pl-form, .pl-sel { display: flex; flex-direction: column; gap: 8px; }
 .pl-form label, .pl-sel { font-size: 12px; color: var(--ink-3); display: flex; flex-direction: column; gap: 3px; }
-.pl-form input, .pl-sel select { width: 100%; min-height: 34px; padding: 0 10px; border: 1px solid #E0E0E0; border-radius: 8px; background: #FFFFFF; font-size: 13px; color: var(--ink); }
+.pl-form label.pl-check { flex-direction: row; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; color: var(--ink); }
+.pl-form .pl-check input { width: 16px; min-height: 16px; }
+.pl-form textarea { width: 100%; padding: 8px 10px; border: 1px solid #E0E0E0; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px; color: var(--ink); resize: vertical; }
+.pl-form input, .pl-form select, .pl-sel select { width: 100%; min-height: 34px; padding: 0 10px; border: 1px solid #E0E0E0; border-radius: 8px; background: #FFFFFF; font-size: 13px; color: var(--ink); }
 .pl-wires { list-style: none; margin: 0 0 8px; padding: 0; font-size: 13px; }
 .pl-wires li { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .pl-wires i { font-style: normal; color: var(--ink-4); }
