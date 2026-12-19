@@ -6,6 +6,7 @@
  */
 import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, place, refOf,
   requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
+import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 
 const $ = (s) => document.querySelector(s);
@@ -17,7 +18,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  open: folds(), repos: null, reposFailed: '', read: {}, checking: '' };
+  tool: 'select', region: null, naming: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '' };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -73,6 +74,9 @@ export const planner = {
     }
     if (d.pl === 'check') return check(d);
     if (!P.d) return;
+    if (d.pl === 'tool') return take(d.tool);
+    if (d.pl === 'region') return pickRegion(d.id);
+    if (d.pl === 'unregion') { P.region = null; return change(dropRegion(P.d, d.id)); }
     if (d.pl === 'bring') return P.sel ? carry(P.sel, d.kind, found(d)) : say('Pick a card first, or drag it onto one.', true);
     const library = () => P.cards.find((c) => c.id === +d.id);
     if (d.pl === 'protocol') return P.sel ? carry(P.sel, d.kind, { role: d.role || '' }) : say('Pick a card first, or drag the protocol onto one.', true);
@@ -83,12 +87,6 @@ export const planner = {
     if (d.pl === 'unprotocol') { P.port = null; return change(dropProtocol(P.d, P.sel, d.p)); }
     if (d.pl === 'reload') return open(P.d.id);
     if (d.pl === 'add') { const r = place(P.d, library()); change(r.d); return show(r.id); }   // not picked: several are added in a row
-    if (d.pl === 'own') {
-      const r = place(P.d, null);
-      change(r.d, r.id); show(r.id);
-      openCard(r.id, 'info');
-      return $('.pl-win [data-plf=method]').select();
-    }
     if (d.pl === 'pick') return pick(d.id);
     if (d.pl === 'line' || d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q));
     if (d.pl === 'swap') P.port = null;
@@ -110,7 +108,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.dialog) closeDialog(); else if (P.sel) { P.sel = null; draw(); } else return false;
+    if (P.dialog) closeDialog(); else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else return false;
     return true;
   },
 };
@@ -118,7 +116,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, tool: 'select', view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -131,8 +129,40 @@ function pick(id, port) {
   const now = performance.now(), twice = P.hit && P.hit.id === id && now - P.hit.at < 450;
   P.hit = twice ? null : { id, at: now };
   if (twice) return openCard(id, port && 'protocols', port);
-  P.sel = id; P.port = port || null;
+  P.sel = id; P.port = port || null; P.region = null;
   draw();
+}
+/* A region is picked by its name, and renamed there by a second click soon after. */
+function pickRegion(id) {
+  if (P.moved) { P.moved = false; return; }
+  const now = performance.now(), twice = P.hit && P.hit.id === 'region ' + id && now - P.hit.at < 450;
+  P.hit = twice ? null : { id: 'region ' + id, at: now };
+  P.sel = P.port = null; P.region = id;
+  if (twice) return name(id);
+  draw();
+}
+function name(id) {
+  P.region = P.naming = id; draw();
+  const i = $('[data-plr]');
+  i.focus({ preventScroll: true }); i.select();
+}
+function named(text) {
+  const id = P.naming;
+  if (!id) return;
+  P.naming = null;
+  change(setRegion(P.d, id, { name: text.trim() || 'Region' }));
+}
+function take(tool) {
+  P.tool = tool; P.sel = P.port = P.region = null;
+  draw();
+}
+/* A card of the user's own, put where they clicked, opens for its name. */
+function ownCard(at) {
+  const r = place(P.d, null, at);
+  P.tool = 'select';
+  change(r.d, r.id); show(r.id);
+  openCard(r.id, 'info');
+  $('.pl-win [data-plf=method]').select();
 }
 /* The window grows out of its card. It opens on the ribbon last used, or on the protocol clicked. */
 function openCard(id, ribbon, port) {
@@ -197,7 +227,7 @@ function later() {
   clearTimeout(timer);
   timer = setTimeout(save, 500);
 }
-const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines });
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d) });
 
 async function save() {
   clearTimeout(timer); timer = null;
@@ -302,10 +332,10 @@ function drawMid() {
   }
   if (!$('#plspace')) {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
-    mid.innerHTML = `<div class="pl-bar">${b('own', 'Add your own card')}${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
+    mid.innerHTML = `<div class="pl-bar">${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('rename', 'Rename')}${b('delete', 'Delete')}</div>` +
-      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
-      '<div class="pl-hint"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
+      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
+      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
       '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
   }
   $('[data-pl=reload]').hidden = !P.stale;
@@ -313,13 +343,21 @@ function drawMid() {
   drawSpace();
   applyView();
 }
-function drawSpace() { $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); }
+function drawRegions() { $('.pl-regions').innerHTML = regionsHtml(P); }
+function drawSpace() {
+  $('#plspace').dataset.tool = P.tool;
+  const kit = $('.pl-kit'), on = kit.contains(document.activeElement);
+  kit.innerHTML = ribbonHtml(P.tool);
+  if (on) kit.querySelector(`[data-tool=${P.tool}]`).focus({ preventScroll: true });
+  drawRegions();
+  $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); }
 function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null); }
 
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
-  if (!P.view) P.view = fitTo(P.d.cards, r.width, r.height);
+  if (!P.view) P.view = fitTo(P.d.cards, r.width, r.height, outlines(P.d));
   const V = P.view, dot = 24 * V.z;
+  $('#plworld').style.setProperty('--z', V.z);   // a region's name and corner keep their size at any zoom
   $('#plworld').style.transform = `translate(${V.tx}px, ${V.ty}px) scale(${V.z})`;
   space.style.backgroundSize = `${dot}px ${dot}px`;
   space.style.backgroundPosition = `${V.tx}px ${V.ty}px`;
@@ -331,7 +369,7 @@ function show(id) {
   if (l < 0 || t < 0 || l + W * V.z > r.width || t + heightOf(c) * V.z > r.height) { P.view = null; applyView(); }
 }
 function zoomAt(x, y, z2) {
-  const V = P.view, z = Math.max(0.3, Math.min(2, z2));
+  const V = P.view, z = Math.max(0.15, Math.min(2, z2));
   V.tx = x - (x - V.tx) * (z / V.z); V.ty = y - (y - V.ty) * (z / V.z); V.z = z;
   applyView();
 }
@@ -348,8 +386,25 @@ const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
 document.addEventListener('pointerdown', (e) => {
   if (e.target.classList && e.target.classList.contains('pl-back')) { e.preventDefault(); return closeDialog(); }   // a press beside the window
   if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
-  const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e);
+  if (within(e, '.pl-kit, .pl-zoom, [data-plr]')) return;
+  const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e), corner = within(e, '[data-corner]'), tag = within(e, '[data-rid]');
   P.moved = false;
+  if (P.tool === 'pan') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty }; P.moved = true; return; }
+  if (P.tool === 'region') { P.drag = { kind: 'region', x: p.x, y: p.y, box: null }; return e.preventDefault(); }
+  if (P.tool === 'card') { P.drag = { kind: 'new' }; return; }
+  if (P.tool === 'connect') {
+    if (!card) return;
+    const a = P.d.cards.find((c) => c.id === card.dataset.cid), row = within(e, '.pl-row'), from = out || (row && row.querySelector('[data-out]'));
+    P.drag = { kind: 'line', a, p: (from && from.dataset.p) || '', x: p.x, y: p.y };
+    P.moved = true;
+    return e.preventDefault();
+  }
+  if (corner || tag) {
+    const id = corner ? corner.dataset.corner : tag.dataset.rid, r = regionsOf(P.d).find((x) => x.id === id);
+    P.drag = corner ? { kind: 'size', id, dx: r.x + r.w - p.x, dy: r.y + r.h - p.y } : { kind: 'tag', id, was: P.d, held: heldBy(P.d, id), x: p.x, y: p.y, sx: e.clientX, sy: e.clientY };
+    if (corner) { P.region = id; P.sel = null; }
+    return;
+  }
   if (out) {
     P.drag = { kind: 'line', a: P.d.cards.find((c) => c.id === out.dataset.out), p: out.dataset.p || '', x: p.x, y: p.y };
     e.preventDefault();
@@ -364,6 +419,20 @@ document.addEventListener('pointermove', (e) => {
   if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; return applyView(); }
   const p = inSpace(e);
   if (D.kind === 'line') { D.x = p.x; D.y = p.y; return drawLines(); }
+  if (D.kind === 'new') return;
+  if (D.kind === 'region') { D.box = boxOf(D.x, D.y, p.x, p.y); return drawRegions(); }
+  if (D.kind === 'size') {
+    const r = regionsOf(P.d).find((x) => x.id === D.id);
+    P.d = setRegion(P.d, D.id, { w: Math.max(LEAST.w, Math.round(p.x + D.dx - r.x)), h: Math.max(LEAST.h, Math.round(p.y + D.dy - r.y)) });
+    D.did = true;
+    return drawRegions();
+  }
+  if (D.kind === 'tag') {
+    if (!P.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;
+    if (!P.moved) { P.moved = true; P.region = D.id; P.sel = null; }
+    P.d = moveRegion(D.was, D.id, D.held, p.x - D.x, p.y - D.y);
+    return drawSpace();
+  }
   if (!P.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;   // a click that shook is not a move
   P.moved = true;
   D.c.x = Math.round(p.x - D.dx); D.c.y = Math.round(p.y - D.dy);
@@ -374,7 +443,17 @@ document.addEventListener('pointerup', (e) => {
   const D = P.drag;
   P.drag = null;
   if (!D || !$('#plspace')) return;
-  if (D.kind === 'space' && P.sel && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = null; return draw(); }
+  if (D.kind === 'new') { const p = inSpace(e); return ownCard({ x: Math.round(p.x - W / 2), y: Math.round(p.y - H / 2) }); }
+  if (D.kind === 'region') {
+    if (!D.box || Math.hypot(inSpace(e).x - D.x, inSpace(e).y - D.y) < 12) return drawRegions();   // a click draws nothing
+    const r = addRegion(P.d, D.box);
+    P.tool = 'select'; P.sel = null;
+    change(r.d);
+    return name(r.id);
+  }
+  if (D.kind === 'size') { if (D.did) later(); return draw(); }
+  if (D.kind === 'tag') { if (P.moved) { later(); draw(); setTimeout(() => { P.moved = false; }); } return; }
+  if (D.kind === 'space' && (P.sel || P.region) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = null; return draw(); }
   if (D.kind === 'card' && P.moved) return later();
   if (D.kind !== 'line') return;
   const { id, q } = endOf(e);
@@ -424,6 +503,17 @@ document.addEventListener('drop', (e) => {
   const p = inSpace(e);
   change(place(P.d, card, { x: Math.round(p.x - W / 2), y: Math.round(p.y - H / 2) }).d);
 });
+
+/* One letter takes a tool, as in CanvasX, unless something is being typed. Enter on Card puts one in without the mouse. */
+document.addEventListener('keydown', (e) => {
+  if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
+  if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;
+  if (e.key === 'Enter' && within(e, '[data-tool=card]')) { e.preventDefault(); return ownCard(); }
+  const tool = toolFor(e.key);
+  if (tool) { e.preventDefault(); take(tool); }
+});
+document.addEventListener('focusout', (e) => { if (e.target.matches && e.target.matches('[data-plr]')) named(e.target.value); });
 
 /* From the keyboard, Enter opens a card and Space picks it. */
 document.addEventListener('keydown', (e) => {

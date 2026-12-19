@@ -831,6 +831,16 @@ class PlanLine(BaseModel):
     q: str = ""                # the protocol of b it ends at, when it ends at one (t-70852f365b)
 
 
+class PlanRegion(BaseModel):
+    """A named area behind a design's cards (t-f38685b4c8)."""
+    id: str
+    name: str
+    x: float = Field(ge=-1e6, le=1e6)
+    y: float = Field(ge=-1e6, le=1e6)
+    w: float = Field(gt=0, le=1e6)
+    h: float = Field(gt=0, le=1e6)
+
+
 class DesignMake(BaseModel):
     name: str
 
@@ -841,6 +851,7 @@ class DesignSave(BaseModel):
     name: str
     cards: list[PlacedCard] = []
     lines: list[PlanLine] = []
+    regions: list[PlanRegion] | None = None   # None: the page knows of none, so they stay as they are (t-5ba6e035fb)
 
 
 class DesignRemove(BaseModel):
@@ -854,6 +865,7 @@ class CardsAnswer(BaseModel):
 
 class DesignCard(BaseModel):
     path: str
+    region: str = ""           # the region it lies in, the outer one first
     came_from: str
     changed: bool = False
     works_on: str = ""
@@ -878,6 +890,7 @@ class DesignAnswer(BaseModel):
     designs: list[str] = []
     name: str = ""
     saved_at: str = ""
+    regions: list[str] = []
     cards: list[DesignCard] = []
     lines: list[DesignLine] = []
     how_to_use: str = ""

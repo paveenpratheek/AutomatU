@@ -212,3 +212,27 @@ def test_an_mcp_has_a_role_and_a_line_ends_at_it(lib):
     assert r.cards[0].protocols == ["MCP, client: it only calls, stdio"] and "a host to what it reaches" in r.cards[1].protocols[0]
     with pytest.raises(ValueError, match="ends at a protocol"):
         planner.save(d["id"], d["rev"], "Roles", cards, [PlanLine(a="a", b="b", q="p2")])
+
+
+def test_a_design_keeps_its_regions_and_an_agent_reads_which_card_is_in_which(lib):
+    from pydantic import ValidationError
+
+    from automatu.models import PlanRegion
+    cards = [PlacedCard(id="a", job="System", method="Map", x=20, y=20), PlacedCard(id="b", job="System", method="Page", x=320, y=20),
+             PlacedCard(id="c", job="System", method="GitX", x=900, y=20)]
+    regions = [PlanRegion(id="r2", name="  Pages ", x=300, y=5, w=280, h=150), PlanRegion(id="r1", name="AutomatU", x=0, y=0, w=600, h=200)]
+    d = planner.make("Regions")
+    assert d["regions"] == []
+    d = planner.save(d["id"], d["rev"], "Regions", cards, [PlanLine(a="c", b="a")], regions)
+    assert [r["name"] for r in d["regions"]] == ["Pages", "AutomatU"]
+    r = planner.for_agent("Regions")
+    assert [c.region for c in r.cards] == ["AutomatU", "AutomatU > Pages", ""] and r.regions == ["Pages", "AutomatU"]
+    d = planner.save(d["id"], d["rev"], "Regions", cards, [])
+    assert len(d["regions"]) == 2, "a page that knows of no regions leaves them"
+    for bad in ([regions[0], regions[0]], [PlanRegion(id=f"r{i}", name="x", x=0, y=0, w=1, h=1) for i in range(61)]):
+        with pytest.raises(ValueError):
+            planner.save(d["id"], d["rev"], "Regions", cards, [], bad)
+    for over in ({"w": 0}, {"x": float("nan")}, {"h": 1e9}):
+        with pytest.raises(ValidationError):
+            PlanRegion(**{"id": "r", "name": "x", "x": 0, "y": 0, "w": 1, "h": 1, **over})
+    assert planner.save(d["id"], d["rev"], "Regions", cards, [], [])["regions"] == []

@@ -19,6 +19,9 @@ An MCP says what it is on its card: a client, which only calls; a server, which
 only answers; or a host, which agents connect to and which connects on to others
 (t-1fe58d8ce1). A line can end at a protocol too (t-70852f365b), and one that
 goes against a role is marked, never refused (t-4060fbece0).
+
+A design can have regions, named areas that show which system each card belongs
+to (t-f38685b4c8). A card is in one by lying in it (t-e521152d53).
 """
 from __future__ import annotations
 
@@ -26,12 +29,14 @@ import json
 import re
 
 import psycopg
+from psycopg.types.json import Jsonb
 
-from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, PlacedCard, PlanLine, Protocol
+from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, PlacedCard, PlanLine, PlanRegion, Protocol
 from .security_wall import REAL_PASS_RX
 from .store import db
 
-MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS = 200, 600, 120, 8, 200
+MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS = 200, 600, 120, 8, 200, 60
+FACE = (224, 92)   # a card's face on the page, as web/regions.js has it
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
 ROLES = {"client": "it only calls", "server": "it only answers",
          "host": "agents connect to it and it connects on - in MCP's terms a server to them and a host to what it reaches"}   # t-02da4bc986
@@ -144,11 +149,11 @@ def designs() -> list[dict]:
 
 
 def design(design_id: int) -> dict:
-    r = db().execute("SELECT id, name, cards, lines, rev, saved_at FROM plan_design WHERE id = %s AND removed_at IS NULL",
+    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions FROM plan_design WHERE id = %s AND removed_at IS NULL",
                      (design_id,)).fetchone()
     if r is None:
         raise ValueError("no such design: it was removed, or never made")
-    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat()}
+    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6]}
 
 
 def _design_name(name: str) -> str:
@@ -169,7 +174,23 @@ def make(name: str) -> dict:
     return design(i)
 
 
-def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine]) -> dict:
+def _regions(given: list[PlanRegion]) -> list[dict]:
+    """A design's regions as they are stored."""
+    if len(given) > MAX_REGIONS:
+        raise ValueError(f"a design holds at most {MAX_REGIONS} regions")
+    if len({r.id for r in given}) != len(given):
+        raise ValueError("two regions in the design have the same id")
+    return [{**r.model_dump(), "id": _short(r.id, "a region's id"), "name": _short(r.name, "a region's name") or "Region"} for r in given]
+
+
+def region_of(card: dict, regions: list[dict]) -> str:
+    """The regions a card lies in, the outer one first, by the middle of its face."""
+    x, y = card.get("x", 0) + FACE[0] / 2, card.get("y", 0) + FACE[1] / 2
+    inside = [r for r in regions if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["h"]]
+    return " > ".join(r["name"] for r in sorted(inside, key=lambda r: -r["w"] * r["h"]))
+
+
+def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine], regions: list[PlanRegion] | None = None) -> dict:
     """The design as it stands on the page. The library is only read."""
     if len(placed) > MAX_CARDS or len(lines) > MAX_LINES:
         raise ValueError(f"a design holds at most {MAX_CARDS} cards and {MAX_LINES} lines")
@@ -199,8 +220,8 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                 seen.add((ln.a, ln.b, ln.p, ln.q))
                 wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {})})
         try:
-            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
-                         (name, json.dumps(out), json.dumps(wires), design_id))
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), design_id))
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"there is a design called {name!r} already") from None
     return design(design_id)
@@ -239,7 +260,7 @@ HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, c
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
        "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -297,7 +318,7 @@ def for_agent(name: str = "") -> DesignAnswer:
                                 why="" if ok else "one of them does not say" if ok is None else
                                 f"gives {', '.join(a.gives)}; takes {', '.join(b.takes)}"))
     return DesignAnswer(
-        designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW,
-        cards=[DesignCard(path=say[i], came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
+        designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW, regions=[r["name"] for r in d["regions"]],
+        cards=[DesignCard(path=say[i], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
                           takes=c.takes, gives=c.gives, boxes=c.boxes,
                           protocols=[protocol_said(p) for p in c.protocols], joined=i in joined) for i, c in placed.items()])

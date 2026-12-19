@@ -12,6 +12,7 @@
  * (t-1fe58d8ce1).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
+import { outlines, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -80,12 +81,12 @@ export function dropProtocol(d, id, p) {
 }
 /* A card that grew moves down those it would now cover. */
 export function makeRoom(d, id) {
-  const cards = d.cards.map((c) => ({ ...c })), grew = [cards.find((c) => c.id === id)];
+  const cards = d.cards.map((c) => ({ ...c })), grew = [cards.find((c) => c.id === id)], moved = new Set([id]);
   while (grew.length) {
     const a = grew.shift(), end = a.y + heightOf(a);
-    for (const c of cards) if (c !== a && Math.abs(c.x - a.x) < W && c.y > a.y && c.y < end + 12) { c.y = end + GAP_Y; grew.push(c); }
+    for (const c of cards) if (c !== a && Math.abs(c.x - a.x) < W && c.y > a.y && c.y < end + 12) { c.y = end + GAP_Y; grew.push(c); moved.add(c.id); }
   }
-  return { ...d, cards };
+  return regionsOf(d).length ? stretch(d, { ...d, cards }, [...moved], heightOf) : { ...d, cards };
 }
 
 /* The cards holding every word typed, as the agents' cards tool finds them. */
@@ -114,11 +115,12 @@ export function matches(a, b) {
 
 export const newId = (cards) => { let n = 1; while (cards.some((c) => c.id === 'c' + n)) n++; return 'c' + n; };
 
-/* The first free place: three to a row, skipping any a card already covers. */
-export function freeSpot(cards, h = H) {
+/* The first free place: three to a row, skipping any a card already covers, and the regions, which say whose a card is. */
+export function freeSpot(cards, h = H, regions = []) {
   for (let i = 0; ; i++) {
     const x = (i % PER_ROW) * (W + GAP_X), y = Math.floor(i / PER_ROW) * (H + GAP_Y);
-    if (!cards.some((c) => Math.abs(c.x - x) < W && y < c.y + heightOf(c) && c.y < y + h)) return { x, y };
+    if (!cards.some((c) => Math.abs(c.x - x) < W && y < c.y + heightOf(c) && c.y < y + h) &&
+      !regions.some((r) => x < r.x + r.w && r.x < x + W && y < r.y + r.h && r.y < y + h)) return { x, y };
   }
 }
 
@@ -133,7 +135,7 @@ export const ownCard = (id, at) => ({
 });
 
 export function place(d, card, at) {
-  const spot = at || freeSpot(d.cards, heightOf(card || {})), id = newId(d.cards);
+  const spot = at || freeSpot(d.cards, heightOf(card || {}), outlines(d)), id = newId(d.cards);
   return { d: { ...d, cards: d.cards.concat(card ? copyOf(card, id, spot) : ownCard(id, spot)) }, id };
 }
 /* The card swapped in keeps the lines. One at a protocol moves to the new card's own of that kind, or else to the card itself. */
@@ -188,13 +190,15 @@ function reach({ x: x1, y: y1 }, x2, y2, least = 24) {
 }
 const ARROWS = ['pl-arr', 'pl-arr-bad'].map((id) =>
   `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5 0.5 7.5 4 0.5 7.5Z"/></marker>`).join('');
-/* The view that shows every card, never larger than life. */
-export function fitTo(cards, w, h) {
-  if (!cards.length) return { tx: 40, ty: 40, z: 1 };
-  const l = Math.min(...cards.map((c) => c.x)), t = Math.min(...cards.map((c) => c.y));
-  const r = Math.max(...cards.map((c) => c.x)) + W, b = Math.max(...cards.map((c) => c.y + heightOf(c)));
-  const z = Math.max(0.3, Math.min(1, (w - 80) / (r - l), (h - 120) / (b - t)));
-  return { z, tx: (w - (r - l) * z) / 2 - l * z, ty: (h - (b - t) * z) / 2 - t * z };
+/* The view that shows every card and region below the tool ribbon, never larger than life. */
+const RIBBON = 56;
+export function fitTo(cards, w, h, regions = []) {
+  const all = cards.map((c) => ({ x: c.x, y: c.y, w: W, h: heightOf(c) })).concat(regions);
+  if (!all.length) return { tx: 40, ty: 40 + RIBBON, z: 1 };
+  const l = Math.min(...all.map((c) => c.x)), t = Math.min(...all.map((c) => c.y));
+  const r = Math.max(...all.map((c) => c.x + c.w)), b = Math.max(...all.map((c) => c.y + c.h));
+  const z = Math.max(0.15, Math.min(1, (w - 80) / (r - l), (h - RIBBON - 100) / (b - t)));
+  return { z, tx: (w - (r - l) * z) / 2 - l * z, ty: RIBBON + (h - RIBBON - (b - t) * z) / 2 - t * z };
 }
 
 const plus = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
@@ -268,7 +272,8 @@ const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
   return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it.';
 };
-export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length ? (P.sel && P.dialog !== 'card' ? `<p class="pl-tip">${tip(P)}</p>` : '') :
+const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || (P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
+export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
 /* One protocol's options: the MCP's role and type, its tools, and where its token is kept. */
