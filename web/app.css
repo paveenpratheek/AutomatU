@@ -33,6 +33,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .side { width: 248px; flex: none; display: flex; flex-direction: column; gap: 20px; padding: 16px 12px; background: var(--paper-2); border-right: 1px solid var(--line); overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; color: var(--ink); }
 .brand .name { font-family: var(--serif); font-size: 20px; font-weight: 500; }
+.sidebtn { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin: 0 -4px 0 auto; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.sidebtn:hover { background: var(--paper-3); color: var(--ink); }
 .tabs { display: flex; flex-direction: column; gap: 2px; }
 .tab { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink-2); font-size: 14px; text-align: left; cursor: pointer; }
 .tab svg { flex: none; }
@@ -78,7 +80,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .kdnote { font-size: 13px; color: var(--hot-ink); }
 .pill { height: 32px; border-radius: 16px; padding: 0 12px; font-size: 13px; cursor: pointer; border: 1px solid #E4E4E4; background: #FFFFFF; color: var(--ink); }
 .pill.on { background: var(--ink); border-color: var(--ink); color: #FFFFFF; }
-.pill:focus-visible, .crumb:focus-visible, .row:focus-visible, .hx:focus-visible, .tab:focus-visible, .sl-row:focus-visible, .sbtn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.sidebtn:focus-visible, .pill:focus-visible, .crumb:focus-visible, .row:focus-visible, .hx:focus-visible, .tab:focus-visible, .sl-row:focus-visible, .sbtn:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .kwf { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .kwf .lead { font-size: 12px; color: var(--ink-4); }
 .kw { height: 30px; border-radius: 15px; padding: 0 10px; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px; background: #FFFFFF; color: var(--ink); }
@@ -387,7 +389,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .drop .hot { color: #A33A3A; }
 .drop .foot { font-size: 12px; margin-top: 12px; }
 .drop code { font-family: var(--mono); font-size: 11.5px; background: var(--paper-3); padding: 1px 5px; border-radius: 4px; }
-@media (max-width: 900px) { .drop { left: 16px; right: 16px; width: auto; } }
+@media (max-width: 900px) { .drop { left: 16px; right: 16px; width: auto; } .sidebtn { display: none; } }
+/* Folded, the sidebar is its icons. The names stay for a screen reader. */
+@media (min-width: 901px) {
+  .folded .side { width: 60px; }
+  .folded .brand { flex-direction: column; gap: 14px; padding: 4px 0; }
+  .folded .sidebtn { margin: 0; }
+  .folded .brand .name, .folded .side .tx { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .folded .sidelist { display: none; }
+  .folded .tab, .folded .sbtn, .folded .kdup { justify-content: center; padding: 0; }
+  .folded .sbtn .badge { position: absolute; top: 0; right: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
+  .folded .drop { left: 76px; width: min(520px, calc(100vw - 92px)); }
+}
 .drop .foot code { display: block; width: fit-content; margin-top: 4px; padding: 3px 6px; }
 .drop .cv { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line-3); }
 .drop .cv:first-of-type { border-top: 0; }

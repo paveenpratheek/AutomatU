@@ -1077,13 +1077,14 @@ function renderChrome() {
     ['Agent Chats', 'chats', "The builders' group chats: their motives, what you say, and what you close (box 42)"],
     // The user's designs are private: the cloud showcase has no Build Planner (t-0ead826462).
     ...(S.pass && S.pass.required ? [] : [['Build Planner', 'plan', 'Design something new with the parts you have already built (box 45)']])].map(([l, k, why]) =>
-    `<button type="button" role="tab" class="tab" data-tab="${k}" aria-selected="${S.tab === k}" title="${esc(why)}"${k === 'canvas' && !target ? ' disabled' : ''}>${icon(k)}${l}</button>`).join(''));
+    `<button type="button" role="tab" class="tab" data-tab="${k}" aria-selected="${S.tab === k}" title="${esc(S.folded ? `${l}: ${why}` : why)}"${k === 'canvas' && !target ? ' disabled' : ''}>${icon(k)}<span class="tx">${l}</span></button>`).join(''));
   setHtml($('sidelist'), sideListHtml());
   const up = $('kdup');
   up.hidden = S.tab !== 'kd' || !S.kd;
   if (!up.hidden) {
     up.classList.toggle('down', !S.kd.up);
     up.classList.toggle('slow', !!(S.kd.up && S.kd.late));
+    up.title = S.folded ? (S.kd.up ? (S.kd.late ? 'Knowledge Desk is slow to answer' : 'Knowledge Desk is up') : 'Knowledge Desk is not answering') : '';
     setHtml(up, `<span class="dot"></span><span class="tx"><span>${S.kd.up ? (S.kd.late ? 'Knowledge Desk is slow to answer' : 'Knowledge Desk is up') : 'Knowledge Desk is not answering'}</span>` +
       `<span class="m">${esc(S.kd.up ? String(S.kd.url || '').replace(/^https?:\/\//, '') + ' · A2A 1.0' : (S.kd.note || ''))}</span></span>`);
   }
@@ -2207,6 +2208,22 @@ addEventListener('keydown', (e) => {
   else if (S.tab === 'main' && S.path.length > 1) go(S.path.slice(0, -1), null, 0, 0, -1);
   else if (S.tab === 'code' && (S.cg != null || S.cc != null)) { S.cg = null; S.cc = null; render(); }
 });
+
+/* The sidebar folds to its icons and stays as it was left. On a narrow screen
+   it lies across the top, where app.css takes no notice of the fold. */
+function foldSide(on, keep = true) {
+  S.folded = on;
+  document.querySelector('.app').classList.toggle('folded', on);
+  const b = $('sidebtn');
+  b.title = on ? 'Open the sidebar' : 'Fold the sidebar';
+  b.setAttribute('aria-label', b.title);
+  if (!keep) return;
+  try { localStorage.setItem('automatu.side', on ? 'folded' : ''); } catch (_) { /* a private window keeps none */ }
+  renderChrome();
+  dispatchEvent(new Event('resize'));   // the maps are drawn to the room they have
+}
+$('sidebtn').addEventListener('click', () => foldSide(!S.folded));
+try { foldSide(localStorage.getItem('automatu.side') === 'folded', false); } catch (_) { foldSide(false, false); }
 
 let resizing = null;
 addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { S.tick = 0; S.cview = null; render(); }, 120); });
