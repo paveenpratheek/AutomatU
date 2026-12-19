@@ -4,12 +4,12 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, fitTo, heightOf, inspectorHtml, join, libraryHtml, linesHtml, looksSecret, place, refOf,
-  requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, words } from './planner.js';
+import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, place, refOf,
+  requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const P = { cards: null, designs: null, d: null, sel: null, port: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false };
+const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -25,8 +25,7 @@ async function ask(path, body, keepalive = false) {
 }
 function say(text, bad = false) {
   P.said = text; P.bad = bad;
-  const el = $('.pl-said');
-  if (el) { el.textContent = text; el.classList.toggle('bad', bad); }
+  for (const el of document.querySelectorAll('.pl-said')) { el.textContent = text; el.classList.toggle('bad', bad); }
 }
 function showDialog(kind) {
   P.dialog = kind; draw();
@@ -55,16 +54,15 @@ export const planner = {
     const d = el.dataset;
     if (el.disabled) return;
     if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'delete') return showDialog(d.pl);
-    if (d.pl === 'nodialog') { P.dialog = ''; return draw(); }
+    if (d.pl === 'nodialog') return closeDialog();
+    if (d.pl === 'ribbon') { P.ribbon = d.ribbon; draw(); return $(`#plr-${d.ribbon}`).focus(); }
     if (d.pl === 'open') return flush().then(() => open(+d.id));
     if (!P.d) return;
     const library = () => P.cards.find((c) => c.id === +d.id);
     if (d.pl === 'protocol') return P.sel ? carry(P.sel, d.kind) : say('Pick a card first, or drag the protocol onto one.', true);
     if (d.pl === 'port') {
-      if (P.moved) { P.moved = false; return; }
-      P.port = P.sel === d.id && P.port === d.p ? null : d.p;
-      P.sel = d.id;
-      return draw();
+      if (P.dialog === 'card') { P.port = d.p; return draw(); }
+      return pick(d.id, d.p);
     }
     if (d.pl === 'unprotocol') { P.port = null; return change(dropProtocol(P.d, P.sel, d.p)); }
     if (d.pl === 'reload') return open(P.d.id);
@@ -72,22 +70,19 @@ export const planner = {
     if (d.pl === 'own') {
       const r = place(P.d, null);
       change(r.d, r.id); show(r.id);
-      return $('.pl-ins [data-plf=method]').select();
+      openCard(r.id, 'info');
+      return $('.pl-win [data-plf=method]').select();
     }
-    if (d.pl === 'pick') {
-      if (P.moved) { P.moved = false; return; }   // the click that ends a move picks nothing
-      P.sel = P.sel === d.id ? null : d.id; P.port = null;
-      return draw();
-    }
-    if (d.pl === 'close') { P.sel = P.port = null; return draw(); }
+    if (d.pl === 'pick') return pick(d.id);
     if (d.pl === 'line' || d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p));
     if (d.pl === 'swap') P.port = null;
     if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
-    if (d.pl === 'drop') return change(dropCard(P.d, P.sel), null);
+    if (d.pl === 'drop') { P.dialog = ''; return change(dropCard(P.d, P.sel), null); }
     if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
     if (d.pl === 'fit') { P.view = null; return applyView(); }
     if (d.pl === 'box') {
       const r = refOf(d.ref);
+      closeDialog();
       if (r && !host.openBox(r)) say(`${r.box} is not on the map: add the ${r.canvas} canvas in Main.`, true);
       return;
     }
@@ -99,8 +94,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.dialog) P.dialog = ''; else if (P.sel) P.sel = null; else return false;
-    draw();
+    if (P.dialog) closeDialog(); else if (P.sel) { P.sel = null; draw(); } else return false;
     return true;
   },
 };
@@ -114,16 +108,41 @@ async function open(id) {
   host.redraw(); draw();
 }
 
+/* One click picks a card, for a protocol from the left to be added to; a second
+   soon after opens it. Told by time, as the first click draws the cards again. */
+function pick(id, port) {
+  if (P.moved) { P.moved = false; return; }   // the click that ends a move picks nothing
+  const now = performance.now(), twice = P.hit && P.hit.id === id && now - P.hit.at < 450;
+  P.hit = twice ? null : { id, at: now };
+  if (twice) return openCard(id, port && 'protocols', port);
+  P.sel = id; P.port = port || null;
+  draw();
+}
+/* The window grows out of its card. It opens on the ribbon last used, or on the protocol clicked. */
+function openCard(id, ribbon, port) {
+  P.sel = id; P.port = port || null; P.dialog = 'card';
+  if (ribbon) P.ribbon = ribbon;
+  draw();
+  const win = $('.pl-win'), w = win.getBoundingClientRect(), c = document.querySelector(`.pl-card[data-cid="${id}"]`).getBoundingClientRect();
+  win.style.transformOrigin = `${c.left + c.width / 2 - w.left}px ${c.top + c.height / 2 - w.top}px`;
+  win.classList.add('opening');
+  win.focus();
+}
+function closeDialog() {
+  const card = P.dialog === 'card' && P.sel;
+  P.dialog = ''; draw();
+  const face = card && document.querySelector(`.pl-card[data-cid="${card}"] .pl-face`);
+  if (face) face.focus({ preventScroll: true });
+}
+
 /* ------------------------------------------------------------ saving */
 
 function change(d, sel = P.sel) { if (sel !== P.sel) P.port = null; P.d = d; P.sel = sel; draw(); later(); }
-/* A protocol put on a card opens with its options. */
+/* Put on from the left or dropped, a protocol waits for the card to be opened; in the window its options show at once. */
 function carry(id, kind) {
   const r = addProtocol(P.d, id, kind);
   P.sel = id; P.port = r.p;
   change(r.d);
-  const f = $('.pl-proto');
-  if (f) f.scrollIntoView({ block: 'nearest' });
 }
 function later() {
   if (P.stale) return;
@@ -192,12 +211,27 @@ function draw() {
   if (!$('.plpage')) {
     stage.innerHTML = '<div class="plpage"><aside class="pl-left" aria-label="Cards"><label class="pl-find"><span class="vh">Find a card</span>' +
       `<input id="plq" type="search" autocomplete="off" placeholder="Find a card" value="${esc(P.q)}"></label><div class="pl-cards"></div></aside>` +
-      '<div class="pl-mid"></div><aside class="pl-ins" aria-label="The card picked" hidden></aside><div class="pl-over"></div></div>';
+      '<div class="pl-mid"></div><div class="pl-over"></div></div>';
   }
   $('.pl-cards').innerHTML = libraryHtml(P);
-  drawInspector();
   drawMid();
+  if (P.dialog === 'card') return drawWindow();
   $('.pl-over').innerHTML = dialogHtml();
+}
+/* Drawn again after each change, the window stays open where it was scrolled to. */
+function drawWindow() {
+  const card = P.d && P.d.cards.find((c) => c.id === P.sel), all = (card && card.protocols) || [];
+  if (!all.some((p) => p.id === P.port)) P.port = all.length ? all[0].id : null;   // the one shown is the one changed
+  const inner = windowHtml(P);
+  if (!inner) { P.dialog = ''; $('.pl-over').innerHTML = ''; return; }
+  if (!$('.pl-win')) $('.pl-over').innerHTML = '<div class="ch-dlg pl-back"><div class="pl-win" role="dialog" aria-modal="true" tabindex="-1"></div></div>';
+  const win = $('.pl-win'), was = win.querySelector('.pl-wb'), kind = was && was.className, top = was ? was.scrollTop : 0;
+  win.innerHTML = inner;
+  win.setAttribute('aria-label', card.method);
+  const body = win.querySelector('.pl-wb');
+  if (body.className === kind) body.scrollTop = top;
+  say(P.said, P.bad);
+  if (document.activeElement === document.body) win.focus({ preventScroll: true });
 }
 function drawMid() {
   const mid = $('.pl-mid');
@@ -222,7 +256,6 @@ function drawMid() {
 }
 function drawSpace() { $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); }
 function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null); }
-function drawInspector() { const ins = $('.pl-ins'), html = inspectorHtml(P); ins.hidden = !html; ins.innerHTML = html; }
 
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
@@ -254,6 +287,7 @@ function inSpace(e) {
 const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
 
 document.addEventListener('pointerdown', (e) => {
+  if (e.target.classList && e.target.classList.contains('pl-back')) { e.preventDefault(); return closeDialog(); }   // a press beside the window
   if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
   const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e);
   P.moved = false;
@@ -281,6 +315,7 @@ document.addEventListener('pointerup', (e) => {
   const D = P.drag;
   P.drag = null;
   if (!D || !$('#plspace')) return;
+  if (D.kind === 'space' && P.sel && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = null; return draw(); }
   if (D.kind === 'card' && P.moved) return later();
   if (D.kind !== 'line') return;
   const over = document.elementFromPoint(e.clientX, e.clientY), to = over && over.closest('.pl-card');
@@ -316,6 +351,14 @@ document.addEventListener('drop', (e) => {
   change(place(P.d, card, { x: Math.round(p.x - W / 2), y: Math.round(p.y - H / 2) }).d);
 });
 
+/* From the keyboard, Enter opens a card and Space picks it. */
+document.addEventListener('keydown', (e) => {
+  const b = e.key === 'Enter' && within(e, '.pl-card button');
+  if (!b) return;
+  e.preventDefault();
+  openCard(b.dataset.id, b.dataset.p && 'protocols', b.dataset.p);
+});
+
 /* ------------------------------------------------------------ typing */
 
 const HINT = 'Write its name or place, never the token. Agents can read this.';
@@ -334,7 +377,8 @@ document.addEventListener('input', (e) => {
   const k = e.target.dataset && e.target.dataset.plf;
   if (!k || k === 'connect' || !P.sel) return;
   P.d = setCard(P.d, P.sel, { [k]: k === 'takes' || k === 'gives' ? words(e.target.value) : e.target.value });
-  drawSpace();   // the inspector is left alone, so the cursor stays in it
+  if (k === 'method') $('.pl-wh h2').textContent = e.target.value;
+  drawSpace();   // the window is left alone, so the cursor stays in it
   later();
 });
 document.addEventListener('change', (e) => {

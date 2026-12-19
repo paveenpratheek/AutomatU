@@ -204,7 +204,7 @@ export function libraryHtml(P) {
 export function cardsHtml(P) {
   return P.d.cards.map((c) =>
     `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
-    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}">${names(c)}</button>` +
+    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open.">${names(c)}</button>` +
     `<span class="pl-dot in" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
     protocols(c).map((p) => `<div class="pl-row"><button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
@@ -225,7 +225,7 @@ export function linesHtml(d, drag) {
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" d="${reach(exit(drag.a, drag.p), drag.x, drag.y)}"/>` : '');
 }
 
-export const spaceHint = (P) => (!P.d || P.d.cards.length ? '' :
+export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length ? (P.sel && P.dialog !== 'card' ? '<p class="pl-tip">Double-click the card to open it.</p>' : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
 /* One protocol's options: the MCP's type, its tools, and where its token is kept. */
@@ -243,28 +243,39 @@ function protocolHtml(c, p, free) {
     `<button type="button" class="kbtn quiet" data-pl="unprotocol" data-p="${esc(p.id)}">Remove ${p.kind}</button></div>`;
 }
 
-/* Picking a card opens it here: its name to change, its protocols, what it
-   joins, where it came from, and what it can be swapped for. */
-export function inspectorHtml(P) {
-  const c = P.d && P.d.cards.find((x) => x.id === P.sel);
+/* A card opened by a double click, in a window with two ribbons: its
+   protocols, and Info, which is all the rest - its names, what it joins, where
+   it came from, and what it can be swapped for. */
+const RIBBONS = { protocols: 'Protocols', info: 'Info' };
+export function windowHtml(P) {
+  const c = P.d && P.d.cards.find((x) => x.id === P.sel), on = RIBBONS[P.ribbon] ? P.ribbon : 'protocols';
   if (!c) return '';
+  return `<header class="pl-wh"><div><h2>${esc(c.method)}</h2><p class="pl-from">${c.was ? `From <span>${esc(c.was)}</span>. Changes stay in this design.` : 'Your own card.'}</p></div>` +
+    '<span class="pl-said" role="status"></span><button type="button" class="ch-x" data-pl="nodialog" aria-label="Close">×</button></header>' +
+    `<div class="pl-ribbon" role="tablist" aria-label="What to change">${Object.entries(RIBBONS).map(([k, v]) =>
+      `<button type="button" role="tab" id="plr-${k}" data-pl="ribbon" data-ribbon="${k}" aria-selected="${k === on}" aria-controls="plbody">${v}</button>`).join('')}</div>` +
+    `<div class="pl-wb ${on}" id="plbody" role="tabpanel" aria-labelledby="plr-${on}">${on === 'info' ? infoHtml(P, c) : protocolsHtml(P, c)}</div>`;
+}
+const linesOf = (P, c) => ({ from: P.d.lines.filter((l) => l.b === c.id), to: P.d.lines.filter((l) => l.a === c.id) });
+const freeBy = (P, c, p) => P.d.cards.filter((x) => x.id !== c.id && !P.d.lines.some((l) => l.a === c.id && l.b === x.id && (l.p || '') === p));
+
+function protocolsHtml(P, c) {
+  const all = protocols(c), p = protocolOf(c, P.port) || all[0];
+  const list = all.map((x) => `<button type="button" class="pl-open" data-pl="port" data-id="${c.id}" data-p="${esc(x.id)}" aria-pressed="${x === p}"><b>${x.kind}</b><span>${esc(protocolSaid(x))}</span></button>`).join('');
+  const add = Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" title="${KINDS[k]}">Add ${k}</button>`).join('');
+  return `<div class="pl-plist">${list}<div class="pl-kinds">${add}</div></div>` +
+    (p ? protocolHtml(c, p, freeBy(P, c, p.id)) : '<p class="pl-none">This card has no protocol yet. Add MCP or A2A to say how other systems reach it.</p>');
+}
+
+function infoHtml(P, c) {
   const other = (id) => P.d.cards.find((x) => x.id === id);
   const field = (k, label, v, hint = '') =>
     `<label>${label}<input data-plf="${k}" value="${esc(v)}" maxlength="120" autocomplete="off"${hint ? ` placeholder="${hint}"` : ''}></label>`;
   const over = (l) => protocolOf(other(l.a), l.p);
   const wire = (l, way, x) => `<li><i>${way}</i><span>${esc(x.method)}</span>${over(l) ? `<i>through ${over(l).kind}</i>` : matches(other(l.a), other(l.b)) === false ? '<em>does not match</em>' : ''}` +
     `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc(other(l.b).method)}">Remove</button></li>`;
-  const from = P.d.lines.filter((l) => l.b === c.id), to = P.d.lines.filter((l) => l.a === c.id);
-  const freeBy = (p) => P.d.cards.filter((x) => x.id !== c.id && !to.some((l) => l.b === x.id && (l.p || '') === p)), free = freeBy('');
-  const alt = swaps(P.cards, c);
-  return `<div class="pl-ih"><h2>${esc(c.method)}</h2><button type="button" class="ch-x" data-pl="close" aria-label="Close">×</button></div>` +
-    `<p class="pl-from">${c.was ? `From <span>${esc(c.was)}</span>. Changes stay in this design.` : 'Your own card.'}</p>` +
-    `<h3>Protocols</h3>${protocols(c).map((p) =>
-      `<button type="button" class="pl-open" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-expanded="${P.port === p.id}"><b>${p.kind}</b><span>${esc(protocolSaid(p))}</span></button>` +
-      (P.port === p.id ? protocolHtml(c, p, freeBy(p.id)) : '')).join('')}` +
-    `<div class="pl-kinds">${Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" title="${KINDS[k]}">Add ${k}</button>`).join('')}</div>` +
-    '<h3>Name</h3>' +
-    `<div class="pl-form">${field('job', 'Job', c.job)}${field('method', 'Method', c.method)}${field('tools', 'Tools', c.tools)}` +
+  const { from, to } = linesOf(P, c), free = freeBy(P, c, ''), alt = swaps(P.cards, c);
+  return `<div class="pl-form">${field('method', 'Method', c.method)}${field('job', 'Job', c.job)}${field('tools', 'Tools', c.tools)}` +
     `${field('works_on', 'Works on', c.works_on, 'documents')}${field('takes', 'Takes', (c.takes || []).join(', '), 'question, passages')}` +
     `${field('gives', 'Gives', (c.gives || []).join(', '), 'answer')}</div>` +
     '<h3>Connections</h3>' + (from.length + to.length
@@ -272,7 +283,7 @@ export function inspectorHtml(P) {
       : '<p class="pl-none">Not connected yet.</p>') +
     (free.length ? `<label class="pl-sel">Connect to<select data-plf="connect"><option value="">Pick a card</option>` +
       `${free.map((x) => `<option value="${x.id}">${esc(x.method)}</option>`).join('')}</select></label>` : '') +
-    (alt.length ? `<h3>Swap for</h3>${alt.map((x) => `<button type="button" class="pl-lib" data-pl="swap" data-id="${x.id}">${names(x)}</button>`).join('')}` : '') +
+    (alt.length ? `<h3>Swap for</h3><div class="pl-swaps">${alt.map((x) => `<button type="button" class="pl-lib" data-pl="swap" data-id="${x.id}">${names(x)}</button>`).join('')}</div>` : '') +
     ((c.boxes || []).length ? `<h3>Built in</h3><div class="pl-boxes">${c.boxes.map((r) =>
       `<button type="button" data-pl="box" data-ref="${esc(r)}" title="Open it on the map">${esc((refOf(r) || { box: r }).box)}</button>`).join('')}</div>` : '') +
     '<button type="button" class="kbtn quiet pl-rm" data-pl="drop">Remove from the design</button>';

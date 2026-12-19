@@ -1,8 +1,8 @@
 /* The Build Planner's cards, designs and drawing, with no page (box 45). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, ROW, W, addProtocol, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, findCards, fitTo, freeSpot, heightOf, inspectorHtml, join, libraryHtml, linePath,
-  linesHtml, looksSecret, matches, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, swapCard, swaps, words } from './planner.js';
+import { H, ROW, W, addProtocol, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
+  linesHtml, looksSecret, matches, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
 const RULES = { id: 2, project: 'Asker', job: 'search', method: 'By rules', works_on: 'database tables', takes: ['question'], gives: ['rows'], finds: ['structured data retrieval'], boxes: [] };
@@ -94,7 +94,7 @@ test('a protocol is put on a card, and a line leaves by it', () => {
 test('an MCP has its type, tools and token; over stdio it takes no token', () => {
   const t = two();
   let d = addProtocol(t.d, t.a, 'MCP').d;
-  const open = () => inspectorHtml({ d, sel: t.a, port: 'p1', cards: LIB });
+  const open = () => windowHtml({ d, sel: t.a, ribbon: 'protocols', port: 'p1', cards: LIB });
   assert.match(open(), /runs on your PC, so it needs no bearer token/);
   assert.doesNotMatch(open(), /data-ptf="token"/);
   d = setProtocol(d, t.a, 'p1', { type: 'http', bearer: true, token: 'ASKER_TOKEN', tools: ['ask', 'read'] });
@@ -103,7 +103,8 @@ test('an MCP has its type, tools and token; over stdio it takes no token', () =>
   assert.match(open(), /Connect through MCP to/);
   d = setProtocol(d, t.a, 'p1', { type: 'stdio' });
   assert.deepEqual([d.cards[0].protocols[0].bearer, d.cards[0].protocols[0].token], [false, '']);
-  assert.doesNotMatch(inspectorHtml({ d, sel: t.a, port: null, cards: LIB }), /data-ptf/, 'closed until it is picked');
+  assert.match(windowHtml({ d, sel: t.a, port: null, cards: LIB }), /aria-selected="true"[^>]*>Protocols.*data-ptf/, 'it opens on its protocols, the first one shown');
+  assert.match(windowHtml({ d, sel: t.b, ribbon: 'protocols', cards: LIB }), /no protocol yet/);
 });
 
 test('a token itself is told from the name of its place', () => {
@@ -136,17 +137,19 @@ test('what is typed in a card shows as text, never as page', () => {
   const d = { ...empty(), name: evil, cards: [{ ...copyOf(HYBRID, 'c1', { x: 0, y: 0 }), job: evil, method: evil, tools: evil, works_on: evil, gives: [evil], takes: [evil], was: evil, boxes: ['h:C/tm-1/' + evil],
     protocols: [{ id: evil, kind: 'MCP', type: 'http', tools: [evil], bearer: true, token: evil }] }] };
   const P = { d, sel: 'c1', port: evil, cards: [{ ...HYBRID, job: evil, method: evil, finds: [] }], designs: [{ id: 9, name: evil, cards: 1 }], q: '' };
-  for (const html of [cardsHtml(P), inspectorHtml(P), libraryHtml(P), sideHtml(P), linesHtml({ ...d, cards: d.cards.concat({ ...d.cards[0], id: 'c2' }), lines: [{ a: 'c1', b: 'c2' }] })]) assert.doesNotMatch(html, /<img/);
+  for (const html of [cardsHtml(P), windowHtml(P), windowHtml({ ...P, ribbon: 'info' }), libraryHtml(P), sideHtml(P), linesHtml({ ...d, cards: d.cards.concat({ ...d.cards[0], id: 'c2' }), lines: [{ a: 'c1', b: 'c2' }] })]) assert.doesNotMatch(html, /<img/);
 });
 
-test('a picked card opens with its origin, connections, swaps and plan boxes', () => {
-  const { d, a } = two(), html = inspectorHtml({ d, sel: a, cards: LIB });
+test('Info holds all of a card but its protocols: names, connections, swaps and plan boxes', () => {
+  const { d, a } = two(), html = windowHtml({ d, sel: a, ribbon: 'info', cards: LIB });
+  assert.match(html, /data-plf="method" value="Hybrid"/);
+  assert.doesNotMatch(html, /Add MCP/);
   assert.match(html, /From <span>Finder &gt; Search &gt; Hybrid/);
   assert.match(html, /<i>to<\/i><span>Cited/);
   assert.match(html, /data-pl="swap" data-id="2"/);
   assert.match(html, /data-ref="h:Finder\/tm-1\/3. Search"[^>]*>3. Search</);
   assert.doesNotMatch(html, /Connect to/, 'nothing left to connect to');
-  assert.equal(inspectorHtml({ d, sel: null, cards: LIB }), '');
+  assert.equal(windowHtml({ d, sel: null, cards: LIB }), '');
 });
 
 test('the view shows every card, and an empty library says why', () => {
