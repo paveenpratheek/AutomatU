@@ -6,10 +6,18 @@
  */
 import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, place, refOf,
   requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
+import { protocolFrom, reposHtml } from './repotree.js';
 
 const $ = (s) => document.querySelector(s);
+/* Which levels on the left are open is kept; at first only Repos and the cards are. */
+const FKEY = 'automatu.planner.open';
+function folds() {
+  try { const was = JSON.parse(localStorage.getItem(FKEY)); if (Array.isArray(was)) return new Set(was); } catch (_) { /* none kept */ }
+  return new Set(['repos', 'blank', 'cards']);
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false };
+const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
+  open: folds(), repos: null, reposFailed: '', read: {}, checking: '' };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -42,9 +50,10 @@ export const planner = {
     try {
       const j = await ask('');
       P.cards = j.cards; P.designs = j.designs; P.failed = '';
-      if (!P.d && P.designs.length) return await open((P.designs.find((d) => d.id === lastOpen()) || P.designs[0]).id);
+      if (!P.d && P.designs.length) { loadRepos(); return await open((P.designs.find((d) => d.id === lastOpen()) || P.designs[0]).id); }
     } catch (e) { P.failed = 'The Build Planner could not be read: ' + e.message; }
     host.redraw(); draw();
+    loadRepos();
   },
 
   /* The page redraws every few seconds; the planner draws only its own changes. */
@@ -57,7 +66,14 @@ export const planner = {
     if (d.pl === 'nodialog') return closeDialog();
     if (d.pl === 'ribbon') { P.ribbon = d.ribbon; draw(); return $(`#plr-${d.ribbon}`).focus(); }
     if (d.pl === 'open') return flush().then(() => open(+d.id));
+    if (d.pl === 'fold') {
+      if (!P.open.delete(d.k)) P.open.add(d.k);
+      try { localStorage.setItem(FKEY, JSON.stringify([...P.open])); } catch (_) { /* a private window keeps none */ }
+      return drawLeft();
+    }
+    if (d.pl === 'check') return check(d);
     if (!P.d) return;
+    if (d.pl === 'bring') return P.sel ? carry(P.sel, d.kind, found(d)) : say('Pick a card first, or drag it onto one.', true);
     const library = () => P.cards.find((c) => c.id === +d.id);
     if (d.pl === 'protocol') return P.sel ? carry(P.sel, d.kind) : say('Pick a card first, or drag the protocol onto one.', true);
     if (d.pl === 'port') {
@@ -138,9 +154,40 @@ function closeDialog() {
 /* ------------------------------------------------------------ saving */
 
 function change(d, sel = P.sel) { if (sel !== P.sel) P.port = null; P.d = d; P.sel = sel; draw(); later(); }
+/* A repository is read on its own, one after another, so the list shows at once and fills in. */
+async function loadRepos() {
+  if (P.reading) return;
+  P.reading = true;
+  try {
+    P.repos = (await ask('/repos')).repos; P.reposFailed = '';
+    drawLeft();
+    for (const r of P.repos) {
+      try { P.read[r.repo] = { servers: (await ask('/repo?repo=' + encodeURIComponent(r.repo))).servers.map((s) => seen(r.repo, s)) }; } catch (e) { P.read[r.repo] = { failed: e.message }; }
+      drawLeft();
+    }
+  } catch (e) { P.reposFailed = 'The repositories could not be read: ' + e.message; drawLeft(); }
+  P.reading = false;
+}
+const at = (repo, s) => ((P.read[repo] || {}).servers || []).find((x) => x.file === s.file && x.kind === s.kind);
+/* Read again, a server already checked keeps what the check found, as long as its code names the same tools. */
+function seen(repo, s) {
+  const was = at(repo, s), names = (x) => x.tools.filter((t) => t.file).map((t) => t.name).join();
+  return was && was.said && names(was) === names(s) ? was : s;
+}
+const found = (d) => protocolFrom(at(d.repo, d));
+async function check(d) {
+  if (P.checking) return;
+  P.checking = d.k; drawLeft();
+  try {
+    const now = (await ask('/repo/check', { repo: d.repo, file: d.file })).servers.find((s) => s.file === d.file && s.kind === d.kind);
+    Object.assign(at(d.repo, d), now);
+  } catch (e) { Object.assign(at(d.repo, d), { works: null, said: 'It could not be checked: ' + e.message }); }
+  P.checking = ''; drawLeft();
+}
+
 /* Put on from the left or dropped, a protocol waits for the card to be opened; in the window its options show at once. */
-function carry(id, kind) {
-  const r = addProtocol(P.d, id, kind);
+function carry(id, kind, over) {
+  const r = addProtocol(P.d, id, kind, over);
   P.sel = id; P.port = r.p;
   change(r.d);
 }
@@ -209,14 +256,26 @@ function draw() {
   const stage = $('#stage');
   if ($('.app').dataset.tab !== 'plan') return;
   if (!$('.plpage')) {
-    stage.innerHTML = '<div class="plpage"><aside class="pl-left" aria-label="Cards"><label class="pl-find"><span class="vh">Find a card</span>' +
-      `<input id="plq" type="search" autocomplete="off" placeholder="Find a card" value="${esc(P.q)}"></label><div class="pl-cards"></div></aside>` +
+    stage.innerHTML = '<div class="plpage"><aside class="pl-left" aria-label="Repos, protocols and cards"><label class="pl-find"><span class="vh">Find a card or a tool</span>' +
+      `<input id="plq" type="search" autocomplete="off" placeholder="Find a card or a tool" value="${esc(P.q)}"></label><div class="pl-cards"></div></aside>` +
       '<div class="pl-mid"></div><div class="pl-over"></div></div>';
   }
-  $('.pl-cards').innerHTML = libraryHtml(P);
+  drawLeft();
   drawMid();
   if (P.dialog === 'card') return drawWindow();
   $('.pl-over').innerHTML = dialogHtml();
+}
+/* Drawn again as repositories are read, the left side keeps its place and the row the keyboard is on. */
+function drawLeft() {
+  const left = $('.pl-cards');
+  if (!left) return;
+  const on = left.contains(document.activeElement) ? { ...document.activeElement.dataset } : null, top = left.scrollTop;
+  const repos = reposHtml(P);
+  P.found = !!P.q && !!repos;
+  left.innerHTML = repos + libraryHtml(P);
+  left.scrollTop = top;
+  const back = on && [...left.querySelectorAll('button')].find((b) => ['pl', 'k', 'id', 'kind', 'file'].every((k) => b.dataset[k] === on[k]));
+  if (back) back.focus({ preventScroll: true });
 }
 /* Drawn again after each change, the window stays open where it was scrolled to. */
 function drawWindow() {
@@ -334,8 +393,9 @@ document.addEventListener('wheel', (e) => {
 /* A library card dragged onto the space lands where it is let go; a protocol, on the card it is let go over. */
 const CARD = 'text/x-plan-card', KIND = 'text/x-plan-protocol';
 document.addEventListener('dragstart', (e) => {
-  const l = within(e, '.pl-cards .pl-lib');
+  const l = within(e, '.pl-cards .pl-lib'), s = within(e, '.pl-fold.server');
   if (l) e.dataTransfer.setData(l.dataset.kind ? KIND : CARD, l.dataset.kind || l.dataset.id);
+  else if (s) e.dataTransfer.setData(KIND, JSON.stringify({ repo: s.dataset.repo, file: s.dataset.file, kind: s.dataset.kind }));
 });
 document.addEventListener('dragover', (e) => {
   const types = e.dataTransfer.types;
@@ -343,7 +403,11 @@ document.addEventListener('dragover', (e) => {
 });
 document.addEventListener('drop', (e) => {
   const kind = P.d && e.dataTransfer.getData(KIND), onto = kind && within(e, '.pl-card');
-  if (onto) { e.preventDefault(); return carry(onto.dataset.cid, kind); }
+  if (onto) {
+    e.preventDefault();
+    const from = kind[0] === '{' ? JSON.parse(kind) : null;
+    return carry(onto.dataset.cid, from ? from.kind : kind, from ? found(from) : undefined);
+  }
   const card = P.d && within(e, '#plspace') && P.cards.find((c) => c.id === +e.dataTransfer.getData(CARD));
   if (!card) return;
   e.preventDefault();
@@ -364,7 +428,7 @@ document.addEventListener('keydown', (e) => {
 const HINT = 'Write its name or place, never the token. Agents can read this.';
 
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'plq') { P.q = e.target.value; $('.pl-cards').innerHTML = libraryHtml(P); return; }
+  if (e.target.id === 'plq') { P.q = e.target.value; return drawLeft(); }
   const o = e.target.dataset && e.target.dataset.ptf;
   if (o && P.sel && P.port && (o === 'tools' || o === 'token')) {
     const secret = o === 'token' && looksSecret(e.target.value), hint = $('#pltoken');

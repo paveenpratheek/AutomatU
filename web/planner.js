@@ -10,6 +10,8 @@
  * them (t-9d737027b0).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
+import { foldRow } from './repotree.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const W = 224, H = 92, ROW = 30;   // a card's face, and one protocol under it
 const GAP_X = 72, GAP_Y = 36, PER_ROW = 3;
@@ -17,7 +19,7 @@ const GAP_X = 72, GAP_Y = 36, PER_ROW = 3;
 const project = (c) => (c.project === c.method ? '' : c.project);   // a whole project is named once
 export const pathOf = (c) => [project(c), c.job, c.method, c.tools].filter(Boolean).join(' > ');
 const said = (c) => [pathOf(c), c.works_on, ...(c.takes || []), ...(c.gives || []), ...(c.finds || []),
-  ...protocols(c).flatMap((p) => [p.kind, ...p.tools])].join(' ').toLowerCase();
+  ...protocols(c).flatMap((p) => [p.kind, p.name, ...p.tools])].join(' ').toLowerCase();
 
 /* ------------------------------------------------------------ protocols */
 
@@ -35,12 +37,14 @@ export function looksSecret(text) {
   return (t.match(/[A-Za-z0-9_-]{20,}/g) || []).some((x) => /\d/.test(x) && /[A-Za-z]/.test(x) && !/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(x));
 }
 
-export function addProtocol(d, id, kind) {
+/* With over, it arrives filled in: an MCP read from a repository brings its type and tools. */
+export function addProtocol(d, id, kind, over) {
   const c = d.cards.find((x) => x.id === id);
   let n = 1;
   while (protocols(c).some((p) => p.id === 'p' + n)) n++;
-  const p = { id: 'p' + n, kind, tools: [], type: kind === 'MCP' ? 'stdio' : '', bearer: false, token: '' };
-  return { d: makeRoom(setCard(d, id, { protocols: protocols(c).concat(p) }), id), p: p.id };
+  const p = { id: 'p' + n, kind, name: '', tools: [], type: kind === 'MCP' ? 'stdio' : '', bearer: false, token: '' };
+  const next = setCard(d, id, { protocols: protocols(c).concat(p) });
+  return { d: makeRoom(over ? setProtocol(next, id, p.id, over) : next, id), p: p.id };
 }
 /* Over stdio an MCP runs on this PC, with no header to carry a token (t-306b6ea05a). */
 export function setProtocol(d, id, p, over) {
@@ -183,22 +187,25 @@ export function sideHtml(P) {
 const names = (c) => `<span class="pl-job">${esc([project(c), c.job].filter(Boolean).join(' > '))}</span><b>${esc(c.method)}</b>` +
   (c.tools ? `<span class="pl-tools">${esc(c.tools)}</span>` : '');
 
-/* A protocol in a few words: its type, how many tools, and whether a token is needed. */
+/* A protocol in a few words: whose it is, its type, how many tools, and whether a token is needed. */
 export function protocolSaid(p) {
   const n = p.tools.length, what = p.kind === 'MCP' ? 'tool' : 'skill';
-  return [(TYPES[p.type] || '').replace(' HTTP', ''), n ? `${n} ${what}${n === 1 ? '' : 's'}` : '', p.bearer ? 'token' : ''].filter(Boolean).join(' · ');
+  return [p.name, (TYPES[p.type] || '').replace(' HTTP', ''), n ? `${n} ${what}${n === 1 ? '' : 's'}` : '', p.bearer ? 'token' : ''].filter(Boolean).join(' · ');
 }
 
+/* Blank protocols, and the cards by job, each folding under its name. */
 export function libraryHtml(P) {
-  const open = !!P.d;
-  const kinds = P.q ? '' : `<section><h3>Protocols</h3><div class="pl-kinds">${Object.keys(KINDS).map((k) =>
+  const open = !!P.d, fold = (k) => !P.open || P.open.has(k);
+  const kinds = P.q ? '' : `<section class="pl-sec">${foldRow('blank', fold('blank'), '<b>Blank protocols</b>', '', 'top')}` + (!fold('blank') ? '' : `<div class="pl-kinds">${Object.keys(KINDS).map((k) =>
     `<button type="button" class="pl-lib" data-pl="protocol" data-kind="${k}" draggable="${open}"${open ? '' : ' disabled'} ` +
-    `title="${open ? `${KINDS[k]}. Drag onto a card, or pick a card and click.` : 'Open a design first'}"><b>${k}</b></button>`).join('')}</div></section>`;
+    `title="${open ? `${KINDS[k]}. Drag onto a card, or pick a card and click.` : 'Open a design first'}"><b>${k}</b></button>`).join('')}</div>`) + '</section>';
   const groups = byJob(findCards(P.cards, P.q)).map((g) => `<section><h3>${esc(g.job)}</h3>` + g.cards.map((c) =>
     `<button type="button" class="pl-lib" data-pl="add" data-id="${c.id}" draggable="${open}"${open ? '' : ' disabled'} ` +
     `title="${esc(open ? 'Add ' + pathOf(c) + ' to the design' : 'Open a design first')}">${names(c)}</button>`).join('') + '</section>').join('');
-  const none = !P.cards ? 'Reading the cards…' : P.cards.length ? 'No card holds all of those words.' : 'No cards yet. An agent adds the cards of a project you built.';
-  return kinds + (groups || `<p class="pl-none">${none}</p>`);
+  if (P.q && !groups && P.found) return '';   // the repositories answered it
+  const none = !P.cards ? 'Reading the cards…' : P.cards.length ? (P.repos ? 'No card, repository or tool holds all of those words.' : 'No card holds all of those words.') : 'No cards yet. An agent adds the cards of a project you built.';
+  const shown = !!P.q || fold('cards');
+  return kinds + `<section class="pl-sec">${foldRow('cards', shown, '<b>Cards</b>', P.cards && !P.q ? String(P.cards.length) : '', 'top')}${shown ? groups || `<p class="pl-none">${none}</p>` : ''}</section>`;
 }
 
 export function cardsHtml(P) {

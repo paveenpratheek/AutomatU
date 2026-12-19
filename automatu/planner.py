@@ -85,7 +85,7 @@ def _protocols(given: list[Protocol]) -> list[dict]:
         token = _short(p.token, "where a token is kept") if bearer else ""
         if looks_secret(token):
             raise ValueError("write where the bearer token is kept, such as AUTOMATU_TOKEN, never the token itself")
-        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "type": kind, "bearer": bearer, "token": token,
+        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "name": _short(p.name, "a server's name"), "type": kind, "bearer": bearer, "token": token,
                     "tools": [t for t in (_short(t, "a tool's name") for t in p.tools) if t]})
     if len({p["id"] for p in out}) != len(out):
         raise ValueError("two protocols on a card have the same id")
@@ -126,7 +126,7 @@ def cards(query: str = "") -> list[LibraryCard]:
 
 
 def _said(c: LibraryCard) -> str:
-    return " ".join([path_of(c), c.works_on, *c.takes, *c.gives, *c.finds, *(w for p in c.protocols for w in (p.kind, *p.tools))]).lower()
+    return " ".join([path_of(c), c.works_on, *c.takes, *c.gives, *c.finds, *(w for p in c.protocols for w in (p.kind, p.name, *p.tools))]).lower()
 
 
 # ------------------------------------------------------------- the designs
@@ -241,10 +241,10 @@ def matches(gives: list[str], takes: list[str]) -> bool | None:
 
 
 def protocol_said(p: Protocol) -> str:
-    """MCP, Streamable HTTP, bearer token kept in AUTOMATU_TOKEN, tools: ask, read"""
+    """MCP automatu, Streamable HTTP, bearer token kept in AUTOMATU_TOKEN, tools: ask, read"""
     token = (f"bearer token kept in {p.token}" if p.token else "bearer token, place not said") if p.bearer else ""
     tools = f"{'tools' if p.kind == 'MCP' else 'skills'}: {', '.join(p.tools)}" if p.tools else ""
-    return ", ".join(x for x in (p.kind, TYPES.get(p.type, ""), token, tools) if x)
+    return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), TYPES.get(p.type, ""), token, tools) if x)
 
 
 def for_agent(name: str = "") -> DesignAnswer:

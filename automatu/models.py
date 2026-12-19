@@ -782,6 +782,7 @@ class Protocol(BaseModel):
     """One protocol a card is joined through (t-9d737027b0)."""
     id: str = ""
     kind: Literal["MCP", "A2A"]
+    name: str = ""             # the server's or the agent's own name, when it came from a repository
     tools: list[str] = []      # an MCP server's tools, or an A2A agent's skills
     type: Literal["", "stdio", "sse", "http"] = ""   # of an MCP; http is Streamable HTTP
     bearer: bool = False       # whether it is authorized with a bearer token
@@ -877,3 +878,44 @@ class DesignAnswer(BaseModel):
     cards: list[DesignCard] = []
     lines: list[DesignLine] = []
     how_to_use: str = ""
+
+
+class RepoParam(BaseModel):
+    """One thing a tool takes."""
+    name: str
+    type: str = ""
+    needed: bool = False
+
+
+class RepoTool(BaseModel):
+    """An MCP tool or an A2A skill, as a repository's code declares it (t-44d9a62fb5)."""
+    name: str
+    does: str = ""
+    takes: list[RepoParam] = []
+    gives: str = ""            # what its code says it returns; empty when it does not say
+    file: str = ""             # empty when only the running server told of it
+    line: int = 0
+    maybe: bool = False        # added only under a condition, so it may not be offered
+    offered: bool | None = None   # whether the running server offers it; None until it is checked
+
+
+class RepoServer(BaseModel):
+    """An MCP server or an A2A agent found in a repository."""
+    kind: Literal["MCP", "A2A"]
+    name: str
+    file: str
+    types: list[str] = []      # stdio, http (Streamable HTTP) or sse
+    bearer: bool = False
+    tools: list[RepoTool] = []
+    unread: list[str] = []     # where a tool is added in a way that could not be read
+    works: bool | None = None  # None until it is checked
+    said: str = ""
+
+
+class RepoServers(BaseModel):
+    servers: list[RepoServer] = []
+
+
+class RepoCheck(BaseModel):
+    repo: str
+    file: str

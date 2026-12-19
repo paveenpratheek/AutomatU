@@ -24,7 +24,7 @@ from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
-                     DeskAgentSend, DeskAgentView, DesignMake, DesignRemove, DesignSave, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
+                     DeskAgentSend, DeskAgentView, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 _cloud_mcp = CloudMcpAsgi()
@@ -918,6 +918,37 @@ def planner_save(ask: DesignSave, request: Request) -> dict:
 @app.post("/api/planner/remove")
 def planner_remove(ask: DesignRemove, request: Request) -> dict:
     return _planner_act(request, "remove a design", lambda p: p.remove(ask.id))
+
+
+@app.get("/api/planner/repos")
+def planner_repos() -> dict:
+    """The repositories the Build Planner lists; each is read on its own (t-4701caf95e)."""
+    _local_only("read repositories")
+    from . import repotools
+    return {"repos": repotools.repos()}
+
+
+@app.get("/api/planner/repo", response_model=RepoServers)
+def planner_repo(repo: str) -> dict:
+    """What a repository's code offers over MCP and A2A. Runs nothing (t-44d9a62fb5)."""
+    _local_only("read repositories")
+    from . import repotools
+    try:
+        return {"servers": repotools.read(repo)}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/planner/repo/check", response_model=RepoServers)
+def planner_repo_check(ask: RepoCheck, request: Request) -> dict:
+    """Starts an MCP server the user set up in Claude and asks it for its tools (t-672a7d5a84)."""
+    _own_page(request, "check an MCP server")
+    _local_only("check an MCP server")
+    from . import repotools
+    try:
+        return {"servers": repotools.check(ask.repo, ask.file)}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
 
 
 # Remote Showcase MCP (cloud mode, pass-gated Streamable HTTP, t-1c7ca5ec95) MUST sit before StaticFiles("/").
