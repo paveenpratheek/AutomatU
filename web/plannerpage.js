@@ -4,7 +4,7 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, place, refOf,
+import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, place, refOf,
   requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 
@@ -75,7 +75,7 @@ export const planner = {
     if (!P.d) return;
     if (d.pl === 'bring') return P.sel ? carry(P.sel, d.kind, found(d)) : say('Pick a card first, or drag it onto one.', true);
     const library = () => P.cards.find((c) => c.id === +d.id);
-    if (d.pl === 'protocol') return P.sel ? carry(P.sel, d.kind) : say('Pick a card first, or drag the protocol onto one.', true);
+    if (d.pl === 'protocol') return P.sel ? carry(P.sel, d.kind, { role: d.role || '' }) : say('Pick a card first, or drag the protocol onto one.', true);
     if (d.pl === 'port') {
       if (P.dialog === 'card') { P.port = d.p; return draw(); }
       return pick(d.id, d.p);
@@ -90,7 +90,7 @@ export const planner = {
       return $('.pl-win [data-plf=method]').select();
     }
     if (d.pl === 'pick') return pick(d.id);
-    if (d.pl === 'line' || d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p));
+    if (d.pl === 'line' || d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q));
     if (d.pl === 'swap') P.port = null;
     if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
     if (d.pl === 'drop') { P.dialog = ''; return change(dropCard(P.d, P.sel), null); }
@@ -377,10 +377,19 @@ document.addEventListener('pointerup', (e) => {
   if (D.kind === 'space' && P.sel && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = null; return draw(); }
   if (D.kind === 'card' && P.moved) return later();
   if (D.kind !== 'line') return;
-  const over = document.elementFromPoint(e.clientX, e.clientY), to = over && over.closest('.pl-card');
-  if (to && to.dataset.cid !== D.a.id) return change(join(P.d, D.a.id, to.dataset.cid, D.p));
+  const { id, q } = endOf(e);
+  if (id && id !== D.a.id) return change(join(P.d, D.a.id, id, D.p, q));
   drawLines();
 });
+/* Where a line is let go: the point on a left side it is nearest, else the protocol's row or the card under it. */
+function endOf(e) {
+  const near = [...document.querySelectorAll('#plspace .pl-dot.in')].map((el) => { const r = el.getBoundingClientRect(); return { el, far: Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) }; })
+    .filter((x) => x.far < 14).sort((a, b) => a.far - b.far)[0];
+  if (near) return { id: near.el.dataset.in, q: near.el.dataset.p || '' };
+  const over = document.elementFromPoint(e.clientX, e.clientY), card = over && over.closest('.pl-card'), row = over && over.closest('.pl-row');
+  if (!card) return {};
+  return { id: card.dataset.cid, q: row ? endsAt(P.d.cards.find((c) => c.id === card.dataset.cid), row.querySelector('button').dataset.p) : '' };
+}
 document.addEventListener('pointercancel', () => { if (P.drag) { P.drag = null; if ($('#plspace')) drawSpace(); } });
 document.addEventListener('wheel', (e) => {
   const sp = within(e, '#plspace');
@@ -394,7 +403,8 @@ document.addEventListener('wheel', (e) => {
 const CARD = 'text/x-plan-card', KIND = 'text/x-plan-protocol';
 document.addEventListener('dragstart', (e) => {
   const l = within(e, '.pl-cards .pl-lib'), s = within(e, '.pl-fold.server');
-  if (l) e.dataTransfer.setData(l.dataset.kind ? KIND : CARD, l.dataset.kind || l.dataset.id);
+  if (l && l.dataset.kind) e.dataTransfer.setData(KIND, JSON.stringify({ kind: l.dataset.kind, role: l.dataset.role }));
+  else if (l) e.dataTransfer.setData(CARD, l.dataset.id);
   else if (s) e.dataTransfer.setData(KIND, JSON.stringify({ repo: s.dataset.repo, file: s.dataset.file, kind: s.dataset.kind }));
 });
 document.addEventListener('dragover', (e) => {
@@ -405,8 +415,8 @@ document.addEventListener('drop', (e) => {
   const kind = P.d && e.dataTransfer.getData(KIND), onto = kind && within(e, '.pl-card');
   if (onto) {
     e.preventDefault();
-    const from = kind[0] === '{' ? JSON.parse(kind) : null;
-    return carry(onto.dataset.cid, from ? from.kind : kind, from ? found(from) : undefined);
+    const from = JSON.parse(kind);
+    return carry(onto.dataset.cid, from.kind, from.repo ? found(from) : { role: from.role });
   }
   const card = P.d && within(e, '#plspace') && P.cards.find((c) => c.id === +e.dataTransfer.getData(CARD));
   if (!card) return;
@@ -447,14 +457,16 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const k = e.target.dataset && e.target.dataset.plf;
-  if (k === 'connect' && e.target.value) change(join(P.d, P.sel, e.target.value));
+  const [to, q] = k === 'connect' || (e.target.dataset && e.target.dataset.ptf === 'connect') ? e.target.value.split('|') : [];
+  if (k === 'connect' && to) change(join(P.d, P.sel, to, '', q));
   const o = e.target.dataset && e.target.dataset.ptf;
   if (!o || !P.sel || !P.port) return;
-  if (o === 'connect' && e.target.value) change(join(P.d, P.sel, e.target.value, P.port));
+  if (o === 'connect' && to) change(join(P.d, P.sel, to, P.port, q));
+  if (o === 'role') change(setProtocol(P.d, P.sel, P.port, { role: e.target.value }));
   if (o === 'type') change(setProtocol(P.d, P.sel, P.port, { type: e.target.value }));
   if (o === 'bearer') change(setProtocol(P.d, P.sel, P.port, { bearer: e.target.checked }));
   const f = $(`.pl-proto [data-ptf=${o}]`);
-  if (f && (o === 'type' || o === 'bearer')) f.focus();   // the panel was drawn again
+  if (f && (o === 'role' || o === 'type' || o === 'bearer')) f.focus();   // the panel was drawn again
 });
 
 document.addEventListener('submit', async (e) => {

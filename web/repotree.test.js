@@ -49,7 +49,7 @@ test('a checked server says which tools it offers, and only those come to a card
   assert.match(html, /<code>old<\/code><i>not offered now/);
   assert.match(html, /<code>new<\/code><i>not in the code/);
   assert.deepEqual(protocolFrom(on).tools, ['find', 'extra', 'new']);
-  assert.deepEqual(protocolFrom(MCP), { kind: 'MCP', name: 'lib', type: 'stdio', bearer: false, tools: ['find'] }, 'stdio carries no token, and a tool behind a setting waits for a check');
+  assert.deepEqual(protocolFrom(MCP), { kind: 'MCP', role: 'server', name: 'lib', type: 'stdio', bearer: false, tools: ['find'] }, 'stdio carries no token, and a tool behind a setting waits for a check');
 });
 
 test('an MCP from a repository arrives on a card with its name, type and tools', () => {

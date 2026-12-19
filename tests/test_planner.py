@@ -191,3 +191,24 @@ def test_the_agents_tools_answer_from_the_same_store(lib):
     from automatu import mcp_server
     r = asyncio.run(mcp_server.server.call_tool("cards", {"query": "structured"}))
     assert "Asker" in str(r)
+
+
+def test_an_mcp_has_a_role_and_a_line_ends_at_it(lib):
+    def card(i, name, role, **over):
+        return PlacedCard(id=i, job="System", method=name, protocols=[{"id": "p1", "kind": "MCP", "role": role, "type": "stdio", **over}])
+    cards = [card("a", "Agent", "client"), card("b", "AutomatU", "host"), card("c", "Desk", "server"), card("d", "Older", ""),
+             PlacedCard(id="e", job="System", method="Resume", protocols=[{"id": "p1", "kind": "A2A", "role": "host"}])]
+    wires = [PlanLine(a="a", b="b", p="p1", q="p1"), PlanLine(a="a", b="b", p="p1", q="p1"), PlanLine(a="b", b="c", p="p1", q="p1"), PlanLine(a="b", b="a", p="p1", q="p1"),
+             PlanLine(a="c", b="b", p="p1"), PlanLine(a="b", b="e", p="p1", q="p1"), PlanLine(a="d", b="b", p="p1", q="p1"), PlanLine(a="b", b="d", p="p1")]
+    d = planner.make("Roles")
+    d = planner.save(d["id"], d["rev"], "Roles", cards, wires)
+    assert d["lines"][0] == {"a": "a", "b": "b", "p": "p1", "q": "p1"} and len(d["lines"]) == 7, "kept once"
+    assert d["cards"][4]["protocols"][0]["role"] == "", "only an MCP has a role"
+    r = planner.for_agent("Roles")
+    assert [(ln.through, ln.into, ln.matches) for ln in r.lines] == [
+        ("MCP client", "MCP host", None), ("MCP host", "MCP server", None), ("MCP host", "MCP client", False), ("MCP server", "", False),
+        ("MCP host", "A2A", False), ("MCP", "MCP host", None), ("MCP host", "", None)]
+    assert "only calls" in r.lines[2].why and "only answers" in r.lines[3].why and "do not speak" in r.lines[4].why
+    assert r.cards[0].protocols == ["MCP, client: it only calls, stdio"] and "a host to what it reaches" in r.cards[1].protocols[0]
+    with pytest.raises(ValueError, match="ends at a protocol"):
+        planner.save(d["id"], d["rev"], "Roles", cards, [PlanLine(a="a", b="b", q="p2")])

@@ -782,6 +782,7 @@ class Protocol(BaseModel):
     """One protocol a card is joined through (t-9d737027b0)."""
     id: str = ""
     kind: Literal["MCP", "A2A"]
+    role: Literal["", "client", "host", "server"] = ""   # of an MCP (t-1fe58d8ce1); empty when nobody chose
     name: str = ""             # the server's or the agent's own name, when it came from a repository
     tools: list[str] = []      # an MCP server's tools, or an A2A agent's skills
     type: Literal["", "stdio", "sse", "http"] = ""   # of an MCP; http is Streamable HTTP
@@ -827,6 +828,7 @@ class PlanLine(BaseModel):
     a: str                     # the card that gives
     b: str                     # the card that takes
     p: str = ""                # the protocol of a it leaves by, when it leaves by one
+    q: str = ""                # the protocol of b it ends at, when it ends at one (t-70852f365b)
 
 
 class DesignMake(BaseModel):
@@ -865,7 +867,8 @@ class DesignCard(BaseModel):
 class DesignLine(BaseModel):
     source: str
     target: str
-    through: str = ""          # MCP or A2A, when the two are joined over one
+    through: str = ""          # the protocol it leaves by, such as "MCP client"
+    into: str = ""             # the protocol it ends at, such as "MCP host"
     matches: bool | None = None
     why: str = ""
 

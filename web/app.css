@@ -1072,8 +1072,10 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-row b, .pl-open b { flex: none; font-size: 12px; font-weight: 500; color: var(--ink); }
 .pl-row span:not(.pl-dot), .pl-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--ink-3); }
 .pl-row .pl-dot { top: 15px; right: -7px; }
+.pl-row .pl-dot.in { right: auto; left: -7px; }
 .pl-kinds { display: flex; gap: 6px; margin-bottom: 4px; }
-.pl-kinds .pl-lib { align-items: center; margin: 0; }
+.pl-sec .pl-kinds { display: grid; grid-template-columns: 1fr 1fr; }
+.pl-kinds .pl-lib { align-items: center; margin: 0; padding: 8px 6px; }
 .pl-kinds .kbtn { min-height: 34px; }
 .pl-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; margin-bottom: 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; text-align: left; cursor: pointer; }
 .pl-open:hover, .pl-open[aria-pressed=true] { background: var(--paper-2); }

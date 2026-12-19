@@ -7,7 +7,9 @@
  * same job and keeps its place and its lines, and a line whose ends do not
  * match is marked, never refused (t-cb5d066e79). Under its name a card lists
  * the protocols it is joined through, MCP and A2A, and a line can leave one of
- * them (t-9d737027b0).
+ * them (t-9d737027b0) and end at one (t-70852f365b). An MCP is a client, which
+ * has one point and only calls, a server, or a host, with a point on both sides
+ * (t-1fe58d8ce1).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { foldRow } from './repotree.js';
@@ -24,8 +26,27 @@ const said = (c) => [pathOf(c), c.works_on, ...(c.takes || []), ...(c.gives || [
 /* ------------------------------------------------------------ protocols */
 
 const KINDS = { MCP: 'Tools an agent calls', A2A: 'One agent asks another' };
+const ROLES = {
+  client: { name: 'Client', says: 'It only calls. It has one point, on the right.' },
+  host: { name: 'Host', says: 'Agents connect to it, and it connects on to others. It has a point on both sides.' },
+  server: { name: 'Server', says: 'It only answers. It has one point, on the left.' },
+};
+const BLANK = [...Object.keys(ROLES).map((role) => ({ kind: 'MCP', role, says: ROLES[role].says })), { kind: 'A2A', role: '', says: KINDS.A2A + '.' }];
+const label = (p) => [p.kind, p.role].filter(Boolean).join(' ');
+/* Whether a line can leave it, and end at it. One with no role chosen does both (t-c4c3e1ed14). */
+const sends = (p) => p.role !== 'server', answers = (p) => p.role !== 'client';
 const TYPES = { stdio: 'stdio', sse: 'SSE', http: 'Streamable HTTP' };
 const protocols = (c) => c.protocols || [];
+/* Why a line over protocols cannot work, or nothing; planner.py judges the same way (t-4060fbece0). */
+export function against(a, b, l) {
+  const out = protocolOf(a, l.p), into = protocolOf(b, l.q);
+  if (out && !sends(out)) return `${a.method}'s MCP is a server and only answers. Make it a host to connect on.`;
+  if (into && !answers(into)) return `${b.method}'s MCP is a client and only calls, so nothing connects to it.`;
+  if (out && into && out.kind !== into.kind) return 'MCP and A2A do not speak to each other.';
+  return '';
+}
+/* What a line let go over a card's protocol ends at: that protocol, unless nothing can connect to it. */
+export const endsAt = (c, p) => { const x = protocolOf(c, p); return x && answers(x) ? x.id : ''; };
 export const heightOf = (c) => H + ROW * protocols(c).length;
 const protocolOf = (c, p) => (p ? protocols(c).find((x) => x.id === p) : undefined);
 
@@ -42,7 +63,7 @@ export function addProtocol(d, id, kind, over) {
   const c = d.cards.find((x) => x.id === id);
   let n = 1;
   while (protocols(c).some((p) => p.id === 'p' + n)) n++;
-  const p = { id: 'p' + n, kind, name: '', tools: [], type: kind === 'MCP' ? 'stdio' : '', bearer: false, token: '' };
+  const p = { id: 'p' + n, kind, role: '', name: '', tools: [], type: kind === 'MCP' ? 'stdio' : '', bearer: false, token: '' };
   const next = setCard(d, id, { protocols: protocols(c).concat(p) });
   return { d: makeRoom(over ? setProtocol(next, id, p.id, over) : next, id), p: p.id };
 }
@@ -55,7 +76,7 @@ export function setProtocol(d, id, p, over) {
 }
 export function dropProtocol(d, id, p) {
   const kept = setCard(d, id, { protocols: protocols(d.cards.find((c) => c.id === id)).filter((x) => x.id !== p) });
-  return { ...kept, lines: kept.lines.filter((l) => l.a !== id || l.p !== p) };
+  return { ...kept, lines: kept.lines.filter((l) => !(l.a === id && l.p === p) && !(l.b === id && l.q === p)) };
 }
 /* A card that grew moves down those it would now cover. */
 export function makeRoom(d, id) {
@@ -115,20 +136,21 @@ export function place(d, card, at) {
   const spot = at || freeSpot(d.cards, heightOf(card || {})), id = newId(d.cards);
   return { d: { ...d, cards: d.cards.concat(card ? copyOf(card, id, spot) : ownCard(id, spot)) }, id };
 }
-/* The card swapped in keeps the lines. One that left by a protocol leaves by the new card's own of that kind, or else by the card itself. */
+/* The card swapped in keeps the lines. One at a protocol moves to the new card's own of that kind, or else to the card itself. */
 export function swapCard(d, id, card) {
   const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? copyOf(card, id, c) : c)), lines: [] };
-  const by = (l) => { const old = l.a === id && protocolOf(was, l.p), p = old ? protocols(card).find((x) => x.kind === old.kind) : null; return old ? (p ? p.id : '') : l.p; };
-  return makeRoom(d.lines.reduce((x, l) => join(x, l.a, l.b, by(l)), next), id);
+  const its = (here, p) => { const old = here && protocolOf(was, p), now = old && protocols(card).find((x) => x.kind === old.kind); return old ? (now ? now.id : '') : p; };
+  return makeRoom(d.lines.reduce((x, l) => join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q)), next), id);
 }
 export const dropCard = (d, id) => ({ ...d, cards: d.cards.filter((c) => c.id !== id), lines: d.lines.filter((l) => l.a !== id && l.b !== id) });
 export const setCard = (d, id, over) => ({ ...d, cards: d.cards.map((c) => (c.id === id ? { ...c, ...over } : c)) });
-const same = (l, a, b, p) => l.a === a && l.b === b && (l.p || '') === (p || '');
-export function join(d, a, b, p = '') {
-  if (a === b || d.lines.some((l) => same(l, a, b, p))) return d;
-  return { ...d, lines: d.lines.concat(p ? { a, b, p } : { a, b }) };
+const same = (l, a, b, p, q) => l.a === a && l.b === b && (l.p || '') === (p || '') && (l.q || '') === (q || '');
+/* p is the protocol of a it leaves by, q the one of b it ends at. */
+export function join(d, a, b, p = '', q = '') {
+  if (a === b || d.lines.some((l) => same(l, a, b, p, q))) return d;
+  return { ...d, lines: d.lines.concat({ a, b, ...(p && { p }), ...(q && { q }) }) };
 }
-export const cut = (d, a, b, p = '') => ({ ...d, lines: d.lines.filter((l) => !same(l, a, b, p)) });
+export const cut = (d, a, b, p = '', q = '') => ({ ...d, lines: d.lines.filter((l) => !same(l, a, b, p, q)) });
 
 /* The other library cards that do the same job. */
 export const swaps = (cards, c) => (cards || []).filter((x) => x.job.toLowerCase() === c.job.trim().toLowerCase() && x.id !== c.card);
@@ -139,8 +161,10 @@ export const words = (s) => String(s || '').split(',').map((x) => x.trim()).filt
 /* A line leaves the right side for a card further right. To a card under or
    over it, it leaves the bottom or top instead, or it would loop behind both.
    It ends short of the dot it reaches, so its arrow shows. A line that leaves a
-   protocol always leaves the right side, where the protocol's dot is. */
-export function linePath(a, b, p) {
+   protocol always leaves the right side, where the protocol's dot is, and one
+   that ends at a protocol always reaches the left. */
+export function linePath(a, b, p, q) {
+  if (protocolOf(b, q)) { const s = exit(a, p), e = enter(b, q); return reach(s, e.x, e.y, e.x - s.x < 24 ? 72 : 24); }
   const across = b.x - (a.x + W), down = b.y - (a.y + heightOf(a)), up = a.y - (b.y + heightOf(b));
   if (protocolOf(a, p)) {
     if (across >= 24) return reach(exit(a, p), b.x - 8, b.y + H / 2);
@@ -156,9 +180,10 @@ export function linePath(a, b, p) {
   return reach(exit(a), b.x - 8, b.y + H / 2);
 }
 /* Where a line leaves: the middle of the card's face, or of the protocol's row. */
-const exit = (a, p) => ({ x: a.x + W, y: a.y + (protocolOf(a, p) ? H + ROW * (protocols(a).findIndex((x) => x.id === p) + 0.5) : H / 2) });
-function reach({ x: x1, y: y1 }, x2, y2) {
-  const k = Math.max(24, Math.min(160, Math.abs(x2 - x1) / 2));
+const level = (c, p) => c.y + (protocolOf(c, p) ? H + ROW * (protocols(c).findIndex((x) => x.id === p) + 0.5) : H / 2);
+const exit = (a, p) => ({ x: a.x + W, y: level(a, p) }), enter = (b, q) => ({ x: b.x - 8, y: level(b, q) });
+function reach({ x: x1, y: y1 }, x2, y2, least = 24) {
+  const k = Math.max(least, Math.min(160, Math.abs(x2 - x1) / 2));
   return `M${x1} ${y1} C${x1 + k} ${y1} ${x2 - k} ${y2} ${x2} ${y2}`;
 }
 const ARROWS = ['pl-arr', 'pl-arr-bad'].map((id) =>
@@ -196,9 +221,9 @@ export function protocolSaid(p) {
 /* Blank protocols, and the cards by job, each folding under its name. */
 export function libraryHtml(P) {
   const open = !!P.d, fold = (k) => !P.open || P.open.has(k);
-  const kinds = P.q ? '' : `<section class="pl-sec">${foldRow('blank', fold('blank'), '<b>Blank protocols</b>', '', 'top')}` + (!fold('blank') ? '' : `<div class="pl-kinds">${Object.keys(KINDS).map((k) =>
-    `<button type="button" class="pl-lib" data-pl="protocol" data-kind="${k}" draggable="${open}"${open ? '' : ' disabled'} ` +
-    `title="${open ? `${KINDS[k]}. Drag onto a card, or pick a card and click.` : 'Open a design first'}"><b>${k}</b></button>`).join('')}</div>`) + '</section>';
+  const kinds = P.q ? '' : `<section class="pl-sec">${foldRow('blank', fold('blank'), '<b>Blank protocols</b>', '', 'top')}` + (!fold('blank') ? '' : `<div class="pl-kinds">${BLANK.map((x) =>
+    `<button type="button" class="pl-lib" data-pl="protocol" data-kind="${x.kind}" data-role="${x.role}" draggable="${open}"${open ? '' : ' disabled'} ` +
+    `title="${open ? `${x.says} Drag onto a card, or pick a card and click.` : 'Open a design first'}"><b>${label(x)}</b></button>`).join('')}</div>`) + '</section>';
   const groups = byJob(findCards(P.cards, P.q)).map((g) => `<section><h3>${esc(g.job)}</h3>` + g.cards.map((c) =>
     `<button type="button" class="pl-lib" data-pl="add" data-id="${c.id}" draggable="${open}"${open ? '' : ' disabled'} ` +
     `title="${esc(open ? 'Add ' + pathOf(c) + ' to the design' : 'Open a design first')}">${names(c)}</button>`).join('') + '</section>').join('');
@@ -212,41 +237,54 @@ export function cardsHtml(P) {
   return P.d.cards.map((c) =>
     `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
     `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open.">${names(c)}</button>` +
-    `<span class="pl-dot in" aria-hidden="true"></span>` +
+    `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
-    protocols(c).map((p) => `<div class="pl-row"><button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
-      `title="${esc([p.kind, protocolSaid(p), p.tools.join(', ')].filter(Boolean).join(' · '))}"><b>${p.kind}</b><span>${esc(protocolSaid(p))}</span></button>` +
-      `<span class="pl-dot out" data-out="${c.id}" data-p="${esc(p.id)}" aria-hidden="true" title="Drag to a card it reaches through ${p.kind}"></span></div>`).join('') +
+    protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
+      `title="${esc([label(p), protocolSaid(p), p.tools.join(', ')].filter(Boolean).join(' · '))}"><b>${label(p)}</b><span>${esc(protocolSaid(p))}</span></button>` +
+      (sends(p) ? `<span class="pl-dot out" data-out="${c.id}" data-p="${esc(p.id)}" aria-hidden="true" title="Drag to a card it reaches through ${p.kind}, or to that card's ${p.kind}"></span>` : '') + '</div>').join('') +
     '</div>').join('');
 }
 
+/* How a line goes, in words, and whether its ends suit each other. Over a protocol only the roles are judged (t-da7ff76f72). */
+function judge(a, b, l) {
+  const out = protocolOf(a, l.p), into = protocolOf(b, l.q);
+  const over = [out && `through ${label(out)}`, into && `into its ${label(into)}`].filter(Boolean).join(' ');
+  const why = over ? against(a, b, l) : matches(a, b) === false ? `gives ${a.gives.join(', ')}, takes ${b.takes.join(', ')}` : '';
+  return { over, why, bad: !!why };
+}
 /* Every line, marked when its ends do not match, and the one being drawn. */
 export function linesHtml(d, drag) {
   const by = new Map(d.cards.map((c) => [c.id, c]));
   const drawn = d.lines.map((l) => {
-    const a = by.get(l.a), b = by.get(l.b), over = protocolOf(a, l.p), bad = !over && matches(a, b) === false, p = linePath(a, b, l.p);
-    const why = `${a.method} to ${b.method}` + (over ? ` through ${over.kind}` : '') + (bad ? `: gives ${a.gives.join(', ')}, takes ${b.takes.join(', ')}` : '');
-    return `<g class="pl-line${bad ? ' bad' : ''}"><path d="${p}" marker-end="url(#pl-arr${bad ? '-bad' : ''})"/><path class="hit" d="${p}" data-pl="line" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}">` +
-      `<title>${esc(why)}. Click to remove.</title></path></g>`;
+    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), p = linePath(a, b, l.p, l.q);
+    const why = `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : '');
+    return `<g class="pl-line${bad ? ' bad' : ''}"><path d="${p}" marker-end="url(#pl-arr${bad ? '-bad' : ''})"/><path class="hit" d="${p}" data-pl="line" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
+      `<title>${esc(why.replace(/\.$/, ''))}. Click to remove.</title></path></g>`;
   }).join('');
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" d="${reach(exit(drag.a, drag.p), drag.x, drag.y)}"/>` : '');
 }
 
-export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length ? (P.sel && P.dialog !== 'card' ? '<p class="pl-tip">Double-click the card to open it.</p>' : '') :
+const tip = (P) => {
+  const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
+  return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it.';
+};
+export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length ? (P.sel && P.dialog !== 'card' ? `<p class="pl-tip">${tip(P)}</p>` : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
-/* One protocol's options: the MCP's type, its tools, and where its token is kept. */
+/* One protocol's options: the MCP's role and type, its tools, and where its token is kept. */
 function protocolHtml(c, p, free) {
+  const role = p.kind !== 'MCP' ? '' : `<label>Role<select data-ptf="role" aria-describedby="plrole">${p.role ? '' : '<option value="" selected>Not chosen</option>'}${Object.entries(ROLES).map(([k, v]) =>
+    `<option value="${k}"${p.role === k ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>` +
+    `<p class="pl-none" id="plrole">${p.role ? ROLES[p.role].says : 'Client only calls, server only answers, host does both.'}</p>`;
   const type = p.kind !== 'MCP' ? '' : `<label>Type<select data-ptf="type">${Object.entries(TYPES).map(([k, v]) =>
     `<option value="${k}"${p.type === k ? ' selected' : ''}>${v}${k === 'sse' ? ' (older)' : ''}</option>`).join('')}</select></label>`;
   const token = p.type === 'stdio' ? '<p class="pl-none">It runs on your PC, so it needs no bearer token.</p>'
     : `<label class="pl-check"><input type="checkbox" data-ptf="bearer"${p.bearer ? ' checked' : ''}>Needs a bearer token</label>` +
       (p.bearer ? `<label>Token is kept in<input data-ptf="token" value="${esc(p.token)}" maxlength="120" autocomplete="off" placeholder="AUTOMATU_TOKEN" aria-describedby="pltoken"></label>` +
         '<p class="pl-none" id="pltoken">Write its name or place, never the token. Agents can read this.</p>' : '');
-  return `<div class="pl-form pl-proto">${type}<label>${p.kind === 'MCP' ? 'Tools' : 'Skills'}<textarea data-ptf="tools" rows="3" maxlength="6000" ` +
+  return `<div class="pl-form pl-proto">${role}${type}<label>${p.role === 'client' ? 'Tools it calls' : p.kind === 'MCP' ? 'Tools' : 'Skills'}<textarea data-ptf="tools" rows="3" maxlength="6000" ` +
     `placeholder="${p.kind === 'MCP' ? 'ask, read' : 'write a resume'}">${esc(p.tools.join(', '))}</textarea></label>${token}` +
-    (free.length ? `<label>Connect through ${p.kind} to<select data-ptf="connect"><option value="">Pick a card</option>` +
-      `${free.map((x) => `<option value="${x.id}">${esc(x.method)}</option>`).join('')}</select></label>` : '') +
+    (sends(p) && free.length ? `<label>Connect through ${p.kind} to<select data-ptf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
     `<button type="button" class="kbtn quiet" data-pl="unprotocol" data-p="${esc(p.id)}">Remove ${p.kind}</button></div>`;
 }
 
@@ -264,11 +302,17 @@ export function windowHtml(P) {
     `<div class="pl-wb ${on}" id="plbody" role="tabpanel" aria-labelledby="plr-${on}">${on === 'info' ? infoHtml(P, c) : protocolsHtml(P, c)}</div>`;
 }
 const linesOf = (P, c) => ({ from: P.d.lines.filter((l) => l.b === c.id), to: P.d.lines.filter((l) => l.a === c.id) });
-const freeBy = (P, c, p) => P.d.cards.filter((x) => x.id !== c.id && !P.d.lines.some((l) => l.a === c.id && l.b === x.id && (l.p || '') === p));
+/* What a new line from here can end at: every other card, and each protocol of it that answers and speaks the same. */
+function freeBy(P, c, p) {
+  const out = protocolOf(c, p);
+  return P.d.cards.filter((x) => x.id !== c.id).flatMap((x) => [{ c: x, q: '' }, ...protocols(x).filter((y) => answers(y) && (!out || y.kind === out.kind)).map((y) => ({ c: x, q: y.id, y }))])
+    .filter((t) => !P.d.lines.some((l) => same(l, c.id, t.c.id, p, t.q)));
+}
+const targets = (free) => free.map((t) => `<option value="${esc(`${t.c.id}|${t.q}`)}">${esc(t.c.method)}${t.y ? `, its ${esc([label(t.y), t.y.name].filter(Boolean).join(' '))}` : ''}</option>`).join('');
 
 function protocolsHtml(P, c) {
   const all = protocols(c), p = protocolOf(c, P.port) || all[0];
-  const list = all.map((x) => `<button type="button" class="pl-open" data-pl="port" data-id="${c.id}" data-p="${esc(x.id)}" aria-pressed="${x === p}"><b>${x.kind}</b><span>${esc(protocolSaid(x))}</span></button>`).join('');
+  const list = all.map((x) => `<button type="button" class="pl-open" data-pl="port" data-id="${c.id}" data-p="${esc(x.id)}" aria-pressed="${x === p}"><b>${label(x)}</b><span>${esc(protocolSaid(x))}</span></button>`).join('');
   const add = Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" title="${KINDS[k]}">Add ${k}</button>`).join('');
   return `<div class="pl-plist">${list}<div class="pl-kinds">${add}</div></div>` +
     (p ? protocolHtml(c, p, freeBy(P, c, p.id)) : '<p class="pl-none">This card has no protocol yet. Add MCP or A2A to say how other systems reach it.</p>');
@@ -278,9 +322,8 @@ function infoHtml(P, c) {
   const other = (id) => P.d.cards.find((x) => x.id === id);
   const field = (k, label, v, hint = '') =>
     `<label>${label}<input data-plf="${k}" value="${esc(v)}" maxlength="120" autocomplete="off"${hint ? ` placeholder="${hint}"` : ''}></label>`;
-  const over = (l) => protocolOf(other(l.a), l.p);
-  const wire = (l, way, x) => `<li><i>${way}</i><span>${esc(x.method)}</span>${over(l) ? `<i>through ${over(l).kind}</i>` : matches(other(l.a), other(l.b)) === false ? '<em>does not match</em>' : ''}` +
-    `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc(other(l.b).method)}">Remove</button></li>`;
+  const wire = (l, way, x) => { const { over, bad, why } = judge(other(l.a), other(l.b), l); return `<li><i>${way}</i><span>${esc(x.method)}</span>${over ? `<i>${over}</i>` : ''}${bad ? `<em>${over ? esc(why) : 'does not match'}</em>` : ''}` +
+    `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc(other(l.b).method)}">Remove</button></li>`; };
   const { from, to } = linesOf(P, c), free = freeBy(P, c, ''), alt = swaps(P.cards, c);
   return `<div class="pl-form">${field('method', 'Method', c.method)}${field('job', 'Job', c.job)}${field('tools', 'Tools', c.tools)}` +
     `${field('works_on', 'Works on', c.works_on, 'documents')}${field('takes', 'Takes', (c.takes || []).join(', '), 'question, passages')}` +
@@ -288,8 +331,7 @@ function infoHtml(P, c) {
     '<h3>Connections</h3>' + (from.length + to.length
       ? `<ul class="pl-wires">${from.map((l) => wire(l, 'from', other(l.a))).join('')}${to.map((l) => wire(l, 'to', other(l.b))).join('')}</ul>`
       : '<p class="pl-none">Not connected yet.</p>') +
-    (free.length ? `<label class="pl-sel">Connect to<select data-plf="connect"><option value="">Pick a card</option>` +
-      `${free.map((x) => `<option value="${x.id}">${esc(x.method)}</option>`).join('')}</select></label>` : '') +
+    (free.length ? `<label class="pl-sel">Connect to<select data-plf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
     (alt.length ? `<h3>Swap for</h3><div class="pl-swaps">${alt.map((x) => `<button type="button" class="pl-lib" data-pl="swap" data-id="${x.id}">${names(x)}</button>`).join('')}</div>` : '') +
     ((c.boxes || []).length ? `<h3>Built in</h3><div class="pl-boxes">${c.boxes.map((r) =>
       `<button type="button" data-pl="box" data-ref="${esc(r)}" title="Open it on the map">${esc((refOf(r) || { box: r }).box)}</button>`).join('')}</div>` : '') +

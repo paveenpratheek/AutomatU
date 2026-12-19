@@ -1,7 +1,7 @@
 /* The Build Planner's cards, designs and drawing, with no page (box 45). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, ROW, W, addProtocol, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
+import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
   linesHtml, looksSecret, matches, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
@@ -166,4 +166,61 @@ test('small readers', () => {
   assert.deepEqual(refOf('h:Work Desks/tm-1/K1. The index / more'), { canvas: 'Work Desks', totem: 'tm-1', box: 'K1. The index / more' });
   assert.equal(refOf('nothing'), null);
   assert.match(requestText('My RAG'), /design tool \(name: "My RAG"\).*Change nothing/);
+});
+
+/* An agent that calls, AutomatU as host in the middle, and Knowledge Desk that answers. */
+function chain() {
+  let d = empty(), id = [];
+  for (const role of ['client', 'host', 'server']) { const r = place(d, null); d = addProtocol(setCard(r.d, r.id, { method: role }), r.id, 'MCP', { role }).d; id.push(r.id); }
+  d = { ...d, cards: d.cards.map((c, i) => ({ ...c, x: i * 400, y: 0 })) };
+  return { d: join(join(d, id[0], id[1], 'p1', 'p1'), id[1], id[2], 'p1', 'p1'), id };
+}
+
+test('a client has one point, a server one on the other side, a host both', () => {
+  const { d } = chain(), rows = cardsHtml({ d, sel: null }).split('class="pl-row"').slice(1);
+  assert.deepEqual(rows.map((r) => [/pl-dot in"[^>]*data-p="p1"/.test(r), /pl-dot out"[^>]*data-p="p1"/.test(r)]), [[false, true], [true, true], [true, false]]);
+  assert.match(rows[1], /<b>MCP host<\/b>/);
+  const old = addProtocol(two().d, 'c1', 'MCP').d, row = cardsHtml({ d: old, sel: null }).split('class="pl-row"')[1];
+  assert.ok(/pl-dot in"/.test(row) && /pl-dot out"/.test(row) && /<b>MCP<\/b>/.test(row), 'one with no role keeps both');
+});
+
+test('a line ends at a protocol, and goes with it', () => {
+  const { d, id } = chain(), [a, b, c] = d.cards;
+  assert.deepEqual(d.lines[0], { a: id[0], b: id[1], p: 'p1', q: 'p1' });
+  assert.match(linePath(a, b, 'p1', 'p1'), new RegExp(`^M${W} ${H + ROW / 2} .* ${400 - 8} ${H + ROW / 2}$`));
+  assert.match(linePath(b, { ...a, protocols: c.protocols }, 'p1', 'p1'), new RegExp(` -8 ${H + ROW / 2}$`), 'the left side, though the card is behind');
+  assert.equal(join(d, id[0], id[1], 'p1').lines.length, 3, 'one to the card itself is another line');
+  assert.equal(cut(d, id[0], id[1], 'p1').lines.length, 2);
+  assert.equal(cut(d, id[0], id[1], 'p1', 'p1').lines.length, 1);
+  assert.deepEqual(dropProtocol(d, id[1], 'p1').lines, [], 'it takes the lines on both sides');
+  const lib = { ...HYBRID, protocols: [{ id: 'p9', kind: 'MCP', role: 'host', tools: [] }] };
+  assert.deepEqual(swapCard(d, id[1], lib).lines, [{ a: id[0], b: id[1], p: 'p1', q: 'p9' }, { a: id[1], b: id[2], p: 'p9', q: 'p1' }]);
+  assert.deepEqual(swapCard(d, id[1], HYBRID).lines, [{ a: id[0], b: id[1], p: 'p1' }, { a: id[1], b: id[2], q: 'p1' }]);
+  assert.deepEqual([endsAt(b, 'p1'), endsAt(a, 'p1'), endsAt(b, 'p7')], ['p1', '', ''], 'nothing ends at a client');
+});
+
+test('a line against a role stays and is marked with why', () => {
+  const { d, id } = chain(), [a, b, c] = d.cards;
+  assert.doesNotMatch(linesHtml(d), /pl-line bad/);
+  assert.match(against(c, b, { p: 'p1', q: 'p1' }), /server and only answers/);
+  assert.match(against(b, a, { p: 'p1', q: 'p1' }), /client and only calls/);
+  assert.match(against(a, { ...b, protocols: [{ id: 'p1', kind: 'A2A', tools: [] }] }, { p: 'p1', q: 'p1' }), /do not speak/);
+  const flipped = setProtocol(d, id[1], 'p1', { role: 'server' });
+  assert.equal(flipped.lines.length, 2, 'changing a role removes no line');
+  assert.match(linesHtml(flipped), /pl-line bad.*Make it a host/s);
+  assert.match(windowHtml({ d: flipped, sel: id[1], ribbon: 'info', cards: [] }), /<i>through MCP server into its MCP server<\/i><em>host&#39;s MCP is a server/);
+  assert.match(spaceHint({ d: flipped, sel: id[1], port: 'p1' }), /make it a host/);
+});
+
+test('the window gives an MCP its role first, and offers only ends that answer', () => {
+  const { d, id } = chain(), open = (d, i) => windowHtml({ d, sel: id[i], port: 'p1', cards: [] });
+  assert.match(open(d, 1), /Role<select data-ptf="role"[^>]*><option value="client">Client<\/option><option value="host" selected>Host/);
+  const free = open({ ...d, lines: [] }, 1);
+  assert.match(free, /value="c3\|p1">server, its MCP server</);
+  assert.doesNotMatch(free, /value="c1\|p1"/, 'the agent is only a client');
+  assert.match(free, /value="c1\|"/, 'its card can still be joined');
+  assert.doesNotMatch(open({ ...d, lines: [] }, 2), /Connect through/, 'a server connects to nothing');
+  assert.match(open(setProtocol(d, id[0], 'p1', { role: '' }), 0), /Not chosen/);
+  assert.match(open(d, 0), /Tools it calls/);
+  assert.match(libraryHtml({ d, cards: LIB, q: '' }), /data-kind="MCP" data-role="host"[^>]*><b>MCP host/);
 });

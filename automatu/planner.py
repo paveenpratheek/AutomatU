@@ -14,6 +14,11 @@ design ever writes a library card (t-9b763d34c1).
 A card can carry the protocols it is joined through, MCP and A2A, each with its
 options, and a line can leave one of them for another card (t-9d737027b0). Where
 a bearer token is kept is written there, never the token (t-15abc68b56).
+
+An MCP says what it is on its card: a client, which only calls; a server, which
+only answers; or a host, which agents connect to and which connects on to others
+(t-1fe58d8ce1). A line can end at a protocol too (t-70852f365b), and one that
+goes against a role is marked, never refused (t-4060fbece0).
 """
 from __future__ import annotations
 
@@ -28,6 +33,8 @@ from .store import db
 
 MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS = 200, 600, 120, 8, 200
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
+ROLES = {"client": "it only calls", "server": "it only answers",
+         "host": "agents connect to it and it connects on - in MCP's terms a server to them and a host to what it reaches"}   # t-02da4bc986
 TYPES = {"stdio": "stdio", "sse": "SSE", "http": "Streamable HTTP"}
 
 
@@ -85,7 +92,7 @@ def _protocols(given: list[Protocol]) -> list[dict]:
         token = _short(p.token, "where a token is kept") if bearer else ""
         if looks_secret(token):
             raise ValueError("write where the bearer token is kept, such as AUTOMATU_TOKEN, never the token itself")
-        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "name": _short(p.name, "a server's name"), "type": kind, "bearer": bearer, "token": token,
+        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "role": p.role if p.kind == "MCP" else "", "name": _short(p.name, "a server's name"), "type": kind, "bearer": bearer, "token": token,
                     "tools": [t for t in (_short(t, "a tool's name") for t in p.tools) if t]})
     if len({p["id"] for p in out}) != len(out):
         raise ValueError("two protocols on a card have the same id")
@@ -186,9 +193,11 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                 raise ValueError("a line joins two cards of the design")
             if ln.p and (ln.a, ln.p) not in carried:
                 raise ValueError("a line leaves a protocol its card does not carry")
-            if ln.a != ln.b and (ln.a, ln.b, ln.p) not in seen:
-                seen.add((ln.a, ln.b, ln.p))
-                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {})})
+            if ln.q and (ln.b, ln.q) not in carried:
+                raise ValueError("a line ends at a protocol its card does not carry")
+            if ln.a != ln.b and (ln.a, ln.b, ln.p, ln.q) not in seen:
+                seen.add((ln.a, ln.b, ln.p, ln.q))
+                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {})})
         try:
             conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
                          (name, json.dumps(out), json.dumps(wires), design_id))
@@ -230,7 +239,7 @@ HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, c
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
        "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -240,11 +249,27 @@ def matches(gives: list[str], takes: list[str]) -> bool | None:
     return bool({g.lower() for g in gives} & {t.lower() for t in takes})
 
 
+def against(out: Protocol | None, into: Protocol | None) -> str:
+    """Why a line over these protocols cannot work; empty when nothing speaks
+    against it. web/planner.js judges the same way (t-4060fbece0)."""
+    if out and out.role == "server":
+        return "it leaves an MCP server, which only answers; a host can connect on"
+    if into and into.role == "client":
+        return "it ends at an MCP client, which only calls; nothing connects to it"
+    if out and into and out.kind != into.kind:
+        return "MCP and A2A do not speak to each other"
+    return ""
+
+
+def _called(p: Protocol | None) -> str:
+    return f"{p.kind} {p.role}".strip() if p else ""
+
+
 def protocol_said(p: Protocol) -> str:
-    """MCP automatu, Streamable HTTP, bearer token kept in AUTOMATU_TOKEN, tools: ask, read"""
+    """MCP automatu, server: it only answers, Streamable HTTP, bearer token kept in AUTOMATU_TOKEN, tools: ask, read"""
     token = (f"bearer token kept in {p.token}" if p.token else "bearer token, place not said") if p.bearer else ""
     tools = f"{'tools' if p.kind == 'MCP' else 'skills'}: {', '.join(p.tools)}" if p.tools else ""
-    return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), TYPES.get(p.type, ""), token, tools) if x)
+    return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), f"{p.role}: {ROLES[p.role]}" if p.role else "", TYPES.get(p.type, ""), token, tools) if x)
 
 
 def for_agent(name: str = "") -> DesignAnswer:
@@ -262,9 +287,10 @@ def for_agent(name: str = "") -> DesignAnswer:
     lines = []
     for ln in d["lines"]:
         a, b = placed[ln["a"]], placed[ln["b"]]
-        through = next((p.kind for p in a.protocols if p.id == ln.get("p")), "")
-        if through:   # joined over a protocol: nothing to compare (t-da7ff76f72)
-            lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], through=through))
+        out, into = (next((p for p in c.protocols if p.id == ln.get(k)), None) for c, k in ((a, "p"), (b, "q")))
+        if out or into:   # joined over a protocol: what they give and take is not compared (t-da7ff76f72)
+            why = against(out, into)
+            lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], through=_called(out), into=_called(into), matches=False if why else None, why=why))
             continue
         ok = matches(a.gives, b.takes)
         lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], matches=ok,

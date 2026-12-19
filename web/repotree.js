@@ -37,11 +37,12 @@ export function findTools(repos, read, q) {
 }
 const serversOf = (read, r) => { const x = (read || {})[r.repo]; return x && x.servers; };
 
-/* What an MCP or A2A found in a repository brings to a card: its type and the
+/* What an MCP or A2A found in a repository brings to a card: an MCP is a server
+   there, as that is what its code was seen to be (t-2edd60a447), with its type and the
    tools it offers. One its code adds only under a setting comes along once the server was seen to offer it. */
 export function protocolFrom(s) {
   const type = s.kind === 'MCP' ? s.types[0] || 'stdio' : '';
-  return { kind: s.kind, name: s.name, type, bearer: !!s.bearer && type !== 'stdio', tools: s.tools.filter((t) => t.offered === true || (t.offered !== false && !t.maybe)).map((t) => t.name) };
+  return { kind: s.kind, role: s.kind === 'MCP' ? 'server' : '', name: s.name, type, bearer: !!s.bearer && type !== 'stdio', tools: s.tools.filter((t) => t.offered === true || (t.offered !== false && !t.maybe)).map((t) => t.name) };
 }
 
 export function reposHtml(P) {
