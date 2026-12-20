@@ -1120,25 +1120,21 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-flow > span { flex: 1 1 auto; }
 .pl-flow > i { flex: none; font-style: normal; font-weight: 400; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .pl-legend h2 ~ h2 { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
-.pl-end { position: absolute; box-sizing: border-box; border: 2px solid var(--ink); border-radius: 22px 22px 8px 8px; background: #FFFFFF; box-shadow: inset 0 0 0 3px #FFFFFF, inset 0 0 0 4px #CFCDC6; }
-.pl-end.on { box-shadow: inset 0 0 0 3px #FFFFFF, inset 0 0 0 4px #CFCDC6, 0 0 0 3px var(--hot); }
+.pl-end { position: absolute; box-sizing: border-box; border: 14px solid #757170; border-radius: 22px; background: #B4C7E7; pointer-events: auto; cursor: grab; }
+.pl-space.locked .pl-end { cursor: pointer; }
+.pl-end.on { outline: 3px solid var(--hot); outline-offset: 2px; }
 .pl-end.off { opacity: 0.16; }
-.pl-ehead { display: flex; align-items: center; height: 38px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); }
-.pl-ename { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0; overflow: hidden; border: 0; background: transparent; color: var(--ink); font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: grab; user-select: none; }
-.pl-space.locked .pl-ename { cursor: pointer; }
-.pl-ehead input { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid #B5B5B5; border-radius: 7px; user-select: text; }
-.pl-go { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border: 0; border-radius: 8px; background: var(--ink); color: #FFFFFF; cursor: pointer; }
-.pl-end > .pl-none { margin: 5px 14px; font-size: 12px; }
-.pl-through { position: relative; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 12px; font-size: 12px; color: var(--ink-2); user-select: none; }
-.pl-through[data-loose] { cursor: grab; }
-.pl-through[data-loose]:hover { background: var(--paper-3); }
-.pl-through.off { opacity: 0.3; }
-.pl-through > i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c, #9A9993); }
-.pl-through > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-through > b { position: absolute; left: 100%; top: 12px; width: 58px; border-top: 2px dashed var(--c, #9A9993); pointer-events: auto; }
-.pl-through > b::after { content: ""; position: absolute; right: -14px; top: -8px; box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--c, #9A9993); border-radius: 50%; background: #FFFFFF; }
-.pl-through.loose:hover > b::after { background: var(--c, #9A9993); }
-.pl-dig { position: absolute; box-sizing: border-box; width: 184px; height: 40px; border: 2px dashed var(--ink); border-radius: 22px 22px 8px 8px; }
+.pl-end.dig { opacity: 0.55; pointer-events: none; }
+.pl-tname { position: absolute; left: -14px; bottom: calc(100% + 14px); display: flex; align-items: center; gap: 2px; padding-bottom: 3px; transform: scale(calc(1 / var(--z, 1))); transform-origin: left bottom; }
+.pl-tname button { min-height: 26px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-3); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; user-select: none; }
+.pl-tname button:hover, .pl-end.on .pl-tname button { color: var(--ink); }
+.pl-tname button:hover { background: var(--paper-3); }
+.pl-tname .pl-go { display: grid; place-items: center; width: 26px; padding: 0; opacity: 0; }
+.pl-end:is(:hover, .on) .pl-go, .pl-go:focus-visible { opacity: 1; }
+.pl-tname input { width: 180px; min-height: 30px; padding: 0 8px; border: 1px solid #B5B5B5; border-radius: 7px; background: #FFFFFF; font-size: 14px; user-select: text; }
+.pl-lines .hit.pull { cursor: grab; stroke-width: calc(16px / var(--z, 1)); }
+.pl-whence { pointer-events: none; }
+.pl-whence text { transform: scale(var(--s, 1)); fill: var(--ink-2); font-size: 12px; }
 .pl-card.off { opacity: 0.16; }
 .pl-space[data-tool=flow] .pl-card.off { opacity: 0.45; }
 .pl-line.faint { opacity: 0.22; }

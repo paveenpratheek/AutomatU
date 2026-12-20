@@ -13,7 +13,7 @@ import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 import { setShape } from './shapes.js';
-import { addTunnel, dropTunnel, END, endRect, endsOf, enter, joinFar, moveEnd, placeAt, places, sendThrough, setTunnel, takeOut, tunnelsOf, unitOf } from './tunnels.js';
+import { addTunnel, dropTunnel, END, endAt, endRect, endsOf, enter, joinFar, loosen, looseAt, moveEnd, placeAt, places, sendThrough, setTunnel, takeOut, tunnelsHtml, tunnelsOf, unitOf } from './tunnels.js';
 
 const $ = (s) => document.querySelector(s);
 const TKEY = 'automatu.planner.side';
@@ -115,6 +115,7 @@ export const planner = {
     if (d.pl === 'paint' && was) return change(paint(P.d, was.a, was.b, was.p, was.q, d.k, was.u));
     const itself = was && ((l) => same(l, was.a, was.b, was.p, was.q, was.u));
     if (d.pl === 'through' && was) return change(sendThrough(P.d, itself, d.id));
+    if (d.pl === 'loosen' && was) { change(loosen(P.d, itself)); return travel(was.u.split(':')[0], 1 - itsEnd(was)); }
     if (d.pl === 'outof' && was) return change(takeOut(P.d, itself));
     if (d.pl === 'tunnel') return pickTunnel(d.id, +d.end);
     if (d.pl === 'travel') return travel(d.id, +d.end);
@@ -208,15 +209,17 @@ function named(text) {
 }
 /* ------------------------------------------------------------ tunnels */
 
-/* An end is picked by its name, and renamed there by a second click soon after. */
-function pickTunnel(id, end) {
+/* An end is picked by a click. A second soon after goes to the other side, or on its name renames it. */
+function pickTunnel(id, end, byName = true) {
   if (P.moved) { P.moved = false; return; }
   const now = performance.now(), twice = P.hit && P.hit.id === 'tunnel ' + id && now - P.hit.at < 450;
   P.hit = twice ? null : { id: 'tunnel ' + id, at: now };
   P.sel = P.port = P.region = null; P.tunnel = id; P.end = end;
-  if (twice) return nameTunnel(id, end);
+  if (twice) return byName ? nameTunnel(id, end) : travel(id, 1 - end);
   draw();
 }
+/* The end a line goes in by, told from its menu. */
+const itsEnd = (m) => P.d.lines.find((l) => l.t === m.u.split(':')[0] && l.a === m.a).e;
 function nameTunnel(id, end) {
   P.tunnel = P.naming = id; P.end = end; draw();
   const i = $('[data-plr]');
@@ -233,7 +236,7 @@ function dig(at) {
 /* To the place at the other end, that end in view. */
 function travel(id, end) {
   const t = tunnelsOf(P.d).find((x) => x.id === id), r = endRect(P.d, t, end);
-  P.place = { x: r.x + r.w / 2, y: r.y + END.head }; P.view = null; P.tunnel = id; P.end = end;
+  P.place = { x: r.x + r.w / 2, y: r.y + r.h / 2 }; P.view = null; P.tunnel = id; P.end = end;
   draw();
 }
 /* The place shown when a design is opened, told by one of its cards. */
@@ -654,7 +657,7 @@ function drawMid() {
   drawSpace();
   applyView();
 }
-function drawRegions() { $('.pl-regions').innerHTML = regionsHtml(P); }
+function drawRegions() { const flow = shownBy(P.d, P.flow); $('.pl-regions').innerHTML = regionsHtml(P) + tunnelsHtml(P, flow && ((l) => flow.no.has(l))); }
 function drawSpace() {
   $('#plspace').dataset.tool = P.tool;
   $('#plspace').classList.toggle('locked', P.locked);
@@ -730,13 +733,13 @@ document.addEventListener('contextmenu', (e) => {
   if (!space || P.drag || within(e, 'input, .pl-legend')) return;
   if (within(e, '.pl-menu')) return e.preventDefault();
   let el = e.target;
-  if (!within(e, '.pl-card, .hit, .pl-end')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
-  const gate = el.closest('.pl-end'), card = gate ? null : el.closest('.pl-card'), line = card || gate ? null : el.closest('.hit') && nearest(e);
+  if (!within(e, '.pl-card, .hit')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
+  const card = el.closest('.pl-card'), line = card ? null : el.closest('.hit') && nearest(e), gate = card || line ? null : endAt(P.d, inSpace(e), 0) || (el.closest('.pl-end') && { id: el.closest('.pl-end').dataset.tunnel, end: +el.closest('.pl-end').dataset.end });
   if (!line && !card && !gate) return;
   e.preventDefault();
   const r = space.getBoundingClientRect(), { a, b, p, q, u } = line ? line.dataset : {};
-  P.menu = { x: e.clientX - r.left, y: e.clientY - r.top, ...(line ? { kind: 'line', a, b, p, q, u } : gate ? { kind: 'tunnel', id: gate.dataset.tunnel, end: +gate.dataset.end } : { kind: 'card' }) };
-  P.tunnel = gate ? gate.dataset.tunnel : null; P.end = gate ? +gate.dataset.end : 0;
+  P.menu = { x: e.clientX - r.left, y: e.clientY - r.top, ...(line ? { kind: 'line', a, b, p, q, u } : gate ? { kind: 'tunnel', id: gate.id, end: gate.end } : { kind: 'card' }) };
+  P.tunnel = gate ? gate.id : null; P.end = gate ? gate.end : 0;
   P.sel = card ? card.dataset.cid : null; P.port = P.region = P.hit = null;
   draw();
   $('.pl-menu button').focus({ preventScroll: true });
@@ -777,19 +780,17 @@ document.addEventListener('pointerdown', (e) => {
   if (P.tool === 'region') { P.drag = { kind: 'region', x: p.x, y: p.y, box: null }; return e.preventDefault(); }
   if (P.tool === 'card') { P.drag = { kind: 'new' }; return; }
   if (P.tool === 'tunnel') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, over: true, dig: true }; return; }
-  const gate = within(e, '.pl-end'), loose = within(e, '[data-loose]');
-  if (loose) {   // a line that came out of a tunnel, taken to a card
-    const g = loose.getBoundingClientRect(), from = inSpace({ clientX: g.right, clientY: g.top + g.height / 2 }), left = inSpace({ clientX: g.left, clientY: 0 }).x, k = loose.dataset;
-    P.drag = { kind: 'line', loose: { a: k.a, b: k.b, p: k.p, q: k.q, u: k.u }, a: P.d.cards.find((c) => c.id === k.a), p: '', x: p.x, y: p.y, from: { x: from.x, y: from.y, right: true }, left };
+  const loose = within(e, '[data-loose]'), gate = card || within(e, '.pl-tname, .pl-region') ? null : endAt(P.d, p, 0);
+  if (loose && P.tool !== 'flow') {   // a line that came out of a tunnel, taken to a card
+    const { a, p: by, u } = loose.dataset, l = P.d.lines.find((x) => same(x, a, '', by, '', u)), at = looseAt(P.d, l);
+    P.drag = { kind: 'line', loose: { a, b: '', p: by, q: '', u }, a: P.d.cards.find((c) => c.id === a), p: '', x: p.x, y: p.y, at, from: { x: at.from, y: at.y, right: true } };
     P.moved = true;
     return e.preventDefault();
   }
-  if (gate && !within(e, '.pl-go')) {
-    const { tunnel: id, end } = gate.dataset, t = tunnelsOf(P.d).find((x) => x.id === id);
-    P.drag = P.locked || P.tool === 'connect' ? { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, over: true } : { kind: 'end', id, i: +end, el: gate, dx: p.x - t.ends[end].x, dy: p.y - t.ends[end].y, sx: e.clientX, sy: e.clientY };
+  if (gate && !(P.tool === 'flow' && within(e, '.hit'))) {
+    P.drag = P.locked || P.tool === 'connect' ? { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, over: true, gate } : { kind: 'end', id: gate.id, i: gate.end, gate, dx: p.x - gate.x, dy: p.y - gate.y, sx: e.clientX, sy: e.clientY };
     return;
   }
-  if (gate) return;
   if (P.tool === 'connect') {
     if (!card) return;
     const a = P.d.cards.find((c) => c.id === card.dataset.cid), row = within(e, '.pl-row'), from = out || (row && row.querySelector('[data-out]'));
@@ -822,7 +823,7 @@ document.addEventListener('pointermove', (e) => {
   if (D.over && !P.moved) { if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return; P.moved = true; }
   if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; P.view.fit = false; return applyView(); }
   const p = inSpace(e);
-  if (D.kind === 'line') { D.x = p.x; D.y = p.y; if (D.loose) D.from = { ...D.from, x: p.x < D.left ? D.left : D.from.x === D.left ? D.left + END.w : D.from.x, right: p.x >= D.left }; return drawLines(); }
+  if (D.kind === 'line') { D.x = p.x; D.y = p.y; if (D.loose) D.from.right = p.x >= D.at.from; return drawLines(); }
   if (D.kind === 'new') return;
   if (D.kind === 'region') { D.box = boxOf(D.x, D.y, p.x, p.y); return drawRegions(); }
   if (D.kind === 'size') {
@@ -835,8 +836,7 @@ document.addEventListener('pointermove', (e) => {
     if (!P.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;
     P.moved = true;
     P.d = moveEnd(P.d, D.id, D.i, p.x - D.dx, p.y - D.dy);
-    const at = tunnelsOf(P.d).find((x) => x.id === D.id).ends[D.i];
-    D.el.style.left = at.x + 'px'; D.el.style.top = at.y + 'px';
+    drawRegions();
     return drawLines();
   }
   if (D.kind === 'tag') {
@@ -864,7 +864,8 @@ document.addEventListener('pointerup', (e) => {
     return name(r.id);
   }
   if (D.kind === 'space' && D.dig) { if (!P.moved) dig(inSpace(e)); return; }
-  if (D.kind === 'end') { if (P.moved) { later(); drawLines(); } return; }
+  if (D.kind === 'end') { if (P.moved) { later(); drawLines(); } else pickTunnel(D.gate.id, D.gate.end, false); return; }
+  if (D.gate && !P.moved) return pickTunnel(D.gate.id, D.gate.end, false);
   if (D.kind === 'size') { if (D.did) later(); return draw(); }
   if (D.kind === 'tag') { if (P.moved) { later(); draw(); setTimeout(() => { P.moved = false; }); } return; }
   if (D.kind === 'space' && D.hit && P.tool === 'flow' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return pickLine(e);
@@ -878,9 +879,9 @@ document.addEventListener('pointerup', (e) => {
     return change(joinFar(P.d, (l) => same(l, L.a, L.b, L.p, L.q, L.u), id, q));
   }
   if (gate) {   // into a tunnel: it comes out loose at the other side
-    const r = enter(P.d, D.a.id, D.p, gate.tunnel, +gate.end, inHand() ? { k: inHand() } : {});
+    const r = enter(P.d, D.a.id, D.p, gate.id, gate.end, inHand() ? { k: inHand() } : {});
     change(joined(r.d, r.l.a, '', D.p, '', unitOf(r.l)));
-    return say(`It is loose at the other side of ${tunnelsOf(P.d).find((x) => x.id === gate.tunnel).name}. Go there and drag it to a card.`);
+    return say(`It is loose at the other side of ${tunnelsOf(P.d).find((x) => x.id === gate.id).name}. Double-click the tunnel to go there, and drag the arrow to a card.`);
   }
   if (id && id !== D.a.id) return change(joined(join(P.d, D.a.id, id, D.p, q, inHand()), D.a.id, id, D.p, q));
   drawLines();
@@ -890,8 +891,8 @@ function endOf(e) {
   const near = [...document.querySelectorAll('#plspace .pl-dot.in')].map((el) => { const r = el.getBoundingClientRect(); return { el, far: Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) }; })
     .filter((x) => x.far < 14).sort((a, b) => a.far - b.far)[0];
   if (near) return { id: near.el.dataset.in, q: near.el.dataset.p || '' };
-  const over = document.elementFromPoint(e.clientX, e.clientY), into = over && over.closest('.pl-end');
-  if (into) return { gate: into.dataset };
+  const into = endAt(P.d, inSpace(e)), over = document.elementFromPoint(e.clientX, e.clientY);
+  if (into && !(over && over.closest('.pl-card'))) return { gate: into };
   const card = over && over.closest('.pl-card'), row = over && over.closest('.pl-row');
   if (!card) return {};
   return { id: card.dataset.cid, q: row ? endsAt(P.d.cards.find((c) => c.id === card.dataset.cid), row.querySelector('button').dataset.p) : '' };

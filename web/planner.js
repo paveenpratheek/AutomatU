@@ -19,7 +19,7 @@ import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
 import { longest, pathOfPoints, routes } from './routes.js';
 import { shapeItems, shapeOf, toEdges } from './shapes.js';
-import { END, endsOf, rowAt, tunnelItems, tunnelsHtml, tunnelsOf, unitOf } from './tunnels.js';
+import { endsOf, looseAt, rowAt, toMiddle, tunnelItems, tunnelsOf, unitOf } from './tunnels.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const W = 224, H = 92, ROW = 30;   // a card's face, and one protocol under it
@@ -197,7 +197,7 @@ let last = { key: '', wires: [], ways: [], out: [], whole: false };
 const BOTH = ['left', 'right'];
 export function routesOf(d, held = []) {
   const level = (id, p) => { const c = d.cards.find((x) => x.id === id), n = p ? protocols(c).findIndex((x) => x.id === p) : -1; return n < 0 ? null : c.y + H + ROW * (n + 0.5); };
-  const boxes = d.cards.map((c) => ({ id: c.id, x: c.x, y: c.y, w: W, h: heightOf(c), face: H })).concat(endsOf(d).map((e) => ({ ...e, face: END.head })));
+  const boxes = d.cards.map((c) => ({ id: c.id, x: c.x, y: c.y, w: W, h: heightOf(c), face: H })).concat(endsOf(d).map((e) => ({ ...e, face: e.h })));
   /* One through a tunnel is two ways: to the end it goes in by, and from the other, when it is joined there. */
   const wires = [], legs = d.lines.map((l) => {
     const first = wires.length, out = { a: l.a, out: level(l.a, l.p) };
@@ -277,7 +277,7 @@ export function cardsHtml(P) {
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
       `title="${esc([label(p), protocolSaid(p), KINDS[p.kind].one && p.tools.join(', ')].filter(Boolean).join(' · '))}"><b>${label(p)}</b><span>${esc(protocolSaid(p))}</span></button>` +
       (sends(p) ? `<span class="pl-dot out" data-out="${c.id}" data-p="${esc(p.id)}" aria-hidden="true" title="Drag to a card it reaches through ${p.kind}, or to that card's ${p.kind}"></span>` : '') + '</div>').join('') +
-    '</div>').join('') + tunnelsHtml(P, styleOf, kindOf, flow && ((l) => flow.no.has(l))) + (P.dig ? `<div class="pl-dig" style="left:${P.dig.x - END.w / 2}px;top:${P.dig.y - END.head / 2}px"></div>` : '');
+    '</div>').join('');
 }
 
 /* How a line goes, in words, and whether its ends suit each other. Over a protocol only the roles are judged (t-da7ff76f72). */
@@ -299,12 +299,16 @@ export function linesHtml(d, { drag, menu, held, kind, flow, picking } = {}) {
     const no = only ? only.no.get(l) : 0;
     if (only && !no && !picking) return '';
     const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot, far } = ways[i], tunnel = l.t && tunnelsOf(d).find((t) => t.id === l.t);
-    const p = pathOfPoints(toEdges(points, a, l.t ? null : b, W, heightOf), dot && !l.t ? 7 : 1) + (far ? pathOfPoints(toEdges(far.points, null, b, W, heightOf), far.dot ? 7 : 1) : '');
+    /* Into a tunnel it stops in the middle of the opening, and out of the other it starts there. */
+    const out = l.t && !l.b ? looseAt(d, l) : null;
+    const p = !l.t ? pathOfPoints(toEdges(points, a, b, W, heightOf), dot ? 7 : 1) : pathOfPoints(toMiddle(toEdges(points, a, null, W, heightOf), d, l, l.e), 0) +
+      (far ? pathOfPoints(toMiddle(toEdges(far.points, null, b, W, heightOf), d, l, 1 - l.e, true), far.dot ? 7 : 1) : `M${out.from} ${out.y}H${out.to}`);
     const why = (k ? k.name + ': ' : '') + `${a.method} to ${b ? b.method : 'nothing yet'}` + (tunnel ? ` through the tunnel ${tunnel.name}` : '') + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), { x, y } = bad ? longest(points) : {};
     return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${picking && flow && !no ? ' faint' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q, menu.u) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
       (bad ? `<g class="mark" transform="translate(${x} ${y})"><circle r="8"/><path d="M0 -4V1M0 3.6V4"/></g>` : '') +
       `<path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" data-u="${esc(unitOf(l))}">` +
-      `<title>${esc(why.replace(/\.$/, ''))}. ${picking ? (no ? 'Click to take it out of the flow' : 'Click to add it to the flow') : `Right-click to ${kindsOf(d).length ? 'change or erase it' : 'erase'}`}.</title></path></g>`;
+      `<title>${esc(why.replace(/\.$/, ''))}. ${picking ? (no ? 'Click to take it out of the flow' : 'Click to add it to the flow') : `Right-click to ${kindsOf(d).length ? 'change or erase it' : 'erase'}`}.</title></path>${!out ? '' : `<path class="hit pull" d="M${out.right} ${out.y}H${out.to + 8}" data-loose="1" data-a="${l.a}" data-b="" data-p="${esc(l.p || '')}" data-q="" data-u="${esc(unitOf(l))}"><title>From ${esc(a.method)}. Drag it to a card to join it.</title></path>` +
+      `<g class="pl-whence" transform="translate(${out.to + 8} ${out.y})"><text dy="3.8">${esc(a.method)}</text></g>`}</g>`;
   }).join('');
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" style="${styleOf(kindsOf(d).find((k) => k.id === kind))}" d="${dragPath(drag)}"/>` : '');
 }
@@ -355,7 +359,7 @@ const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
   return p && p.role === 'agent' ? 'This ACP is an agent, which a client starts. Drag from the client to it.' : p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';
 };
-const now = (P) => (P.dialog === 'card' ? '' : P.tool === 'tunnel' && P.dig ? 'Now click where it comes out. Drag or scroll to get there, as far away as you like.' : (TOOLS[P.tool] || {}).tip || flowTip(P) || (P.tunnel ? 'Drag it to move this end. Its button goes to the other side; drag a loose line there to a card.' : '') || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
+const now = (P) => (P.dialog === 'card' ? '' : P.tool === 'tunnel' && P.dig ? 'Now click where it comes out. Drag or scroll to get there, as far away as you like.' : (TOOLS[P.tool] || {}).tip || flowTip(P) || (P.tunnel ? 'Double-click the tunnel to go to the other side. There, drag a loose arrow to a card. Drag the tunnel to move this end.' : '') || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
