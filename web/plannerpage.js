@@ -4,7 +4,7 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, place, refOf,
+import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, place, refOf,
   requestText, roomFor, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
@@ -47,6 +47,7 @@ function showDialog(kind) {
 export const planner = {
   side: () => sideHtml(P),
   title: () => (P.d ? P.d.name : 'Build Planner'),
+  more: () => moreHtml(P, false),
   attach(h) { host = h; },
 
   async load() {
@@ -65,7 +66,13 @@ export const planner = {
   click(el) {
     const d = el.dataset;
     if (el.disabled) return;
+    const was = P.menu;
     P.menu = null;
+    if (d.pl === 'more') {
+      if (!was || was.kind !== 'design') P.menu = { kind: 'design' };
+      drawMenu();
+      return (P.menu ? $('.pl-menu button') : dots()).focus({ preventScroll: true });
+    }
     if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'delete') return showDialog(d.pl);
     if (d.pl === 'nodialog') return closeDialog();
     if (d.pl === 'ribbon') { P.ribbon = d.ribbon; draw(); return $(`#plr-${d.ribbon}`).focus(); }
@@ -199,6 +206,7 @@ function closeDialog() {
    does not hand Esc over leaves at once. */
 function fullScreen(on) {
   if (P.full === on) return;
+  if (P.menu) closeMenu();
   P.full = on;
   drawFrame();
   if (on) {
@@ -379,8 +387,8 @@ function drawMid() {
   }
   if (!$('#plspace')) {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
-    mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
-      `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('rename', 'Rename')}${b('delete', 'Delete')}${b('full', `${CORNERS}<span></span>`)}</div>` +
+    mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
+      `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('full', `${CORNERS}<span></span>`)}</div>` +
       '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
       '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
       '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
@@ -401,10 +409,19 @@ function drawSpace() {
   drawRegions();
   $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawMenu(); }
 function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null, P.menu); }
+const dots = () => $(P.full ? '.pl-bar [data-pl=more]' : '#titlemore [data-pl=more]');
+/* Only when they change, as this runs with every step of a drag. */
+function drawMore() {
+  const bar = $('.pl-bar .pl-more'), html = moreHtml(P, true);
+  if (bar && bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
+  if ($('#titlemore').dataset.html !== moreHtml(P, false)) host.redraw();
+}
 /* Where the right click was, kept inside the space. */
 function drawMenu() {
-  $('.pl-at').innerHTML = menuHtml(P);
-  const m = $('.pl-menu');
+  const here = P.menu && P.menu.kind !== 'design';
+  drawMore();
+  $('.pl-at').innerHTML = here ? menuHtml(P) : '';
+  const m = here && $('.pl-menu');
   if (!m) return;
   const r = $('#plspace').getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(P.menu.x, r.width - m.offsetWidth - 8)) + 'px';
@@ -467,14 +484,15 @@ function nearest(e) {
 }
 /* The cards are left as drawn, so a press that closes it still takes hold of the one under it. */
 function closeMenu(back) {
-  const face = back && P.menu.kind === 'card' && P.sel;
+  const face = back && P.menu.kind === 'card' && P.sel, name = back && P.menu.kind === 'design';
   P.menu = null; drawMenu(); drawLines();
   if (face) document.querySelector(`.pl-card[data-cid="${face}"] .pl-face`).focus({ preventScroll: true });
+  if (name) dots().focus({ preventScroll: true });
 }
 
 document.addEventListener('pointerdown', (e) => {
   if (e.target.classList && e.target.classList.contains('pl-back')) { e.preventDefault(); return closeDialog(); }   // a press beside the window
-  if (within(e, '.pl-menu')) return;
+  if (within(e, '.pl-menu') || P.menu && P.menu.kind === 'design' && within(e, '[data-pl=more]')) return;
   if (P.menu) closeMenu();
   if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
   if (within(e, '.pl-kit, .pl-zoom, [data-plr]')) return;

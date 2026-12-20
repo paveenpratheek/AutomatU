@@ -280,13 +280,22 @@ export function linesHtml(d, drag, menu) {
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" d="${reach(exit(drag.a, drag.p), drag.x, drag.y)}"/>` : '');
 }
 
-/* What a right click offers: Erase on a line, Duplicate and Remove on a card. */
+/* What a right click offers: Erase on a line, Duplicate and Remove on a card; and, under the dots beside a design's name, Rename and Delete. */
+const MENUS = { line: 'This line', card: 'This card', design: 'This design' };
 export function menuHtml(P) {
   const M = P.menu;
   if (!M) return '';
   const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
-  const items = M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"');
-  return `<div class="pl-menu" role="menu" aria-label="${M.kind === 'line' ? 'This line' : 'This card'}">${items}</div>`;
+  const items = M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) 
+    : M.kind === 'design' ? item('rename', 'Rename') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"');
+  return `<div class="pl-menu" role="menu" aria-label="${MENUS[M.kind]}">${items}</div>`;
+}
+/* The dots beside the design's name: on the page, or in the bar of the full screen, where the page's name is covered. */
+export function moreHtml(P, bar) {
+  if (!P.d) return '';
+  const open = !!P.menu && P.menu.kind === 'design' && !!P.full === bar;
+  return `<button type="button" class="sidebtn" data-pl="more" aria-haspopup="menu" aria-expanded="${open}" aria-label="More for ${esc(P.d.name)}" title="Rename or delete">` +
+    `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>${open ? menuHtml(P) : ''}`;
 }
 
 const tip = (P) => {

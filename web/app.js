@@ -1106,6 +1106,7 @@ function renderChrome() {
   }
   setHtml($('crumbs'), crumbs.map((c, i) => (i ? '<span class="arrow" aria-hidden="true">›</span>' : '') + `<button type="button" class="crumb${c.go ? '' : ' last'}" data-crumb="${c.go}">${esc(c.name)}</button>`).join(''));
   $('title').textContent = title || '';
+  setHtml($('titlemore'), S.tab === 'plan' ? planner.more() : '');
   setHtml($('headr'), S.tab === 'kd' ? kdBarHtml(S.kdSec, S.kd) : '');
   const shown = Q.kw.map((k, i) => ({ k, i })).filter(({ i }) => Q.on[i].shown);
   $('kwf').hidden = !shown.length;
