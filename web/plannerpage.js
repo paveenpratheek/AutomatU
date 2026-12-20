@@ -4,7 +4,7 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, copyName, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
+import { H, LEAST_ZOOM, W, addProtocol, cardsHtml, copyName, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
   requestText, roomFor, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
 import { addFlow, dropFlow, flowsHtml, flowsOf, flowsShown, linesIn, raise, setFlow, shownBy, step } from './flows.js';
@@ -13,6 +13,7 @@ import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 import { setShape } from './shapes.js';
+import { addTunnel, dropTunnel, END, endRect, endsOf, enter, joinFar, moveEnd, placeAt, places, sendThrough, setTunnel, takeOut, tunnelsOf, unitOf } from './tunnels.js';
 
 const $ = (s) => document.querySelector(s);
 const TKEY = 'automatu.planner.side';
@@ -25,7 +26,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, locked: false, steps: null, back: new Set() };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set() };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -111,7 +112,14 @@ export const planner = {
     if (d.pl.startsWith('kind') || d.pl === 'unkind') return editKind(d);
     if (d.pl === 'flow') { P.flow = d.f; P.flowEdit = null; return draw(); }
     if (d.pl.startsWith('flow') || d.pl === 'unflow') return editFlow(d);
-    if (d.pl === 'paint' && was) return change(paint(P.d, was.a, was.b, was.p, was.q, d.k));
+    if (d.pl === 'paint' && was) return change(paint(P.d, was.a, was.b, was.p, was.q, d.k, was.u));
+    const itself = was && ((l) => same(l, was.a, was.b, was.p, was.q, was.u));
+    if (d.pl === 'through' && was) return change(sendThrough(P.d, itself, d.id));
+    if (d.pl === 'outof' && was) return change(takeOut(P.d, itself));
+    if (d.pl === 'tunnel') return pickTunnel(d.id, +d.end);
+    if (d.pl === 'travel') return travel(d.id, +d.end);
+    if (d.pl === 'nametunnel') return nameTunnel(P.tunnel, P.end);
+    if (d.pl === 'untunnel') { const id = P.tunnel; P.tunnel = null; return change(dropTunnel(P.d, id)); }
     if (d.pl === 'unregion') { P.region = null; return change(dropRegion(P.d, d.id)); }
     if (d.pl === 'bring') return P.sel ? carry(P.sel, d.kind, found(d)) : say('Pick a card first, or drag it onto one.', true);
     const library = () => P.cards.find((c) => c.id === +d.id);
@@ -128,14 +136,17 @@ export const planner = {
     if (d.pl === 'cites') return openCard(d.id, 'boxes');
     if (d.pl === 'addcite') { P.bq = ''; return cite({ add: d.ref }).then(() => { const i = $('[data-plbox]'); if (i) i.focus(); }); }
     if (d.pl === 'uncite') return cite({ remove: d.ref });
-    if (d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q));
+    if (d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q, d.u));
     if (d.pl === 'swap') P.port = null;
     if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
     if (d.pl === 'drop') { P.dialog = ''; return change(dropCard(P.d, P.sel), null); }
     if (d.pl === 'shape') return change(setShape(P.d, P.sel, d.shape));
     if (d.pl === 'twin') { const r = duplicate(P.d, P.sel); change(r.d, r.id); return show(r.id); }
     if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
-    if (d.pl === 'fit') { P.view = null; return applyView(); }
+    if (d.pl === 'fit') {   // the place one is in, and once that is shown, the whole design
+      P.place = P.view.fit && P.view.place ? 'all' : here();
+      P.view = null; return applyView();
+    }
     if (d.pl === 'box') {
       const r = refOf(d.ref);
       closeDialog();
@@ -151,7 +162,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit || P.flowEdit) { P.kindEdit = P.flowEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit || P.flowEdit) { P.kindEdit = P.flowEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.dig) { P.dig = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region || P.tunnel) { P.sel = P.region = P.tunnel = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
     return true;
   },
 };
@@ -159,7 +170,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set() });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, tunnel: null, dig: null, place: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set() });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -172,7 +183,7 @@ function pick(id, port) {
   const now = performance.now(), twice = P.hit && P.hit.id === id && now - P.hit.at < 450;
   P.hit = twice ? null : { id, at: now };
   if (twice) return openCard(id, port && 'protocols', port);
-  P.sel = id; P.port = port || null; P.region = null;
+  P.sel = id; P.port = port || null; P.region = P.tunnel = null;
   draw();
 }
 /* A region is picked by its name, and renamed there by a second click soon after. */
@@ -180,7 +191,7 @@ function pickRegion(id) {
   if (P.moved) { P.moved = false; return; }
   const now = performance.now(), twice = P.hit && P.hit.id === 'region ' + id && now - P.hit.at < 450;
   P.hit = twice ? null : { id: 'region ' + id, at: now };
-  P.sel = P.port = null; P.region = id;
+  P.sel = P.port = P.tunnel = null; P.region = id;
   if (twice) return name(id);
   draw();
 }
@@ -193,10 +204,42 @@ function named(text) {
   const id = P.naming;
   if (!id) return;
   P.naming = null;
-  change(setRegion(P.d, id, { name: text.trim() || 'Region' }));
+  change(tunnelsOf(P.d).some((t) => t.id === id) ? setTunnel(P.d, id, { name: text.trim() || 'Tunnel' }) : setRegion(P.d, id, { name: text.trim() || 'Region' }));
 }
+/* ------------------------------------------------------------ tunnels */
+
+/* An end is picked by its name, and renamed there by a second click soon after. */
+function pickTunnel(id, end) {
+  if (P.moved) { P.moved = false; return; }
+  const now = performance.now(), twice = P.hit && P.hit.id === 'tunnel ' + id && now - P.hit.at < 450;
+  P.hit = twice ? null : { id: 'tunnel ' + id, at: now };
+  P.sel = P.port = P.region = null; P.tunnel = id; P.end = end;
+  if (twice) return nameTunnel(id, end);
+  draw();
+}
+function nameTunnel(id, end) {
+  P.tunnel = P.naming = id; P.end = end; draw();
+  const i = $('[data-plr]');
+  i.focus({ preventScroll: true }); i.select();
+}
+/* The first click is where it starts, the second where it comes out. */
+function dig(at) {
+  if (!P.dig) { P.dig = at; return draw(); }
+  const r = addTunnel(P.d, P.dig, at);
+  P.tool = 'select'; P.dig = null;
+  change(r.d);
+  nameTunnel(r.id, 1);
+}
+/* To the place at the other end, that end in view. */
+function travel(id, end) {
+  const t = tunnelsOf(P.d).find((x) => x.id === id), r = endRect(P.d, t, end);
+  P.place = { x: r.x + r.w / 2, y: r.y + END.head }; P.view = null; P.tunnel = id; P.end = end;
+  draw();
+}
+/* The middle of what is on the screen, in the space's own units. */
+function here() { const r = $('#plspace').getBoundingClientRect(), V = P.view; return { x: (r.width / 2 - V.tx) / V.z, y: (r.height / 2 - V.ty) / V.z }; }
 function take(tool) {
-  P.tool = tool; P.sel = P.port = P.region = null;
+  P.tool = tool; P.sel = P.port = P.region = P.tunnel = P.dig = null;
   P.kindEdit = tool === 'connect' && !kindsOf(P.d).length ? draftKind(P.d) : null;   // with none yet, the bar opens ready to make one
   P.flowEdit = tool === 'flow' && !flowsOf(P.d).length ? { id: '', name: '' } : null;
   draw();
@@ -264,12 +307,12 @@ function editFlow(d) {
   }
 }
 /* A line joined while a flow is chosen is its next step too. */
-const joined = (d, a, b, p, q) => (P.flow ? step(d, P.flow, (l) => same(l, a, b, p, q)) : d);
+const joined = (d, a, b, p, q, u) => (P.flow ? step(d, P.flow, (l) => same(l, a, b, p, q, u)) : d);
 /* With the Flow tool, a click on a line puts it into the chosen flow, or takes it out. */
 function pickLine(e) {
   if (!P.flow) return say(flowsOf(P.d).length ? 'Choose a flow at the right first.' : 'Name a flow at the right first.', true);
-  const { a, b, p, q } = nearest(e).dataset;
-  change(step(P.d, P.flow, (l) => same(l, a, b, p, q), true));
+  const { a, b, p, q, u } = nearest(e).dataset;
+  change(step(P.d, P.flow, (l) => same(l, a, b, p, q, u), true));
 }
 /* Drawn again only when it changed, keeping the button the keyboard is on. */
 function drawLegend() {
@@ -468,6 +511,7 @@ function stepBack(again) {
   for (const id of r.gone) P.back.add(id);
   if (!P.d.cards.some((c) => c.id === P.sel)) { P.sel = P.port = null; if (P.dialog === 'card') P.dialog = ''; }
   if (!regionsOf(P.d).some((x) => x.id === P.region)) P.region = null;
+  if (!tunnelsOf(P.d).some((x) => x.id === P.tunnel)) P.tunnel = null;
   if (!flowsOf(P.d).some((x) => x.id === P.flow)) P.flow = '';
   if (!kindsOf(P.d).some((x) => x.id === P.kind)) P.kind = '';
   Object.assign(P, { naming: null, menu: null, kindEdit: null, flowEdit: null });
@@ -483,7 +527,7 @@ function saveSoon() {
   clearTimeout(timer);
   timer = setTimeout(save, 500);
 }
-const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d), back: [...P.back] });
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d), tunnels: tunnelsOf(P.d), back: [...P.back] });
 
 async function save() {
   clearTimeout(timer); timer = null;
@@ -618,7 +662,7 @@ function drawSpace() {
   drawRegions();
   $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawLegend(); drawMenu(); }
 function drawLines() {
-  const D = P.drag, held = !D || !P.moved ? [] : D.kind === 'card' ? [D.c.id] : D.kind === 'tag' ? D.held.cards : [];
+  const D = P.drag, held = !D || !P.moved ? [] : D.kind === 'card' ? [D.c.id] : D.kind === 'end' ? [`${D.id}:${D.i}`] : D.kind === 'tag' ? D.held.cards.concat(D.held.ends) : [];
   $('.pl-lines').innerHTML = linesHtml(P.d, { drag: D && D.kind === 'line' ? D : null, menu: P.menu, held, kind: P.kind, flow: P.flow, picking: P.tool === 'flow' });
   $('.pl-nums').innerHTML = numbersHtml(P.d, P.flow, held);
 }
@@ -645,8 +689,10 @@ const LEGEND = 232;   // what the bar at the right covers, left free when a desi
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
   if (!P.view) {
-    const flow = shownBy(P.d, P.flow);   // Fit shows the chosen flow's cards
-    P.view = { ...fitTo(flow ? P.d.cards.filter((c) => flow.cards.has(c.id)) : P.d.cards, r.width - ((legendShown(P) || flowsShown(P)) && r.width > 640 ? LEGEND : 0), r.height, flow ? [] : outlines(P.d)), fit: true };
+    const flow = shownBy(P.d, P.flow), far = tunnelsOf(P.d).length > 0 && P.place !== 'all';   // Fit shows the chosen flow's cards, and with tunnels one place at a time
+    const near = far ? placeAt(places(P.d, heightOf, outlines(P.d)), P.place) : null, all = near ? near.filter((x) => x.card).map((x) => x.card) : P.d.cards, seen = flow ? all.filter((c) => flow.cards.has(c.id)) : all;
+    const cards = seen.length || !flow ? seen : all, rest = flow && seen.length ? [] : near ? near.filter((x) => !x.card) : outlines(P.d).concat(endsOf(P.d));
+    P.view = { place: far, ...fitTo(cards, r.width - ((legendShown(P) || flowsShown(P)) && r.width > 640 ? LEGEND : 0), r.height, rest), fit: true };
   }
   const V = P.view, dot = 24 * V.z;
   $('#plworld').style.setProperty('--s', Math.max(1, 0.8 / V.z));   // and the dashes of its lines
@@ -662,7 +708,7 @@ function show(id) {
   if (l < 0 || t < 0 || l + W * V.z > r.width || t + heightOf(c) * V.z > r.height) { P.view = null; applyView(); }
 }
 function zoomAt(x, y, z2) {
-  const V = P.view, z = Math.max(0.15, Math.min(2, z2));
+  const V = P.view, z = Math.max(LEAST_ZOOM, Math.min(2, z2));
   V.tx = x - (x - V.tx) * (z / V.z); V.ty = y - (y - V.ty) * (z / V.z); V.z = z; V.fit = false;
   applyView();
 }
@@ -682,12 +728,13 @@ document.addEventListener('contextmenu', (e) => {
   if (!space || P.drag || within(e, 'input, .pl-legend')) return;
   if (within(e, '.pl-menu')) return e.preventDefault();
   let el = e.target;
-  if (!within(e, '.pl-card, .hit')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
-  const card = el.closest('.pl-card'), line = card ? null : el.closest('.hit') && nearest(e);
-  if (!line && !card) return;
+  if (!within(e, '.pl-card, .hit, .pl-end')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
+  const gate = el.closest('.pl-end'), card = gate ? null : el.closest('.pl-card'), line = card || gate ? null : el.closest('.hit') && nearest(e);
+  if (!line && !card && !gate) return;
   e.preventDefault();
-  const r = space.getBoundingClientRect(), { a, b, p, q } = line ? line.dataset : {};
-  P.menu = { x: e.clientX - r.left, y: e.clientY - r.top, ...(line ? { kind: 'line', a, b, p, q } : { kind: 'card' }) };
+  const r = space.getBoundingClientRect(), { a, b, p, q, u } = line ? line.dataset : {};
+  P.menu = { x: e.clientX - r.left, y: e.clientY - r.top, ...(line ? { kind: 'line', a, b, p, q, u } : gate ? { kind: 'tunnel', id: gate.dataset.tunnel, end: +gate.dataset.end } : { kind: 'card' }) };
+  P.tunnel = gate ? gate.dataset.tunnel : null; P.end = gate ? +gate.dataset.end : 0;
   P.sel = card ? card.dataset.cid : null; P.port = P.region = P.hit = null;
   draw();
   $('.pl-menu button').focus({ preventScroll: true });
@@ -727,6 +774,20 @@ document.addEventListener('pointerdown', (e) => {
   if (P.tool === 'pan') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty }; P.moved = true; return; }
   if (P.tool === 'region') { P.drag = { kind: 'region', x: p.x, y: p.y, box: null }; return e.preventDefault(); }
   if (P.tool === 'card') { P.drag = { kind: 'new' }; return; }
+  if (P.tool === 'tunnel') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, over: true, dig: true }; return; }
+  const gate = within(e, '.pl-end'), loose = within(e, '[data-loose]');
+  if (loose) {   // a line that came out of a tunnel, taken to a card
+    const g = loose.getBoundingClientRect(), from = inSpace({ clientX: g.right, clientY: g.top + g.height / 2 }), left = inSpace({ clientX: g.left, clientY: 0 }).x, k = loose.dataset;
+    P.drag = { kind: 'line', loose: { a: k.a, b: k.b, p: k.p, q: k.q, u: k.u }, a: P.d.cards.find((c) => c.id === k.a), p: '', x: p.x, y: p.y, from: { x: from.x, y: from.y, right: true }, left };
+    P.moved = true;
+    return e.preventDefault();
+  }
+  if (gate && !within(e, '.pl-go')) {
+    const { tunnel: id, end } = gate.dataset, t = tunnelsOf(P.d).find((x) => x.id === id);
+    P.drag = P.locked || P.tool === 'connect' ? { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, over: true } : { kind: 'end', id, i: +end, el: gate, dx: p.x - t.ends[end].x, dy: p.y - t.ends[end].y, sx: e.clientX, sy: e.clientY };
+    return;
+  }
+  if (gate) return;
   if (P.tool === 'connect') {
     if (!card) return;
     const a = P.d.cards.find((c) => c.id === card.dataset.cid), row = within(e, '.pl-row'), from = out || (row && row.querySelector('[data-out]'));
@@ -759,7 +820,7 @@ document.addEventListener('pointermove', (e) => {
   if (D.over && !P.moved) { if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return; P.moved = true; }
   if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; P.view.fit = false; return applyView(); }
   const p = inSpace(e);
-  if (D.kind === 'line') { D.x = p.x; D.y = p.y; return drawLines(); }
+  if (D.kind === 'line') { D.x = p.x; D.y = p.y; if (D.loose) D.from = { ...D.from, x: p.x < D.left ? D.left : D.from.x === D.left ? D.left + END.w : D.from.x, right: p.x >= D.left }; return drawLines(); }
   if (D.kind === 'new') return;
   if (D.kind === 'region') { D.box = boxOf(D.x, D.y, p.x, p.y); return drawRegions(); }
   if (D.kind === 'size') {
@@ -767,6 +828,14 @@ document.addEventListener('pointermove', (e) => {
     P.d = setRegion(P.d, D.id, { w: Math.max(LEAST.w, Math.round(p.x + D.dx - r.x)), h: Math.max(LEAST.h, Math.round(p.y + D.dy - r.y)) });
     D.did = true;
     return drawRegions();
+  }
+  if (D.kind === 'end') {
+    if (!P.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;
+    P.moved = true;
+    P.d = moveEnd(P.d, D.id, D.i, p.x - D.dx, p.y - D.dy);
+    const at = tunnelsOf(P.d).find((x) => x.id === D.id).ends[D.i];
+    D.el.style.left = at.x + 'px'; D.el.style.top = at.y + 'px';
+    return drawLines();
   }
   if (D.kind === 'tag') {
     if (!P.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return;
@@ -792,13 +861,25 @@ document.addEventListener('pointerup', (e) => {
     change(r.d);
     return name(r.id);
   }
+  if (D.kind === 'space' && D.dig) { if (!P.moved) dig(inSpace(e)); return; }
+  if (D.kind === 'end') { if (P.moved) { later(); drawLines(); } return; }
   if (D.kind === 'size') { if (D.did) later(); return draw(); }
   if (D.kind === 'tag') { if (P.moved) { later(); draw(); setTimeout(() => { P.moved = false; }); } return; }
   if (D.kind === 'space' && D.hit && P.tool === 'flow' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return pickLine(e);
-  if (D.kind === 'space' && !D.over && (P.sel || P.region) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = null; return draw(); }
+  if (D.kind === 'space' && !D.over && (P.sel || P.region || P.tunnel) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = P.tunnel = null; return draw(); }
   if (D.kind === 'card' && P.moved) { drawLines(); return later(); }   // now every line goes round it
   if (D.kind !== 'line') return;
-  const { id, q } = endOf(e);
+  const { id, q, gate } = endOf(e);
+  if (D.loose) {
+    const L = D.loose;
+    if (!id || id === L.a) return drawLines();
+    return change(joinFar(P.d, (l) => same(l, L.a, L.b, L.p, L.q, L.u), id, q));
+  }
+  if (gate) {   // into a tunnel: it comes out loose at the other side
+    const r = enter(P.d, D.a.id, D.p, gate.tunnel, +gate.end, inHand() ? { k: inHand() } : {});
+    change(joined(r.d, r.l.a, '', D.p, '', unitOf(r.l)));
+    return say(`It is loose at the other side of ${tunnelsOf(P.d).find((x) => x.id === gate.tunnel).name}. Go there and drag it to a card.`);
+  }
   if (id && id !== D.a.id) return change(joined(join(P.d, D.a.id, id, D.p, q, inHand()), D.a.id, id, D.p, q));
   drawLines();
 });
@@ -807,7 +888,9 @@ function endOf(e) {
   const near = [...document.querySelectorAll('#plspace .pl-dot.in')].map((el) => { const r = el.getBoundingClientRect(); return { el, far: Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) }; })
     .filter((x) => x.far < 14).sort((a, b) => a.far - b.far)[0];
   if (near) return { id: near.el.dataset.in, q: near.el.dataset.p || '' };
-  const over = document.elementFromPoint(e.clientX, e.clientY), card = over && over.closest('.pl-card'), row = over && over.closest('.pl-row');
+  const over = document.elementFromPoint(e.clientX, e.clientY), into = over && over.closest('.pl-end');
+  if (into) return { gate: into.dataset };
+  const card = over && over.closest('.pl-card'), row = over && over.closest('.pl-row');
   if (!card) return {};
   return { id: card.dataset.cid, q: row ? endsAt(P.d.cards.find((c) => c.id === card.dataset.cid), row.querySelector('button').dataset.p) : '' };
 }

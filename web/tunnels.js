@@ -1,0 +1,102 @@
+/*
+ * Tunnels in a design (t-deb71e8186): two ends, however far apart, so that a
+ * system drawn whole in a place of its own is still joined to the rest. A line
+ * joined to one end comes out of the other as a loose line, to be joined to a
+ * card there. It is one line from its first card to its last (t-ade0c40d04):
+ * { a, b, t: the tunnel, e: the end it goes in by }, with no b while it is
+ * loose, and then n, which tells it from others out of the same card. At both
+ * ends each line has the same row, so it can be followed across.
+ * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
+ */
+import { CARD } from './regions.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const END = { w: 184, head: 40, row: 26, loose: 58 };
+const APART = 520;   // cards and regions nearer to each other than this are one place
+
+export const tunnelsOf = (d) => (d && d.tunnels) || [];
+/* What tells two lines between the same cards apart: the tunnel, and the number of a loose one. */
+export const unitOf = (l) => (l.t ? l.t + (l.b ? '' : ':' + (l.n || 1)) : '');
+export const through = (d, id) => d.lines.filter((l) => l.t === id);
+export const endRect = (d, t, i) => { const n = through(d, t.id).length; return { id: `${t.id}:${i}`, x: t.ends[i].x, y: t.ends[i].y, w: END.w, h: END.head + END.row * Math.max(1, n) + 8 }; };
+export const endsOf = (d) => tunnelsOf(d).flatMap((t) => [0, 1].map((i) => endRect(d, t, i)));
+/* The height at which a line meets an end: its row. */
+export const rowAt = (d, l, i) => { const t = tunnelsOf(d).find((x) => x.id === l.t); return t.ends[i].y + END.head + END.row * (through(d, t.id).indexOf(l) + 0.5); };
+
+export function addTunnel(d, from, to) {
+  let n = 1;
+  while (tunnelsOf(d).some((t) => t.id === 't' + n)) n++;
+  const at = (p) => ({ x: Math.round(p.x - END.w / 2), y: Math.round(p.y - END.head / 2) });
+  return { d: { ...d, tunnels: tunnelsOf(d).concat({ id: 't' + n, name: 'New tunnel', ends: [at(from), at(to)] }) }, id: 't' + n };
+}
+export const setTunnel = (d, id, over) => ({ ...d, tunnels: tunnelsOf(d).map((t) => (t.id === id ? { ...t, ...over } : t)) });
+export const moveEnd = (d, id, i, x, y) => ({ ...d, tunnels: tunnelsOf(d).map((t) => (t.id === id ? { ...t, ends: t.ends.map((p, j) => (j === i ? { x: Math.round(x), y: Math.round(y) } : p)) } : t)) });
+
+const direct = ({ t, e, n, ...l }) => l;
+const twin = (l, m) => l.a === m.a && l.b === m.b && (l.p || '') === (m.p || '') && (l.q || '') === (m.q || '') && unitOf(l) === unitOf(m);
+/* The lines with one of them changed, and left out where it would then be another that is there. */
+const changed = (d, is, fn) => { const l = d.lines.find(is), next = l && fn(l); return !l ? d : { ...d, lines: next && !d.lines.some((x) => x !== l && twin(x, next)) ? d.lines.map((x) => (x === l ? next : x)) : d.lines.filter((x) => x !== l) }; };
+function loosened(d, l) {
+  let n = 1;
+  while (d.lines.some((x) => x !== l && twin(x, { ...l, n }))) n++;
+  return { ...l, n };
+}
+/* A line from a card into a tunnel, loose at the other end. */
+export const enter = (d, a, p, t, e, over = {}) => { const l = loosened(d, { a, b: '', ...(p && { p }), t, e, ...over }); return { d: { ...d, lines: d.lines.concat(l) }, l }; };
+/* A loose line joined to a card at the far side, or one joined there to another card. */
+export const joinFar = (d, is, b, q = '') => { const was = d.lines.find(is); return !was || was.a === b ? d : changed(d, is, ({ n, q: old, ...l }) => ({ ...l, b, ...(q && { q }) })); };
+/* A line already drawn goes in by the end nearer to its first card. It stays joined when its last card is at the other, and is loose there when not. */
+export function sendThrough(d, is, id) {
+  const t = tunnelsOf(d).find((x) => x.id === id), mid = (c) => ({ x: c.x + CARD.w / 2, y: c.y + CARD.h / 2 });
+  const near = (cid) => { const c = mid(d.cards.find((x) => x.id === cid)), far = t.ends.map((p) => Math.hypot(p.x + END.w / 2 - c.x, p.y + END.head - c.y)); return far[0] <= far[1] ? 0 : 1; };
+  return changed(d, is, (l) => { const e = near(l.a); if (near(l.b) !== e) return { ...direct(l), t: id, e }; const { b, q, ...rest } = direct(l); return loosened(d, { ...rest, b: '', t: id, e }); });
+}
+/* Out of its tunnel a joined line is an ordinary one again; a loose one joins nothing and goes. */
+export const takeOut = (d, is) => changed(d, is, (l) => (l.b ? direct(l) : null));
+export const dropTunnel = (d, id) => { const out = through(d, id).reduce((x, l) => takeOut(x, (m) => m === l), d); return { ...out, tunnels: tunnelsOf(d).filter((t) => t.id !== id) }; };
+
+/* ------------------------------------------------------------ places */
+
+/* What lies together, as boxes with what each is: cards, regions and ends nearer to each other than a screen's gap, and an end with the cards joined to it. */
+export function places(d, heightOf, outlines) {
+  const all = [...d.cards.map((c) => ({ x: c.x, y: c.y, w: CARD.w, h: heightOf(c), card: c })), ...outlines, ...endsOf(d)], group = all.map((_, i) => i);
+  const root = (i) => (group[i] === i ? i : (group[i] = root(group[i])));
+  const gap = (a, b) => Math.max(b.x - a.x - a.w, a.x - b.x - b.w, b.y - a.y - a.h, a.y - b.y - b.h);
+  for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) if (gap(all[i], all[j]) < APART) group[root(i)] = root(j);
+  const at = new Map(all.map((x, i) => [x.card ? x.card.id : x.id, i])), one = (a, b) => { if (at.has(a) && at.has(b)) group[root(at.get(a))] = root(at.get(b)); };
+  for (const l of d.lines) if (l.t) { one(l.a, `${l.t}:${l.e}`); if (l.b) one(l.b, `${l.t}:${1 - l.e}`); }
+  const out = new Map();
+  all.forEach((x, i) => { const r = root(i); if (!out.has(r)) out.set(r, []); out.get(r).push(x); });
+  return [...out.values()];
+}
+/* The place a point is in or nearest to; with no point, the one with the most cards. */
+export function placeAt(all, at) {
+  const far = (x) => Math.hypot(Math.max(x.x - at.x, 0, at.x - x.x - x.w), Math.max(x.y - at.y, 0, at.y - x.y - x.h)), cards = (p) => p.filter((x) => x.card).length;
+  return all.slice().sort((p, q) => (at ? Math.min(...p.map(far)) - Math.min(...q.map(far)) : cards(q) - cards(p)))[0] || [];
+}
+
+/* ------------------------------------------------------------ drawing */
+
+const GO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8h8M7.500 4.500 11 8l-3.500 3.500M13.500 3v10"/></svg>'.replace(/(\d)\.500/g, '$1.5');
+/* Both ends of every tunnel: its name, the way to the other side, and a row for each line with the card it comes from or goes to. */
+export function tunnelsHtml(P, styleOf, kindOf, seen) {
+  const name = (id) => (P.d.cards.find((c) => c.id === id) || {}).method;
+  return tunnelsOf(P.d).map((t) => [0, 1].map((i) => {
+    const lines = through(P.d, t.id), r = endRect(P.d, t, i), on = P.tunnel === t.id, named = P.naming === t.id && P.end === i;
+    const rows = lines.map((l) => {
+      const inn = l.e === i, k = kindOf(P.d, l), other = inn ? (l.b ? `to ${name(l.b)}` : 'loose at the other side') : `from ${name(l.a)}`;
+      return `<div class="pl-through${!inn && !l.b ? ' loose' : ''}${seen && !seen(l) ? ' off' : ''}"${k ? ` style="${styleOf(k)}"` : ''} data-a="${esc(l.a)}" data-b="${esc(l.b)}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" data-u="${esc(unitOf(l))}"${inn ? '' : ' data-loose="1"'}` +
+        ` title="${esc(inn ? `${name(l.a)} goes in here, ${other}` : l.b ? `${other}, to ${name(l.b)}. Drag it to another card to join it there instead.` : `${other}. Drag it to a card to join it.`)}"><i></i><span>${esc(other)}</span>${!inn && !l.b ? '<b aria-hidden="true"></b>' : ''}</div>`;
+    }).join('') || '<p class="pl-none">Join a card to this end.</p>';
+    return `<div class="pl-end${on ? ' on' : ''}${seen && !lines.some(seen) ? ' off' : ''}" data-tunnel="${t.id}" data-end="${i}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px"><div class="pl-ehead">` +
+      (named ? `<input data-plr value="${esc(t.name)}" maxlength="60" autocomplete="off" aria-label="The tunnel's name">`
+        : `<button type="button" class="pl-ename" data-pl="tunnel" data-id="${t.id}" data-end="${i}" aria-pressed="${on}" title="Drag to move this end. Double-click to rename, right-click for more.">${esc(t.name)}</button>`) +
+      `<button type="button" class="pl-go" data-pl="travel" data-id="${t.id}" data-end="${1 - i}" aria-label="Go to the other side of ${esc(t.name)}" title="Go to the other side">${GO}</button></div>${rows}</div>`;
+  }).join('')).join('');
+}
+/* In a line's menu: the tunnels it can be sent through, or the way out of the one it is in. */
+export function tunnelItems(d, l) {
+  if (!l || !tunnelsOf(d).length) return '';
+  const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
+  return `<hr>${l.t ? (l.b ? item('outof', 'Take out of the tunnel') : '') : tunnelsOf(d).map((t) => item('through', `Through ${esc(t.name)}`, ` data-id="${t.id}"`)).join('')}`.replace(/^<hr>$/, '');
+}

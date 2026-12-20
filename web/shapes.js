@@ -29,6 +29,7 @@ function inset(c, w, h, [x, y], across) {
 /* A line's points with both ends drawn on to the edges of its two cards. */
 export function toEdges(points, a, b, w, heightOf) {
   const on = (c, p, next) => {
+    if (!c) return p;   // a tunnel's end is as wide as its box
     const across = p[1] === next[1], far = inset(c, w, heightOf(c), p, across);
     return far < 0.5 ? p : across ? [p[0] - Math.sign(next[0] - p[0]) * far, p[1]] : [p[0], p[1] - Math.sign(next[1] - p[1]) * far];
   };

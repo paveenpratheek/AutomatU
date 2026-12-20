@@ -309,3 +309,28 @@ def test_a_design_keeps_its_flows_and_an_agent_reads_them_step_by_step(lib):
     for bad_flows, f in (([flows[0], flows[0]], {}), ([PlanFlow(id="", name="x")], {}), ([], {"f1": 1}), (flows, {"f1": 0}), ([PlanFlow(id=f"f{i}", name="x") for i in range(25)], {})):
         with pytest.raises(ValueError):
             planner.save(d["id"], d["rev"], "Flows", cards, [PlanLine(a="a", b="b", f=f)], [], kinds, bad_flows)
+
+
+def test_a_line_goes_through_a_tunnel_and_an_agent_reads_what_it_joins(lib):
+    from pydantic import ValidationError
+
+    from automatu.models import PlanFlow, PlanTunnel
+    cards = [PlacedCard(id=i, job="System", method=m) for i, m in (("a", "Agent"), ("b", "Record"))]
+    gitx = PlanTunnel(id="t1", name=" GitX ", ends=[{"x": 0, "y": 0}, {"x": 5000, "y": 0}])
+    lines = [PlanLine(a="a", b="b", t="t1", f={"f1": 1}), PlanLine(a="b", b="", t="t1", e=1, n=1), PlanLine(a="b", t="t1", e=1, n=2), PlanLine(a="b", t="t1", e=1, n=2), PlanLine(a="a", b="b")]
+    d = planner.make("Dug")
+    assert d["tunnels"] == []
+    d = planner.save(d["id"], d["rev"], "Dug", cards, lines, [], [], [PlanFlow(id="f1", name="Asks")], None, [gitx])
+    assert d["tunnels"] == [{"id": "t1", "name": "GitX", "ends": [{"x": 0, "y": 0}, {"x": 5000, "y": 0}]}]
+    assert d["lines"] == [{"a": "a", "b": "b", "f": {"f1": 1}, "t": "t1", "e": 0}, {"a": "b", "b": "", "t": "t1", "e": 1, "n": 1}, {"a": "b", "b": "", "t": "t1", "e": 1, "n": 2}, {"a": "a", "b": "b"}]
+    r = planner.for_agent("Dug")
+    assert r.tunnels == ["GitX: 3 lines, 2 of them loose"] and r.flows[0].steps == ["System > Agent to System > Record: by the tunnel GitX"]
+    assert (r.lines[0].target, r.lines[0].tunnel, r.lines[1].target) == ("System > Record", "GitX", "") and "loose" in r.lines[1].why
+    assert planner.copy(d["id"], "Dug 2")["tunnels"] == d["tunnels"]
+    assert len(planner.save(d["id"], d["rev"], "Dug", cards, [PlanLine(a="a", b="b", t="t1")])["tunnels"]) == 1, "a page that knows of no tunnels leaves them"
+    d = planner.design(d["id"])
+    for bad_lines, tunnels in (([PlanLine(a="a", b="")], [gitx]), ([PlanLine(a="a", b="b", t="t9")], [gitx]), ([PlanLine(a="a", b="b", t="t1")], []), ([PlanLine(a="a", b="zz", t="t1")], [gitx]), ([], [gitx, gitx])):
+        with pytest.raises(ValueError):
+            planner.save(d["id"], d["rev"], "Dug", cards, bad_lines, [], [], [], None, tunnels)
+    with pytest.raises(ValidationError):
+        PlanTunnel(id="t", name="x", ends=[{"x": 0, "y": 0}])

@@ -236,7 +236,7 @@ test('a click on a line does nothing; its menu erases that line and marks it', (
   assert.doesNotMatch(plain, /data-pl=|pl-line on/, 'nothing for a click to reach');
   assert.equal(open.split('pl-line on').length, 2, 'one line is marked');
   assert.match(open, /pl-line on.*?<title>client to host/);
-  assert.match(menuHtml({ d, menu }), new RegExp(`data-pl="cut" data-a="${id[0]}" data-b="${id[1]}" data-p="p1" data-q="p1">Erase<`));
+  assert.match(menuHtml({ d, menu }), new RegExp(`data-pl="cut" data-a="${id[0]}" data-b="${id[1]}" data-p="p1" data-q="p1" data-u="">Erase<`));
   assert.equal(menuHtml({ d, menu: null }), '');
   assert.match(menuHtml({ d, menu: { kind: 'card' } }), /data-pl="twin">Duplicate<.*data-pl="drop"[^>]*>Remove</);
   assert.doesNotMatch(menuHtml({ d, menu: { ...menu, p: '"><img>' } }), /<img/);

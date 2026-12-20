@@ -113,7 +113,8 @@ const around = (at, pa, pb, steps) => at.map((all, k) => { const m = Math.round(
 /*
  * boxes: the cards, { id, x, y, w, h, face }, face being the height of the part
  * above its protocols. wires: { a, b, out, into }, out and into the level of
- * the protocol it leaves by or ends at, or null. Gives each wire its points, in
+ * the protocol it leaves by or ends at, or null; outBy and intoBy the sides it
+ * may then use, the right and the left when not said. Gives each wire its points, in
  * the order given, and whether it ends at the dot in the middle of its side.
  * kept: wires to leave as they were drawn, by their place in the list, so that
  * a card being dragged costs only its own lines.
@@ -123,7 +124,7 @@ export function routes(boxes, wires, kept = []) {
   const plan = wires.map((w, i) => ({ w, i })).filter(({ i }) => !kept[i]).map(({ w, i }) => {
     const a = by.get(w.a), b = by.get(w.b);
     let best = null;
-    for (const from of w.out != null ? ['right'] : Object.keys(SIDES)) for (const to of w.into != null ? ['left'] : Object.keys(SIDES)) {
+    for (const from of w.outBy || (w.out != null ? ['right'] : Object.keys(SIDES))) for (const to of w.intoBy || (w.into != null ? ['left'] : Object.keys(SIDES))) {
       const side = SIDES[from].cost + SIDES[to].cost + (from === 'left' ? 60 : 0) + (to === 'right' ? 60 : 0);
       const pa = portOf(a, from, 0, w.out), pb = portOf(b, to, 0, w.into);
       const got = cheapest(a, b, pa, pb, boxes, around(close, pa, pb, 0), [STUB], [], best ? best.cost - side : Infinity);

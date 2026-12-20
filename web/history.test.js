@@ -5,7 +5,7 @@ import { go, history, keyOf, recite, remember } from './history.js';
 import { dropCard, join, setCard } from './planner.js';
 
 const card = (id, x, over = {}) => ({ id, card: null, x, y: 0, job: 'j', method: id, tools: '', takes: [], gives: [], boxes: [], cited: {}, protocols: [], ...over });
-const base = () => ({ id: 1, rev: 5, name: 'D', cards: [card('a', 0, { boxes: ['h:C/t/1'], cited: { 'h:C/t/1': 'haiku' } }), card('b', 400)], lines: [{ a: 'a', b: 'b', k: 'k1', f: { f1: 1 } }], regions: [], kinds: [{ id: 'k1' }], flows: [{ id: 'f1' }] });
+const base = () => ({ id: 1, rev: 5, name: 'D', cards: [card('a', 0, { boxes: ['h:C/t/1'], cited: { 'h:C/t/1': 'haiku' } }), card('b', 400)], lines: [{ a: 'a', b: 'b', k: 'k1', f: { f1: 1 } }], regions: [], kinds: [{ id: 'k1' }], flows: [{ id: 'f1' }], tunnels: [] });
 const change = (h, d, tag, at) => { remember(h, d, tag, at); return d; };
 
 test('a removed card comes back with its lines, flow and plan boxes, and goes again', () => {

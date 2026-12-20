@@ -828,11 +828,26 @@ class PlacedCard(BaseModel):
 
 class PlanLine(BaseModel):
     a: str                     # the card that gives
-    b: str                     # the card that takes
+    b: str = ""                # the card that takes; empty while a line through a tunnel is loose at its other side
     p: str = ""                # the protocol of a it leaves by, when it leaves by one
     q: str = ""                # the protocol of b it ends at, when it ends at one (t-70852f365b)
     k: str = ""                # its kind, by id: what the line means; none for a plain line
     f: dict[str, int] = {}     # its step in each flow it is in, by the flow's id (t-9e689d8498)
+    t: str = ""                # the tunnel it goes through, by id (t-ade0c40d04)
+    e: Literal[0, 1] = 0       # the end it goes in by
+    n: int = Field(0, ge=0, le=100_000)   # while loose, what tells it from others out of the same card
+
+
+class PlanPoint(BaseModel):
+    x: float = Field(ge=-1e6, le=1e6)
+    y: float = Field(ge=-1e6, le=1e6)
+
+
+class PlanTunnel(BaseModel):
+    """Two ends, however far apart: a line into one comes out of the other (t-deb71e8186)."""
+    id: str
+    name: str
+    ends: list[PlanPoint] = Field(min_length=2, max_length=2)
 
 
 class PlanFlow(BaseModel):
@@ -872,6 +887,7 @@ class DesignSave(BaseModel):
     regions: list[PlanRegion] | None = None   # None: the page knows of none, so they stay as they are (t-5ba6e035fb)
     kinds: list[LineKind] | None = None       # None: a page from before lines had kinds; they and the lines' own stay
     flows: list[PlanFlow] | None = None       # None: as kinds
+    tunnels: list[PlanTunnel] | None = None   # None: as kinds
     back: list[str] = []       # the cards undo brought back, by id: each has the plan boxes it cited (t-35a46c4980)
 
 
@@ -909,6 +925,7 @@ class DesignLine(BaseModel):
     source: str
     target: str
     means: str = ""            # what the user says passes along it, the name of its kind
+    tunnel: str = ""           # the tunnel it goes through, when the cards are drawn in places apart
     through: str = ""          # the protocol it leaves by, such as "MCP client"
     into: str = ""             # the protocol it ends at, such as "MCP host"
     matches: bool | None = None
@@ -931,6 +948,7 @@ class DesignAnswer(BaseModel):
     cards: list[DesignCard] = []
     lines: list[DesignLine] = []
     flows: list[DesignFlow] = []
+    tunnels: list[str] = []    # each with how many lines go through it, and how many of them are loose
     how_to_use: str = ""
 
 

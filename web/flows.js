@@ -7,6 +7,7 @@
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { pencil } from './kinds.js';
+import { tunnelsOf } from './tunnels.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MOST = 24;
@@ -43,12 +44,12 @@ export function raise(d, id, n) {
 /* What a chosen flow shows: each of its lines with its number, and its cards. Nothing when none is chosen or it has no line yet. */
 export function shownBy(d, id) {
   const lines = linesIn(d, id);
-  return lines.length ? { no: new Map(lines.map((l, i) => [l, i + 1])), cards: new Set(lines.flatMap((l) => [l.a, l.b])) } : null;
+  return lines.length ? { no: new Map(lines.map((l, i) => [l, i + 1])), cards: new Set(lines.flatMap((l) => [l.a, l.b])), tunnels: new Set(lines.map((l) => l.t)) } : null;
 }
 
 function formHtml(P) {
-  const E = P.flowEdit, lines = linesIn(P.d, E.id), n = lines.length, name = (id) => esc(P.d.cards.find((c) => c.id === id).method);
-  const steps = !n ? '' : `<ol class="pl-steps">${lines.map((l, i) => `<li><b>${i + 1}</b><span>${name(l.a)} to ${name(l.b)}</span>${i ? `<button type="button" data-pl="flowup" data-n="${i + 1}" aria-label="Move step ${i + 1} up" title="Move it up">↑</button>` : ''}</li>`).join('')}</ol>`;
+  const E = P.flowEdit, lines = linesIn(P.d, E.id), n = lines.length, name = (id, l) => esc(id ? P.d.cards.find((c) => c.id === id).method : `the tunnel ${tunnelsOf(P.d).find((t) => t.id === l.t).name}`);
+  const steps = !n ? '' : `<ol class="pl-steps">${lines.map((l, i) => `<li><b>${i + 1}</b><span>${name(l.a)} to ${name(l.b, l)}</span>${i ? `<button type="button" data-pl="flowup" data-n="${i + 1}" aria-label="Move step ${i + 1} up" title="Move it up">↑</button>` : ''}</li>`).join('')}</ol>`;
   return `<div class="pl-kform"><label>What flows<input data-plflow value="${esc(E.name)}" maxlength="60" autocomplete="off" placeholder="You ask Knowledge Desk"></label>${steps}` +
     (E.sure ? `<p>The flow goes. Its ${n} line${n === 1 ? ' stays' : 's stay'} in the design.</p>` : '') +
     `<div class="pl-kacts">${E.id ? `<button type="button" class="kbtn" data-pl="flowclose">Done</button><button type="button" class="kbtn quiet${E.sure ? ' hot' : ''}" data-pl="unflow">${E.sure ? 'Remove anyway' : 'Remove'}</button>`

@@ -19,6 +19,7 @@ import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
 import { longest, pathOfPoints, routes } from './routes.js';
 import { shapeItems, shapeOf, toEdges } from './shapes.js';
+import { END, endsOf, rowAt, tunnelItems, tunnelsHtml, tunnelsOf, unitOf } from './tunnels.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const W = 224, H = 92, ROW = 30;   // a card's face, and one protocol under it
@@ -148,7 +149,7 @@ export const ownCard = (id, at) => ({
 });
 
 export function place(d, card, at) {
-  const spot = at || freeSpot(d.cards, heightOf(card || {}), outlines(d)), id = newId(d.cards);
+  const spot = at || freeSpot(d.cards, heightOf(card || {}), outlines(d).concat(endsOf(d))), id = newId(d.cards);
   return { d: { ...d, cards: d.cards.concat(card ? copyOf(card, id, spot) : ownCard(id, spot)) }, id };
 }
 /* A second card just like it, beside it and in the same region; its lines are the first one's alone (t-af21611212). */
@@ -164,12 +165,16 @@ export function duplicate(d, id) {
 export function swapCard(d, id, card) {
   const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? { ...copyOf(card, id, c), shape: shapeOf(c) } : c)), lines: [] };
   const its = (here, p) => { const old = here && protocolOf(was, p), now = old && protocols(card).find((x) => x.kind === old.kind); return old ? (now ? now.id : '') : p; };
-  const moved = (x, l) => { const j = join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q), l.k); return l.f && j.lines.length > x.lines.length ? { ...j, lines: j.lines.map((m, i) => (i === x.lines.length ? { ...m, f: l.f } : m)) } : j; };
-  return makeRoom(d.lines.reduce(moved, next), id);
+  const lines = [];
+  for (const l of d.lines) {
+    const { p, q, ...rest } = l, np = its(l.a === id, p), nq = its(l.b === id, q);
+    if (!lines.some((m) => same(m, l.a, l.b, np, nq, unitOf(l)))) lines.push({ ...rest, ...(np && { p: np }), ...(nq && { q: nq }) });
+  }
+  return makeRoom({ ...next, lines }, id);
 }
 export const dropCard = (d, id) => ({ ...d, cards: d.cards.filter((c) => c.id !== id), lines: d.lines.filter((l) => l.a !== id && l.b !== id) });
 export const setCard = (d, id, over) => ({ ...d, cards: d.cards.map((c) => (c.id === id ? { ...c, ...over } : c)) });
-export const same = (l, a, b, p, q) => l.a === a && l.b === b && (l.p || '') === (p || '') && (l.q || '') === (q || '');
+export const same = (l, a, b, p, q, u = '') => l.a === a && l.b === b && (l.p || '') === (p || '') && (l.q || '') === (q || '') && unitOf(l) === (u || '');   // u: the tunnel it goes through
 /* p is the protocol of a it leaves by, q the one of b it ends at, k its kind.
    Joined again, a line takes the kind it is joined with now (t-a20623ae33). */
 export function join(d, a, b, p = '', q = '', k) {
@@ -177,8 +182,8 @@ export function join(d, a, b, p = '', q = '', k) {
   if (d.lines.some((l) => same(l, a, b, p, q))) return k === undefined ? d : paint(d, a, b, p, q, k);
   return { ...d, lines: d.lines.concat(ofKind({ a, b, ...(p && { p }), ...(q && { q }) }, k)) };
 }
-export const paint = (d, a, b, p, q, k) => ({ ...d, lines: d.lines.map((l) => (same(l, a, b, p, q) ? ofKind(l, k) : l)) });
-export const cut = (d, a, b, p = '', q = '') => ({ ...d, lines: d.lines.filter((l) => !same(l, a, b, p, q)) });
+export const paint = (d, a, b, p, q, k, u) => ({ ...d, lines: d.lines.map((l) => (same(l, a, b, p, q, u) ? ofKind(l, k) : l)) });
+export const cut = (d, a, b, p = '', q = '', u = '') => ({ ...d, lines: d.lines.filter((l) => !same(l, a, b, p, q, u)) });
 
 /* The other library cards that do the same job. */
 export const swaps = (cards, c) => (cards || []).filter((x) => x.job.toLowerCase() === c.job.trim().toLowerCase() && x.id !== c.card);
@@ -188,27 +193,38 @@ export const words = (s) => String(s || '').split(',').map((x) => x.trim()).filt
 
 /* Where each line runs, worked out again only when a card or a line has changed
    its place. While cards are held, only their own lines are (t-40f4e35f9a). */
-let last = { key: '', wires: [], out: [], whole: false };
+let last = { key: '', wires: [], ways: [], out: [], whole: false };
+const BOTH = ['left', 'right'];
 export function routesOf(d, held = []) {
   const level = (id, p) => { const c = d.cards.find((x) => x.id === id), n = p ? protocols(c).findIndex((x) => x.id === p) : -1; return n < 0 ? null : c.y + H + ROW * (n + 0.5); };
-  const boxes = d.cards.map((c) => ({ id: c.id, x: c.x, y: c.y, w: W, h: heightOf(c), face: H }));
-  const wires = d.lines.map((l) => ({ a: l.a, b: l.b, out: level(l.a, l.p), into: level(l.b, l.q) })), key = JSON.stringify([boxes, wires]);
+  const boxes = d.cards.map((c) => ({ id: c.id, x: c.x, y: c.y, w: W, h: heightOf(c), face: H })).concat(endsOf(d).map((e) => ({ ...e, face: END.head })));
+  /* One through a tunnel is two ways: to the end it goes in by, and from the other, when it is joined there. */
+  const wires = [], legs = d.lines.map((l) => {
+    const first = wires.length, out = { a: l.a, out: level(l.a, l.p) };
+    if (!l.t) { wires.push({ ...out, b: l.b, into: level(l.b, l.q) }); return [first]; }
+    wires.push({ ...out, b: `${l.t}:${l.e}`, into: rowAt(d, l, l.e), intoBy: BOTH });
+    if (l.b) wires.push({ a: `${l.t}:${1 - l.e}`, out: rowAt(d, l, 1 - l.e), outBy: BOTH, b: l.b, into: level(l.b, l.q) });
+    return l.b ? [first, first + 1] : [first];
+  });
+  const key = JSON.stringify([boxes, wires, legs]);
   if (key === last.key && (held.length || last.whole)) return last.out;
   const alike = held.length && last.wires.length === wires.length;
-  const kept = alike ? wires.map((w, i) => (!held.includes(w.a) && !held.includes(w.b) && JSON.stringify(w) === JSON.stringify(last.wires[i]) ? last.out[i] : undefined)) : [];
-  last = { key, wires, out: routes(boxes, wires, kept), whole: !held.length };
+  const kept = alike ? wires.map((w, i) => (!held.includes(w.a) && !held.includes(w.b) && JSON.stringify(w) === JSON.stringify(last.wires[i]) ? last.ways[i] : undefined)) : [];
+  const ways = routes(boxes, wires, kept);
+  last = { key, wires, ways, out: legs.map(([i, j]) => (j === undefined ? ways[i] : { ...ways[i], far: ways[j] })), whole: !held.length };
   return last.out;
 }
 const arrow = (id, color) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0.5 0.5 7.5 4 0.5 7.5Z" style="fill:${color}"/></marker>`;
 const ARROWS = arrow('pl-arr', PLAIN) + arrow('pl-arr-bad', 'var(--hot)') + Object.entries(COLORS).map(([k, v]) => arrow('pl-arr-' + k, v)).join('');
 /* The view that shows every card and region below the tool ribbon, never larger than life. */
 const RIBBON = 56;
+export const LEAST_ZOOM = 0.05;   // far enough out to see both sides of a long tunnel
 export function fitTo(cards, w, h, regions = []) {
   const all = cards.map((c) => ({ x: c.x, y: c.y, w: W, h: heightOf(c) })).concat(regions);
   if (!all.length) return { tx: 40, ty: 40 + RIBBON, z: 1 };
   const l = Math.min(...all.map((c) => c.x)), t = Math.min(...all.map((c) => c.y));
   const r = Math.max(...all.map((c) => c.x + c.w)), b = Math.max(...all.map((c) => c.y + c.h));
-  const z = Math.max(0.15, Math.min(1, (w - 80) / (r - l), (h - RIBBON - 100) / (b - t)));
+  const z = Math.max(LEAST_ZOOM, Math.min(1, (w - 80) / (r - l), (h - RIBBON - 100) / (b - t)));
   return { z, tx: (w - (r - l) * z) / 2 - l * z, ty: RIBBON + (h - RIBBON - (b - t) * z) / 2 - t * z };
 }
 
@@ -261,11 +277,12 @@ export function cardsHtml(P) {
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
       `title="${esc([label(p), protocolSaid(p), KINDS[p.kind].one && p.tools.join(', ')].filter(Boolean).join(' · '))}"><b>${label(p)}</b><span>${esc(protocolSaid(p))}</span></button>` +
       (sends(p) ? `<span class="pl-dot out" data-out="${c.id}" data-p="${esc(p.id)}" aria-hidden="true" title="Drag to a card it reaches through ${p.kind}, or to that card's ${p.kind}"></span>` : '') + '</div>').join('') +
-    '</div>').join('');
+    '</div>').join('') + tunnelsHtml(P, styleOf, kindOf, flow && ((l) => flow.no.has(l))) + (P.dig ? `<div class="pl-dig" style="left:${P.dig.x - END.w / 2}px;top:${P.dig.y - END.head / 2}px"></div>` : '');
 }
 
 /* How a line goes, in words, and whether its ends suit each other. Over a protocol only the roles are judged (t-da7ff76f72). */
 function judge(a, b, l) {
+  if (!b) return { over: '', why: '', bad: false };   // loose: it is joined to nothing yet
   const out = protocolOf(a, l.p), into = protocolOf(b, l.q);
   const over = [out && `through ${label(out)}`, into && `into its ${label(into)}`].filter(Boolean).join(' ');
   const why = over ? against(a, b, l) : matches(a, b) === false ? `gives ${a.gives.join(', ')}, takes ${b.takes.join(', ')}` : '';
@@ -281,11 +298,12 @@ export function linesHtml(d, { drag, menu, held, kind, flow, picking } = {}) {
   const drawn = d.lines.map((l, i) => {
     const no = only ? only.no.get(l) : 0;
     if (only && !no && !picking) return '';
-    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot } = ways[i], p = pathOfPoints(toEdges(points, a, b, W, heightOf), dot ? 7 : 1);
-    const why = (k ? k.name + ': ' : '') + `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), { x, y } = bad ? longest(points) : {};
-    return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${picking && flow && !no ? ' faint' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
+    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot, far } = ways[i], tunnel = l.t && tunnelsOf(d).find((t) => t.id === l.t);
+    const p = pathOfPoints(toEdges(points, a, l.t ? null : b, W, heightOf), dot && !l.t ? 7 : 1) + (far ? pathOfPoints(toEdges(far.points, null, b, W, heightOf), far.dot ? 7 : 1) : '');
+    const why = (k ? k.name + ': ' : '') + `${a.method} to ${b ? b.method : 'nothing yet'}` + (tunnel ? ` through the tunnel ${tunnel.name}` : '') + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), { x, y } = bad ? longest(points) : {};
+    return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${picking && flow && !no ? ' faint' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q, menu.u) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
       (bad ? `<g class="mark" transform="translate(${x} ${y})"><circle r="8"/><path d="M0 -4V1M0 3.6V4"/></g>` : '') +
-      `<path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
+      `<path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" data-u="${esc(unitOf(l))}">` +
       `<title>${esc(why.replace(/\.$/, ''))}. ${picking ? (no ? 'Click to take it out of the flow' : 'Click to add it to the flow') : `Right-click to ${kindsOf(d).length ? 'change or erase it' : 'erase'}`}.</title></path></g>`;
   }).join('');
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" style="${styleOf(kindsOf(d).find((k) => k.id === kind))}" d="${dragPath(drag)}"/>` : '');
@@ -296,25 +314,27 @@ export function numbersHtml(d, flow, held) {
   return !only ? '' : d.lines.map((l, i) => {
     const no = only.no.get(l);
     if (!no) return '';
-    const { x, y, long, flat } = longest(ways[i].points), k = kindOf(d, l), bad = judge(d.cards.find((c) => c.id === l.a), d.cards.find((c) => c.id === l.b), l).bad;
-    return `<g class="step${long < 80 || bad ? (flat ? ' above' : ' beside') : ''}" transform="translate(${x} ${y})"${k ? ` style="${styleOf(k)}"` : ''}><g><circle r="10"/><text text-anchor="middle" dy="3.8">${no}</text></g></g>`;
+    const k = kindOf(d, l), bad = judge(d.cards.find((c) => c.id === l.a), d.cards.find((c) => c.id === l.b), l).bad;
+    return [ways[i], ways[i].far].filter(Boolean).map((w) => { const { x, y, long, flat } = longest(w.points); return `<g class="step${long < 80 || bad ? (flat ? ' above' : ' beside') : ''}" transform="translate(${x} ${y})"${k ? ` style="${styleOf(k)}"` : ''}><g><circle r="10"/><text text-anchor="middle" dy="3.8">${no}</text></g></g>`; }).join('');   // on both sides of a tunnel
   }).join('');
 }
 /* The line being drawn: out of the side nearer to the pointer, then to it. */
-function dragPath({ a, p, x, y }) {
+function dragPath({ a, p, x, y, from }) {
+  if (from) { const m = from.right ? Math.max(from.x + 12, (from.x + x) / 2) : Math.min(from.x - 12, (from.x + x) / 2); return `M${from.x} ${from.y}H${m}V${y}H${x}`; }   // a loose line, from its row
   const c = protocolOf(a, p), n = c ? protocols(a).indexOf(c) : 0, right = c || x >= a.x + W / 2;
   const x1 = right ? a.x + W : a.x, y1 = c ? a.y + H + ROW * (n + 0.5) : a.y + H / 2, m = right ? Math.max(x1 + 16, (x1 + x) / 2) : Math.min(x1 - 16, (x1 + x) / 2);
   return `M${x1} ${y1}H${m}V${y}H${x}`;
 }
 
 /* What a right click offers: Erase on a line, Duplicate and Remove on a card; and, under the dots beside a design's name, Rename and Delete. */
-const MENUS = { line: 'This line', card: 'This card', design: 'This design', cite: 'This plan box' };
+const MENUS = { tunnel: 'This tunnel', line: 'This line', card: 'This card', design: 'This design', cite: 'This plan box' };
 export function menuHtml(P) {
   const M = P.menu;
   if (!M) return '';
   const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
   const items = M.kind === 'cite' ? peekHtml(M, P.d.cards.find((c) => c.id === P.sel)) + item('box', 'Open the box', ` data-ref="${esc(M.ref)}"`) + item('uncite', 'Remove', ` class="hot" data-ref="${esc(M.ref)}"`)
-    : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) + kindItems(P.d, P.d.lines.find((l) => same(l, M.a, M.b, M.p, M.q)))
+    : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}" data-u="${esc(M.u)}"`) + kindItems(P.d, P.d.lines.find((l) => same(l, M.a, M.b, M.p, M.q, M.u))) + tunnelItems(P.d, P.d.lines.find((l) => same(l, M.a, M.b, M.p, M.q, M.u)))
+    : M.kind === 'tunnel' ? item('travel', 'Go to the other side', ` data-id="${M.id}" data-end="${1 - M.end}"`) + item('nametunnel', 'Rename') + item('untunnel', 'Remove', ' class="hot"')
     : M.kind === 'design' ? item('rename', 'Rename') + item('copy', 'Duplicate') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"') + shapeItems(P.d && P.d.cards.find((c) => c.id === P.sel));
   return `<div class="pl-menu" role="menu" aria-label="${MENUS[M.kind]}">${items}</div>`;
 }
@@ -335,7 +355,7 @@ const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
   return p && p.role === 'agent' ? 'This ACP is an agent, which a client starts. Drag from the client to it.' : p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';
 };
-const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || flowTip(P) || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
+const now = (P) => (P.dialog === 'card' ? '' : P.tool === 'tunnel' && P.dig ? 'Now click where it comes out. Drag or scroll to get there, as far away as you like.' : (TOOLS[P.tool] || {}).tip || flowTip(P) || (P.tunnel ? 'Drag it to move this end. Its button goes to the other side; drag a loose line there to a card.' : '') || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
@@ -390,8 +410,8 @@ function infoHtml(P, c) {
   const other = (id) => P.d.cards.find((x) => x.id === id);
   const field = (k, label, v, hint = '') =>
     `<label>${label}<input data-plf="${k}" value="${esc(v)}" maxlength="120" autocomplete="off"${hint ? ` placeholder="${hint}"` : ''}></label>`;
-  const wire = (l, way, x) => { const { over, bad, why } = judge(other(l.a), other(l.b), l); const k = kindOf(P.d, l); return `<li><i>${way}</i><span>${esc(x.method)}</span>${k ? `<i class="pl-means">${sample(k, 26)}${esc(k.name)}</i>` : ''}${over ? `<i>${over}</i>` : ''}${bad ? `<em>${over ? esc(why) : 'does not match'}</em>` : ''}` +
-    `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc(other(l.b).method)}">Remove</button></li>`; };
+  const wire = (l, way, x) => { const { over, bad, why } = judge(other(l.a), other(l.b), l); const k = kindOf(P.d, l); return `<li><i>${way}</i><span>${x ? esc(x.method) : 'loose in a tunnel'}</span>${k ? `<i class="pl-means">${sample(k, 26)}${esc(k.name)}</i>` : ''}${over ? `<i>${over}</i>` : ''}${bad ? `<em>${over ? esc(why) : 'does not match'}</em>` : ''}` +
+    `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" data-u="${esc(unitOf(l))}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc((other(l.b) || { method: 'nothing' }).method)}">Remove</button></li>`; };
   const { from, to } = linesOf(P, c), free = freeBy(P, c, ''), alt = swaps(P.cards, c);
   return `<div class="pl-form">${field('method', 'Method', c.method)}${field('job', 'Job', c.job)}${field('tools', 'Tools', c.tools)}` +
     `${field('works_on', 'Works on', c.works_on, 'documents')}${field('takes', 'Takes', (c.takes || []).join(', '), 'question, passages')}` +

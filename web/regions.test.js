@@ -19,8 +19,8 @@ test('a card is in the region its middle lies in, the innermost first', () => {
 
 test('a region takes what lies in it along, and nothing else', () => {
   const d = design(), held = heldBy(d, 'r1');
-  assert.deepEqual(held, { cards: ['a', 'b'], regions: ['r2'] });
-  assert.deepEqual(heldBy(d, 'r2'), { cards: ['b'], regions: [] });
+  assert.deepEqual(held, { ends: [], cards: ['a', 'b'], regions: ['r2'] });
+  assert.deepEqual(heldBy(d, 'r2'), { ends: [], cards: ['b'], regions: [] });
   const m = moveRegion(d, 'r1', held, 10.4, -5);
   assert.deepEqual(m.cards.map((x) => [x.x, x.y]), [[30, 15], [330, 15], [900, 20]]);
   assert.deepEqual(m.regions.map((r) => [r.x, r.y]), [[10, -5], [310, 0]]);
@@ -66,8 +66,8 @@ test('the larger region lies behind, and a name cannot put markup on the page', 
 
 test('the ribbon shows the tool in use, and one letter takes another', () => {
   const html = ribbonHtml('region');
-  assert.deepEqual([...html.matchAll(/data-tool="(\w+)" aria-pressed="(\w+)"/g)].map((m) => m[1] + ' ' + m[2]), ['select false', 'pan false', 'card false', 'connect false', 'region true', 'flow false']);
-  assert.deepEqual(['v', 'h', 'c', 'l', 'R', 'f', 'x', 'Enter'].map(toolFor), ['select', 'pan', 'card', 'connect', 'region', 'flow', '', '']);
+  assert.deepEqual([...html.matchAll(/data-tool="(\w+)" aria-pressed="(\w+)"/g)].map((m) => m[1] + ' ' + m[2]), ['select false', 'pan false', 'card false', 'connect false', 'region true', 'flow false', 'tunnel false']);
+  assert.deepEqual(['v', 'h', 'c', 'l', 'R', 'f', 't', 'x', 'Enter'].map(toolFor), ['select', 'pan', 'card', 'connect', 'region', 'flow', 'tunnel', '', '']);
   const P = { d: design(), tool: 'region' };
   assert.match(spaceHint(P), /Drag over the cards/);
   assert.equal(spaceHint({ ...P, tool: 'select' }), '');

@@ -18,7 +18,8 @@ const within = (a, b) => a.id !== b.id && size(a) < size(b) && a.x >= b.x && a.y
 /* What lies in a region, and moves with it. */
 export const heldBy = (d, id) => {
   const r = regionsOf(d).find((x) => x.id === id);
-  return r ? { cards: d.cards.filter((c) => holds(r, c)).map((c) => c.id), regions: regionsOf(d).filter((x) => within(x, r)).map((x) => x.id) } : { cards: [], regions: [] };
+  const ends = (d.tunnels || []).flatMap((t) => t.ends.map((p, i) => ({ id: `${t.id}:${i}`, ...p })));   // a tunnel's end goes with the region it is in
+  return r ? { ends: ends.filter((p) => holds(r, p)).map((p) => p.id), cards: d.cards.filter((c) => holds(r, c)).map((c) => c.id), regions: regionsOf(d).filter((x) => within(x, r)).map((x) => x.id) } : { ends: [], cards: [], regions: [] };
 };
 /* The innermost region a card lies in. */
 export const regionOf = (d, c) => regionsOf(d).filter((r) => holds(r, c)).sort((a, b) => size(a) - size(b))[0] || null;
@@ -37,7 +38,8 @@ export const dropRegion = (d, id) => ({ ...d, regions: regionsOf(d).filter((r) =
 /* Moved by its name, with what lay in it when it was taken hold of. */
 export function moveRegion(d, id, held, dx, dy) {
   const by = (x) => ({ ...x, x: Math.round(x.x + dx), y: Math.round(x.y + dy) });
-  return { ...d, cards: d.cards.map((c) => (held.cards.includes(c.id) ? by(c) : c)), regions: regionsOf(d).map((r) => (r.id === id || held.regions.includes(r.id) ? by(r) : r)) };
+  const ends = held.ends || [], tunnels = ends.length && { tunnels: d.tunnels.map((t) => ({ ...t, ends: t.ends.map((p, i) => (ends.includes(`${t.id}:${i}`) ? by(p) : p)) })) };
+  return { ...d, ...tunnels, cards: d.cards.map((c) => (held.cards.includes(c.id) ? by(c) : c)), regions: regionsOf(d).map((r) => (r.id === id || held.regions.includes(r.id) ? by(r) : r)) };
 }
 /* A card that grew, and those it pushed down, stay inside the regions they were in: each stretches, and so do those around it. */
 export function stretch(was, d, ids, heightOf) {
@@ -72,6 +74,7 @@ const ICON = {
   card: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 10.5h6M6 13.5h9"/>',
   connect: '<circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7 17 17 7"/>',
   region: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3"/>',
+  tunnel: '<path d="M3 20v-8a5 5 0 0 1 10 0v8zM16 8.5A5 5 0 0 1 21 13.5V20h-4"/><path d="M6.5 20v-7a1.5 1.5 0 0 1 3 0v7"/>',
   flow: '<path d="M12 3 2.5 8 12 13l9.5-5zM2.5 12.5 12 17.5l9.5-5M2.5 17 12 22l9.5-5"/>',
 };
 export const TOOLS = {
@@ -81,6 +84,7 @@ export const TOOLS = {
   connect: { key: 'l', name: 'Connect', label: true, tip: 'Choose a line at the right, then drag from a card to another. Press V when done.' },
   region: { key: 'r', name: 'Region', label: true, tip: 'Drag over the cards that belong together.' },
   flow: { key: 'f', name: 'Flow', label: true, tip: '' },
+  tunnel: { key: 't', name: 'Tunnel', label: true, tip: 'Click where the tunnel starts. Drag to move the view.' },
 };
 export const toolFor = (key) => Object.keys(TOOLS).find((t) => TOOLS[t].key === String(key).toLowerCase()) || '';
 /* The lock is no tool: it stays on whichever is taken, so cards and regions are not moved by a slip (t-9a66529fea). */
