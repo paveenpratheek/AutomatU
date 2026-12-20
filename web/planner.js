@@ -210,6 +210,9 @@ export function fitTo(cards, w, h, regions = []) {
   return { z, tx: (w - (r - l) * z) / 2 - l * z, ty: RIBBON + (h - RIBBON - (b - t) * z) / 2 - t * z };
 }
 
+/* A space of another size shows a design fitted to it whole again, and keeps the middle of one moved or zoomed by hand. */
+export const roomFor = (V, was, now) => (!V || V.fit ? null : { ...V, tx: V.tx + (now.w - was.w) / 2, ty: V.ty + (now.h - was.h) / 2 });
+
 const plus = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 
 /* The sidebar under Build Planner: the designs by name, and New design. */

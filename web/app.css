@@ -999,6 +999,13 @@ ul.tk-steps li.working::before { background: var(--hot); }
 /* ---------- the Build Planner (box 45): names on white cards, joined by lines */
 .app[data-tab="plan"] .panel, .app[data-tab="plan"] .searchbar, .app[data-tab="plan"] .kwf { display: none; }
 .plpage { position: absolute; inset: 0; display: flex; }
+.plpage.full { position: fixed; z-index: 20; background: #FFFFFF; }
+.app:has(.plpage.full) :is(.side, .head, .repbar) { visibility: hidden; }
+.plpage.tucked .pl-left { display: none; }
+.plpage:not(.full) :is(.pl-side, .pl-name) { display: none; }
+.pl-bar .pl-side { margin: 0 2px 0 -4px; }
+.pl-name { margin-right: 6px; font-family: var(--serif); font-size: 18px; font-weight: 400; }
+.pl-bar [data-pl=full] { display: inline-flex; align-items: center; gap: 7px; }
 .pl-left { flex: none; width: 296px; display: flex; flex-direction: column; background: #FFFFFF; border-right: 1px solid var(--line); min-height: 0; }
 .pl-find { flex: none; padding: 14px 14px 10px; }
 .pl-find input { width: 100%; min-height: 38px; padding: 0 12px; border: 1px solid #E4E4E4; border-radius: 10px; background: #FFFFFF; }

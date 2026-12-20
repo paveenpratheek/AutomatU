@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, duplicate, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
-  linesHtml, looksSecret, matches, menuHtml, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
+  linesHtml, looksSecret, matches, menuHtml, pathOf, place, protocolSaid, refOf, requestText, roomFor, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
 const RULES = { id: 2, project: 'Asker', job: 'search', method: 'By rules', works_on: 'database tables', takes: ['question'], gives: ['rows'], finds: ['structured data retrieval'], boxes: [] };
@@ -249,4 +249,12 @@ test('a duplicate is a card of its own, beside the first in its region, with non
   let tight = { ...d, lines: [], regions: [{ id: 'r1', name: 'AutomatU', x: 380, y: -20, w: 264, h: 160 }], cards: [was] };
   for (let i = 0; i < 2; i++) tight = duplicate(tight, id[1]).d;
   assert.deepEqual(tight.cards.map((c) => c.x - was.x), [0, 24, 48], 'no room: over its corner, and never exactly over another');
+});
+
+test('a space of another size fits a whole view again, and keeps the middle of one set by hand', () => {
+  const was = { w: 800, h: 600 }, now = { w: 1200, h: 700 };
+  assert.equal(roomFor({ z: 0.5, tx: 10, ty: 20, fit: true }, was, now), null, 'fitted: fit it again');
+  const V = roomFor({ z: 0.5, tx: 10, ty: 20, fit: false }, was, now), mid = (v, r) => [(r.w / 2 - v.tx) / v.z, (r.h / 2 - v.ty) / v.z];
+  assert.deepEqual(mid(V, now), mid({ z: 0.5, tx: 10, ty: 20 }, was));
+  assert.equal(V.z, 0.5);
 });

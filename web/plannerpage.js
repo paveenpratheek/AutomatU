@@ -5,11 +5,13 @@
  * store's is refused and said, so two windows never write over each other.
  */
 import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, place, refOf,
-  requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
+  requestText, roomFor, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 
 const $ = (s) => document.querySelector(s);
+const TKEY = 'automatu.planner.side';
+const tucked = () => { try { return localStorage.getItem(TKEY) === 'folded'; } catch (_) { return false; } };
 /* Which levels on the left are open is kept; at first only Repos and the cards are. */
 const FKEY = 'automatu.planner.open';
 function folds() {
@@ -18,7 +20,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '' };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -74,6 +76,12 @@ export const planner = {
       return drawLeft();
     }
     if (d.pl === 'check') return check(d);
+    if (d.pl === 'full') return fullScreen(!P.full);
+    if (d.pl === 'side') {
+      P.tucked = !P.tucked;
+      try { localStorage.setItem(TKEY, P.tucked ? 'folded' : ''); } catch (_) { /* a private window keeps none */ }
+      return drawFrame();
+    }
     if (!P.d) return;
     if (d.pl === 'tool') return take(d.tool);
     if (d.pl === 'region') return pickRegion(d.id);
@@ -99,7 +107,8 @@ export const planner = {
     if (d.pl === 'box') {
       const r = refOf(d.ref);
       closeDialog();
-      if (r && !host.openBox(r)) say(`${r.box} is not on the map: add the ${r.canvas} canvas in Main.`, true);
+      if (r && host.openBox(r)) return fullScreen(false);   // the map is under the full screen
+      if (r) say(`${r.box} is not on the map: add the ${r.canvas} canvas in Main.`, true);
       return;
     }
     if (d.pl === 'ask') {
@@ -110,7 +119,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else if (P.full) fullScreen(false); else return false;
     return true;
   },
 };
@@ -182,6 +191,40 @@ function closeDialog() {
   const face = card && document.querySelector(`.pl-card[data-cid="${card}"] .pl-face`);
   if (face) face.focus({ preventScroll: true });
 }
+
+/* ------------------------------------------------------------ full screen */
+
+/* The planner over the whole page, and the page over the whole screen where the
+   browser allows it. Esc closes what is open before it leaves; a browser that
+   does not hand Esc over leaves at once. */
+function fullScreen(on) {
+  if (P.full === on) return;
+  P.full = on;
+  drawFrame();
+  if (on) {
+    document.documentElement.requestFullscreen().then(() => navigator.keyboard && navigator.keyboard.lock && navigator.keyboard.lock(['Escape'])).catch(() => { /* it still fills the window */ });
+  } else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) fullScreen(false); });
+function drawFrame() {
+  const page = $('.plpage'), side = $('[data-pl=side]'), full = $('[data-pl=full]');
+  if (!page) return;
+  page.classList.toggle('full', P.full);
+  page.classList.toggle('tucked', P.full && P.tucked);
+  if (!full || !P.d) return;
+  $('.pl-name').textContent = P.d.name;
+  side.title = P.tucked ? 'Open the sidebar' : 'Fold the sidebar';
+  side.setAttribute('aria-label', side.title);
+  side.setAttribute('aria-expanded', !P.tucked);
+  full.title = P.full ? 'Leave the full screen (Esc)' : 'The design over the whole screen';
+  full.querySelector('span').textContent = P.full ? 'Exit full screen' : 'Full screen';
+}
+const sized = new ResizeObserver(([e]) => {
+  const now = { w: e.contentRect.width, h: e.contentRect.height };
+  if (!now.w || !P.d || e.target !== $('#plspace')) return;
+  if (P.room && P.view && (P.room.w !== now.w || P.room.h !== now.h)) { P.view = roomFor(P.view, P.room, now); applyView(); }
+  P.room = now;
+});
 
 /* ------------------------------------------------------------ saving */
 
@@ -324,6 +367,8 @@ function drawWindow() {
   say(P.said, P.bad);
   if (document.activeElement === document.body) win.focus({ preventScroll: true });
 }
+const PANEL = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.75" width="12" height="10.5" rx="2"/><path d="M6.25 2.75v10.5"/></svg>';
+const CORNERS = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
 function drawMid() {
   const mid = $('.pl-mid');
   if (!P.d) {
@@ -334,12 +379,14 @@ function drawMid() {
   }
   if (!$('#plspace')) {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
-    mid.innerHTML = `<div class="pl-bar">${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
-      `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('rename', 'Rename')}${b('delete', 'Delete')}</div>` +
+    mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
+      `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('rename', 'Rename')}${b('delete', 'Delete')}${b('full', `${CORNERS}<span></span>`)}</div>` +
       '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
       '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
       '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
   }
+  if (P.space !== $('#plspace')) { sized.disconnect(); P.space = $('#plspace'); P.room = null; sized.observe(P.space); }
+  drawFrame();
   $('[data-pl=reload]').hidden = !P.stale;
   say(P.said, P.bad);
   drawSpace();
@@ -366,7 +413,7 @@ function drawMenu() {
 
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
-  if (!P.view) P.view = fitTo(P.d.cards, r.width, r.height, outlines(P.d));
+  if (!P.view) P.view = { ...fitTo(P.d.cards, r.width, r.height, outlines(P.d)), fit: true };
   const V = P.view, dot = 24 * V.z;
   $('#plworld').style.setProperty('--z', V.z);   // a region's name and corner keep their size at any zoom
   $('#plworld').style.transform = `translate(${V.tx}px, ${V.ty}px) scale(${V.z})`;
@@ -381,7 +428,7 @@ function show(id) {
 }
 function zoomAt(x, y, z2) {
   const V = P.view, z = Math.max(0.15, Math.min(2, z2));
-  V.tx = x - (x - V.tx) * (z / V.z); V.ty = y - (y - V.ty) * (z / V.z); V.z = z;
+  V.tx = x - (x - V.tx) * (z / V.z); V.ty = y - (y - V.ty) * (z / V.z); V.z = z; V.fit = false;
   applyView();
 }
 /* A point on the screen, in the space's own units. */
@@ -460,7 +507,7 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => {
   const D = P.drag;
   if (!D || !$('#plspace')) return;
-  if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; return applyView(); }
+  if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; P.view.fit = false; return applyView(); }
   const p = inSpace(e);
   if (D.kind === 'line') { D.x = p.x; D.y = p.y; return drawLines(); }
   if (D.kind === 'new') return;
@@ -630,6 +677,6 @@ document.addEventListener('submit', async (e) => {
     if (kind === 'new') return await open(j.design.id);
     P.d = null; P.sel = null; keepOpen(0);
     if (P.designs.length) return await open(P.designs[0].id);
-    host.redraw(); draw();
+    fullScreen(false); host.redraw(); draw();
   } catch (err) { refused('That did not work: ' + err.message); }
 });
