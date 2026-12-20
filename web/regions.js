@@ -54,13 +54,14 @@ export const outlines = (d) => regionsOf(d).map((r) => ({ x: r.x, y: r.y - NAME,
 
 /* The larger behind the smaller. */
 export function regionsHtml(P) {
+  const how = P.locked ? 'Locked in its place. Double-click to rename.' : 'Drag to move it with everything in it. Double-click to rename.';
   return regionsOf(P.d).slice().sort((a, b) => size(b) - size(a)).map((r) => {
     const on = P.region === r.id, named = P.naming === r.id;
     return `<div class="pl-region${on ? ' on' : ''}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px"><div class="pl-rname">` +
       (named ? `<input data-plr value="${esc(r.name)}" maxlength="120" autocomplete="off" aria-label="The region's name">`
-        : `<button type="button" data-pl="region" data-id="${esc(r.id)}" data-rid="${esc(r.id)}" aria-pressed="${on}" title="Drag to move it with everything in it. Double-click to rename.">${esc(r.name)}</button>` +
+        : `<button type="button" data-pl="region" data-id="${esc(r.id)}" data-rid="${esc(r.id)}" aria-pressed="${on}" title="${how}">${esc(r.name)}</button>` +
           (on ? `<button type="button" class="x" data-pl="unregion" data-id="${esc(r.id)}" aria-label="Remove the region ${esc(r.name)}" title="Remove the region. Its cards stay.">×</button>` : '')) +
-      `</div><span class="pl-corner" data-corner="${esc(r.id)}" aria-hidden="true" title="Drag to resize"></span></div>`;
+      `</div>${P.locked ? '' : `<span class="pl-corner" data-corner="${esc(r.id)}" aria-hidden="true" title="Drag to resize"></span>`}</div>`;
   }).join('') + (P.drag && P.drag.kind === 'region' && P.drag.box ? (({ x, y, w, h }) => `<div class="pl-region draft" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"></div>`)(P.drag.box) : '');
 }
 
@@ -80,7 +81,11 @@ export const TOOLS = {
   region: { key: 'r', name: 'Region', label: true, tip: 'Drag over the cards that belong together.' },
 };
 export const toolFor = (key) => Object.keys(TOOLS).find((t) => TOOLS[t].key === String(key).toLowerCase()) || '';
-export function ribbonHtml(tool) {
+/* The lock is no tool: it stays on whichever is taken, so cards and regions are not moved by a slip (t-9a66529fea). */
+export const LOCK = 'k';
+const lockHtml = (on) => `<span class="sep" aria-hidden="true"></span><button type="button" class="pl-lock" data-pl="lock" aria-pressed="${on}" aria-label="Lock the design" title="${on ? 'Locked: cards and regions stay where they are. Press to unlock (K)' : 'Lock cards and regions where they are (K)'}">` +
+  `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="${on ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.6-1.7'}"/></svg>${on ? 'Locked' : 'Lock'}</button>`;
+export function ribbonHtml(tool, locked = false) {
   return Object.entries(TOOLS).map(([k, t]) => `${k === 'card' ? '<span class="sep" aria-hidden="true"></span>' : ''}<button type="button" data-pl="tool" data-tool="${k}" aria-pressed="${k === tool}" ` +
-    `title="${t.name} (${t.key.toUpperCase()})" aria-label="${t.name}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>${t.label ? t.name : ''}</button>`).join('');
+    `title="${t.name} (${t.key.toUpperCase()})" aria-label="${t.name}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>${t.label ? t.name : ''}</button>`).join('') + lockHtml(locked);
 }

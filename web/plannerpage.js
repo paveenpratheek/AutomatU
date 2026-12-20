@@ -8,7 +8,7 @@ import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, e
   requestText, roomFor, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
-import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
+import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 
 const $ = (s) => document.querySelector(s);
@@ -22,10 +22,18 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, locked: false };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
+/* Locked designs are remembered here and not in the store: a lock guards the hand, not the design (t-149d59b8ab). */
+const LKEY = 'automatu.planner.locked';
+const locks = () => { try { const was = JSON.parse(localStorage.getItem(LKEY)); return Array.isArray(was) ? was : []; } catch (_) { return []; } };
+function lock() {
+  P.locked = !P.locked;
+  try { localStorage.setItem(LKEY, JSON.stringify(locks().filter((id) => id !== P.d.id).concat(P.locked ? P.d.id : []))); } catch (_) { /* a private window keeps none */ }
+  drawSpace();
+}
 const lastOpen = () => { try { return +localStorage.getItem(DKEY) || 0; } catch (_) { return 0; } };
 const keepOpen = (id) => { try { localStorage.setItem(DKEY, id || ''); } catch (_) { /* a private window keeps none */ } };
 
@@ -93,6 +101,7 @@ export const planner = {
     }
     if (!P.d) return;
     if (d.pl === 'tool') return take(d.tool);
+    if (d.pl === 'lock') return lock();
     if (d.pl === 'region') return pickRegion(d.id);
     if (d.pl === 'kind') { P.kind = d.k; P.kindEdit = null; return P.tool === 'connect' ? drawLegend() : take('connect'); }
     if (d.pl.startsWith('kind') || d.pl === 'unkind') return editKind(d);
@@ -143,7 +152,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id) });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -519,9 +528,10 @@ function drawMid() {
 function drawRegions() { $('.pl-regions').innerHTML = regionsHtml(P); }
 function drawSpace() {
   $('#plspace').dataset.tool = P.tool;
-  const kit = $('.pl-kit'), on = kit.contains(document.activeElement);
-  kit.innerHTML = ribbonHtml(P.tool);
-  if (on) kit.querySelector(`[data-tool=${P.tool}]`).focus({ preventScroll: true });
+  $('#plspace').classList.toggle('locked', P.locked);
+  const kit = $('.pl-kit'), on = kit.contains(document.activeElement), lockOn = on && document.activeElement.dataset.pl === 'lock';
+  kit.innerHTML = ribbonHtml(P.tool, P.locked);
+  if (on) kit.querySelector(lockOn ? '.pl-lock' : `[data-tool=${P.tool}]`).focus({ preventScroll: true });
   drawRegions();
   $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawLegend(); drawMenu(); }
 function drawLines() {
@@ -547,10 +557,10 @@ function drawMenu() {
   m.style.top = Math.max(8, Math.min(P.menu.y, r.height - m.offsetHeight - 8)) + 'px';
 }
 
-const LEGEND = 232;   // what the bar at the right covers, left free when a design is shown whole
+const LEGEND = 232;   // what the bar at the right covers, left free when a design is shown whole and there is room
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
-  if (!P.view) P.view = { ...fitTo(P.d.cards, r.width - (legendShown(P) ? LEGEND : 0), r.height, outlines(P.d)), fit: true };
+  if (!P.view) P.view = { ...fitTo(P.d.cards, r.width - (legendShown(P) && r.width > 640 ? LEGEND : 0), r.height, outlines(P.d)), fit: true };
   const V = P.view, dot = 24 * V.z;
   $('#plworld').style.setProperty('--s', Math.max(1, 0.8 / V.z));   // and the dashes of its lines
   $('#plworld').style.setProperty('--z', V.z);   // a region's name and corner keep their size at any zoom
@@ -629,6 +639,10 @@ document.addEventListener('pointerdown', (e) => {
     P.moved = true;
     return e.preventDefault();
   }
+  if (P.locked && !out && (card || tag)) {   // it stays, and the view moves instead; let go where it was pressed, it is a click
+    P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, over: true };
+    return;
+  }
   if (corner || tag) {
     const id = corner ? corner.dataset.corner : tag.dataset.rid, r = regionsOf(P.d).find((x) => x.id === id);
     P.drag = corner ? { kind: 'size', id, dx: r.x + r.w - p.x, dy: r.y + r.h - p.y } : { kind: 'tag', id, was: P.d, held: heldBy(P.d, id), x: p.x, y: p.y, sx: e.clientX, sy: e.clientY };
@@ -646,6 +660,7 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => {
   const D = P.drag;
   if (!D || !$('#plspace')) return;
+  if (D.over && !P.moved) { if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return; P.moved = true; }
   if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; P.view.fit = false; return applyView(); }
   const p = inSpace(e);
   if (D.kind === 'line') { D.x = p.x; D.y = p.y; return drawLines(); }
@@ -683,7 +698,7 @@ document.addEventListener('pointerup', (e) => {
   }
   if (D.kind === 'size') { if (D.did) later(); return draw(); }
   if (D.kind === 'tag') { if (P.moved) { later(); draw(); setTimeout(() => { P.moved = false; }); } return; }
-  if (D.kind === 'space' && (P.sel || P.region) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = null; return draw(); }
+  if (D.kind === 'space' && !D.over && (P.sel || P.region) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = null; return draw(); }
   if (D.kind === 'card' && P.moved) { drawLines(); return later(); }   // now every line goes round it
   if (D.kind !== 'line') return;
   const { id, q } = endOf(e);
@@ -747,6 +762,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && P.kindEdit && within(e, '[data-plk]')) { e.preventDefault(); return editKind({ pl: P.kindEdit.id ? 'kindclose' : 'kindadd' }); }
   if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;
   if (e.key === 'Enter' && within(e, '[data-tool=card]')) { e.preventDefault(); return ownCard(); }
+  if (e.key.toLowerCase() === LOCK) { e.preventDefault(); return lock(); }
   const tool = toolFor(e.key);
   if (tool) { e.preventDefault(); take(tool); }
 });

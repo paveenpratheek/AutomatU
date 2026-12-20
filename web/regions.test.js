@@ -1,7 +1,7 @@
 /* Regions in a design and the tool ribbon, with no page (t-f38685b4c8, t-2f7a990e43). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionOf, regionsHtml, ribbonHtml, setRegion, toolFor } from './regions.js';
+import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionOf, regionsHtml, ribbonHtml, setRegion, toolFor } from './regions.js';
 import { H, ROW, W, addProtocol, fitTo, heightOf, place, spaceHint } from './planner.js';
 
 const card = (id, x, y) => ({ id, x, y, job: 'Job', method: id, protocols: [] });
@@ -73,4 +73,16 @@ test('the ribbon shows the tool in use, and one letter takes another', () => {
   assert.equal(spaceHint({ ...P, tool: 'select' }), '');
   assert.match(spaceHint({ ...P, tool: 'select', region: 'r1' }), /Drag its name/);
   assert.match(spaceHint({ d: { cards: [] }, tool: 'card' }), /Click where/, 'in an empty design the tool speaks first');
+});
+
+test('the lock is a switch beside the tools, and a locked region has no corner to resize it by', () => {
+  assert.match(ribbonHtml('select'), /data-pl="lock" aria-pressed="false"[^>]*>.*Lock<\/button>$/s);
+  assert.match(ribbonHtml('pan', true), /data-tool="pan" aria-pressed="true".*data-pl="lock" aria-pressed="true"[^>]*>.*Locked<\/button>$/s);
+  assert.equal(toolFor(LOCK), '', 'no tool has its key');
+  const P = { d: design(), region: 'r1' };
+  assert.match(regionsHtml(P), /data-corner="r1".*Drag to resize/s);
+  const held = regionsHtml({ ...P, locked: true });
+  assert.doesNotMatch(held, /data-corner|Drag to move/);
+  assert.match(held, /data-rid="r1".*data-pl="unregion"/s, 'it can still be picked, renamed and removed');
+  assert.match(spaceHint({ ...P, tool: 'select', locked: true }), /Press K/);
 });
