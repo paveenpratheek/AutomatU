@@ -1,7 +1,7 @@
 /* How lines run: at right angles, round cards, and apart. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { middleOf, pathOfPoints, routes } from './routes.js';
+import { longest, pathOfPoints, routes } from './routes.js';
 
 const box = (id, x, y, h = 92) => ({ id, x, y, w: 224, h, face: 92 });
 const wire = (a, b, out = null, into = null) => ({ a, b, out, into });
@@ -61,5 +61,5 @@ test('cards on top of each other still get a line, and none at all gives none', 
 test('a path has round corners, stops short for its arrow, and has a middle', () => {
   assert.equal(pathOfPoints([[0, 0], [100, 0]], 7), 'M0 0L93 0');
   assert.equal(pathOfPoints([[0, 0], [50, 0], [50, 80]]), 'M0 0L43 0Q50 0 50 7L50 79');
-  assert.deepEqual(middleOf([[0, 0], [50, 0], [50, 80]]), [50, 40]);
+  assert.deepEqual(longest([[0, 0], [50, 0], [50, 80]]), { x: 50, y: 40, long: 80, flat: false });
 });

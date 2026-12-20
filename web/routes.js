@@ -160,9 +160,9 @@ export function pathOfPoints(points, short = 1) {
   }
   return `${d}L${p[n][0]} ${p[n][1]}`;
 }
-/* The middle of its longest straight part, where a mark sits best. */
-export function middleOf(points) {
+/* Its longest straight part: the middle of it, where a mark sits best, how long it is, and whether it runs across. */
+export function longest(points) {
   let best = [points[0], points[1]], most = -1;
   for (let i = 1; i < points.length; i++) { const l = long([points[i - 1], points[i]]); if (l > most) { most = l; best = [points[i - 1], points[i]]; } }
-  return [(best[0][0] + best[1][0]) / 2, (best[0][1] + best[1][1]) / 2];
+  return { x: (best[0][0] + best[1][0]) / 2, y: (best[0][1] + best[1][1]) / 2, long: most, flat: best[0][1] === best[1][1] };
 }

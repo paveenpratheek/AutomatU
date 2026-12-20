@@ -13,10 +13,11 @@
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { boxesHtml, canvasesOf, citesHtml, peekHtml, refOf } from './cites.js';
+import { flowTip, shownBy } from './flows.js';
 import { COLORS, PLAIN, kindItems, kindOf, kindsOf, ofKind, sample, styleOf } from './kinds.js';
 import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
-import { middleOf, pathOfPoints, routes } from './routes.js';
+import { longest, pathOfPoints, routes } from './routes.js';
 import { shapeItems, shapeOf, toEdges } from './shapes.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -163,11 +164,12 @@ export function duplicate(d, id) {
 export function swapCard(d, id, card) {
   const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? { ...copyOf(card, id, c), shape: shapeOf(c) } : c)), lines: [] };
   const its = (here, p) => { const old = here && protocolOf(was, p), now = old && protocols(card).find((x) => x.kind === old.kind); return old ? (now ? now.id : '') : p; };
-  return makeRoom(d.lines.reduce((x, l) => join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q), l.k), next), id);
+  const moved = (x, l) => { const j = join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q), l.k); return l.f && j.lines.length > x.lines.length ? { ...j, lines: j.lines.map((m, i) => (i === x.lines.length ? { ...m, f: l.f } : m)) } : j; };
+  return makeRoom(d.lines.reduce(moved, next), id);
 }
 export const dropCard = (d, id) => ({ ...d, cards: d.cards.filter((c) => c.id !== id), lines: d.lines.filter((l) => l.a !== id && l.b !== id) });
 export const setCard = (d, id, over) => ({ ...d, cards: d.cards.map((c) => (c.id === id ? { ...c, ...over } : c)) });
-const same = (l, a, b, p, q) => l.a === a && l.b === b && (l.p || '') === (p || '') && (l.q || '') === (q || '');
+export const same = (l, a, b, p, q) => l.a === a && l.b === b && (l.p || '') === (p || '') && (l.q || '') === (q || '');
 /* p is the protocol of a it leaves by, q the one of b it ends at, k its kind.
    Joined again, a line takes the kind it is joined with now (t-a20623ae33). */
 export function join(d, a, b, p = '', q = '', k) {
@@ -250,9 +252,9 @@ export function libraryHtml(P) {
 }
 
 export function cardsHtml(P) {
-  const named = canvasesOf(P.d).size > 1;
+  const named = canvasesOf(P.d).size > 1, flow = shownBy(P.d, P.flow);
   return P.d.cards.map((c) =>
-    `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}${shapeOf(c) ? ` s-${shapeOf(c)}` : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
+    `<div class="pl-card${P.sel === c.id ? ' on' : ''}${flow && !flow.cards.has(c.id) && P.sel !== c.id ? ' off' : ''}${c.card == null ? ' own' : ''}${shapeOf(c) ? ` s-${shapeOf(c)}` : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
     `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate, remove or change its shape.">${names(c)}</button>${citesHtml(c, named)}` +
     `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
@@ -271,18 +273,32 @@ function judge(a, b, l) {
 }
 /* Every line in its kind's colour and dash, with a small mark when its ends do
    not match (t-d32066435a), the one a menu is open on, and the one being drawn.
-   A click on a line does nothing (t-1151cb233d). */
-export function linesHtml(d, { drag, menu, held, kind } = {}) {
-  const by = new Map(d.cards.map((c) => [c.id, c])), ways = routesOf(d, held);
+   A click on a line does nothing (t-1151cb233d), but with the Flow tool it goes
+   into the chosen flow or out of it. A chosen flow shows only its lines; while
+   lines are picked for it, the others are faint. */
+export function linesHtml(d, { drag, menu, held, kind, flow, picking } = {}) {
+  const by = new Map(d.cards.map((c) => [c.id, c])), ways = routesOf(d, held), only = shownBy(d, flow);
   const drawn = d.lines.map((l, i) => {
+    const no = only ? only.no.get(l) : 0;
+    if (only && !no && !picking) return '';
     const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot } = ways[i], p = pathOfPoints(toEdges(points, a, b, W, heightOf), dot ? 7 : 1);
-    const why = (k ? k.name + ': ' : '') + `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), [x, y] = bad ? middleOf(points) : [];
-    return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
+    const why = (k ? k.name + ': ' : '') + `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), { x, y } = bad ? longest(points) : {};
+    return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${picking && flow && !no ? ' faint' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
       (bad ? `<g class="mark" transform="translate(${x} ${y})"><circle r="8"/><path d="M0 -4V1M0 3.6V4"/></g>` : '') +
       `<path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
-      `<title>${esc(why.replace(/\.$/, ''))}. Right-click to ${kindsOf(d).length ? 'change or erase it' : 'erase'}.</title></path></g>`;
+      `<title>${esc(why.replace(/\.$/, ''))}. ${picking ? (no ? 'Click to take it out of the flow' : 'Click to add it to the flow') : `Right-click to ${kindsOf(d).length ? 'change or erase it' : 'erase'}`}.</title></path></g>`;
   }).join('');
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" style="${styleOf(kindsOf(d).find((k) => k.id === kind))}" d="${dragPath(drag)}"/>` : '');
+}
+/* The number of each step of the chosen flow, over the cards. On a short line it stands beside, where it does not hide the arrow. */
+export function numbersHtml(d, flow, held) {
+  const only = shownBy(d, flow), ways = only && routesOf(d, held);
+  return !only ? '' : d.lines.map((l, i) => {
+    const no = only.no.get(l);
+    if (!no) return '';
+    const { x, y, long, flat } = longest(ways[i].points), k = kindOf(d, l), bad = judge(d.cards.find((c) => c.id === l.a), d.cards.find((c) => c.id === l.b), l).bad;
+    return `<g class="step${long < 80 || bad ? (flat ? ' above' : ' beside') : ''}" transform="translate(${x} ${y})"${k ? ` style="${styleOf(k)}"` : ''}><g><circle r="10"/><text text-anchor="middle" dy="3.8">${no}</text></g></g>`;
+  }).join('');
 }
 /* The line being drawn: out of the side nearer to the pointer, then to it. */
 function dragPath({ a, p, x, y }) {
@@ -314,7 +330,7 @@ const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
   return p && p.role === 'agent' ? 'This ACP is an agent, which a client starts. Drag from the client to it.' : p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';
 };
-const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
+const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || flowTip(P) || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 

@@ -72,6 +72,7 @@ const ICON = {
   card: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 10.5h6M6 13.5h9"/>',
   connect: '<circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7 17 17 7"/>',
   region: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3"/>',
+  flow: '<path d="M12 3 2.5 8 12 13l9.5-5zM2.5 12.5 12 17.5l9.5-5M2.5 17 12 22l9.5-5"/>',
 };
 export const TOOLS = {
   select: { key: 'v', name: 'Select', tip: '' },
@@ -79,6 +80,7 @@ export const TOOLS = {
   card: { key: 'c', name: 'Card', label: true, tip: 'Click where your own card should go.' },
   connect: { key: 'l', name: 'Connect', label: true, tip: 'Choose a line at the right, then drag from a card to another. Press V when done.' },
   region: { key: 'r', name: 'Region', label: true, tip: 'Drag over the cards that belong together.' },
+  flow: { key: 'f', name: 'Flow', label: true, tip: '' },
 };
 export const toolFor = (key) => Object.keys(TOOLS).find((t) => TOOLS[t].key === String(key).toLowerCase()) || '';
 /* The lock is no tool: it stays on whichever is taken, so cards and regions are not moved by a slip (t-9a66529fea). */

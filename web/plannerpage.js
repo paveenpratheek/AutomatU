@@ -4,9 +4,10 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, paint, place, refOf,
-  requestText, roomFor, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
+import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
+  requestText, roomFor, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
+import { addFlow, dropFlow, flowsHtml, flowsOf, flowsShown, linesIn, raise, setFlow, shownBy, step } from './flows.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
@@ -23,7 +24,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, locked: false };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, locked: false };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -106,6 +107,8 @@ export const planner = {
     if (d.pl === 'region') return pickRegion(d.id);
     if (d.pl === 'kind') { P.kind = d.k; P.kindEdit = null; return P.tool === 'connect' ? drawLegend() : take('connect'); }
     if (d.pl.startsWith('kind') || d.pl === 'unkind') return editKind(d);
+    if (d.pl === 'flow') { P.flow = d.f; P.flowEdit = null; return draw(); }
+    if (d.pl.startsWith('flow') || d.pl === 'unflow') return editFlow(d);
     if (d.pl === 'paint' && was) return change(paint(P.d, was.a, was.b, was.p, was.q, d.k));
     if (d.pl === 'unregion') { P.region = null; return change(dropRegion(P.d, d.id)); }
     if (d.pl === 'bring') return P.sel ? carry(P.sel, d.kind, found(d)) : say('Pick a card first, or drag it onto one.', true);
@@ -146,7 +149,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit) { P.kindEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else if (P.full) fullScreen(false); else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit || P.flowEdit) { P.kindEdit = P.flowEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
     return true;
   },
 };
@@ -154,7 +157,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id) });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id) });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -193,6 +196,7 @@ function named(text) {
 function take(tool) {
   P.tool = tool; P.sel = P.port = P.region = null;
   P.kindEdit = tool === 'connect' && !kindsOf(P.d).length ? draftKind(P.d) : null;   // with none yet, the bar opens ready to make one
+  P.flowEdit = tool === 'flow' && !flowsOf(P.d).length ? { id: '', name: '' } : null;
   draw();
 }
 
@@ -230,16 +234,61 @@ function editKind(d) {
     return $('.pl-legend button').focus({ preventScroll: true });
   }
 }
+/* ------------------------------------------------------------ flows */
+
+function editFlow(d) {
+  const E = P.flowEdit, field = () => { const i = $('[data-plflow]'); i.focus({ preventScroll: true }); i.scrollIntoView({ block: 'nearest' }); return i; };
+  if (d.pl === 'flownew' || d.pl === 'flowedit') {
+    P.flowEdit = d.pl === 'flownew' ? { id: '', name: '' } : { ...flowsOf(P.d).find((f) => f.id === d.f) };
+    if (d.f) P.flow = d.f;
+    draw();
+    return field().select();
+  }
+  if (!E) return;
+  if (d.pl === 'flowup') { change(raise(P.d, E.id, +d.n)); const b = $(`[data-pl=flowup][data-n="${+d.n - 1}"]`); return b && b.focus({ preventScroll: true }); }
+  if (d.pl === 'flowclose') { P.flowEdit = null; return drawLegend(); }
+  if (d.pl === 'flowadd') {
+    if (!E.name.trim()) { say('Name the flow first.', true); return field(); }
+    const r = addFlow(P.d, E.name);
+    P.flow = r.id; P.flowEdit = null;
+    change(r.d);
+    return $('.pl-flow[aria-pressed=true]').focus({ preventScroll: true });
+  }
+  if (d.pl === 'unflow') {
+    if (linesIn(P.d, E.id).length && !E.sure) { E.sure = true; return drawLegend(); }
+    P.flow = ''; P.flowEdit = null;
+    change(dropFlow(P.d, E.id));
+    return $('.pl-legend button').focus({ preventScroll: true });
+  }
+}
+/* A line joined while a flow is chosen is its next step too. */
+const joined = (d, a, b, p, q) => (P.flow ? step(d, P.flow, (l) => same(l, a, b, p, q)) : d);
+/* With the Flow tool, a click on a line puts it into the chosen flow, or takes it out. */
+function pickLine(e) {
+  if (!P.flow) return say(flowsOf(P.d).length ? 'Choose a flow at the right first.' : 'Name a flow at the right first.', true);
+  const { a, b, p, q } = nearest(e).dataset;
+  change(step(P.d, P.flow, (l) => same(l, a, b, p, q), true));
+}
 /* Drawn again only when it changed, keeping the button the keyboard is on. */
 function drawLegend() {
-  const el = $('.pl-legend'), html = legendHtml(P);
+  const el = $('.pl-legend'), html = flowsHtml(P) + legendHtml(P);
   if (!el || el.dataset.html === html) return;
   const on = el.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   const came = el.hidden !== !html;
   el.innerHTML = html; el.dataset.html = html; el.hidden = !html;
   if (came && P.view && P.view.fit) { P.view = null; applyView(); }   // a design shown whole makes room for the bar
-  const back = on && on.pl && [...el.querySelectorAll('button')].find((b) => ['pl', 'k', 'color', 'dash'].every((k) => b.dataset[k] === on[k]));
+  const back = on && on.pl && [...el.querySelectorAll('button')].find((b) => ['pl', 'k', 'f', 'color', 'dash'].every((k) => b.dataset[k] === on[k]));
   if (back) back.focus({ preventScroll: true });
+}
+function typeFlow(text) {
+  const E = P.flowEdit;
+  E.name = text;
+  if (E.id && text.trim()) {
+    P.d = setFlow(P.d, E.id, { name: text.trim() });
+    $(`.pl-flow[data-f="${E.id}"] span`).textContent = text.trim();
+    later();
+  }
+  $('.pl-legend').dataset.html = '';
 }
 function typeKind(text) {
   const E = P.kindEdit;
@@ -407,7 +456,7 @@ function later() {
   clearTimeout(timer);
   timer = setTimeout(save, 500);
 }
-const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d) });
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d) });
 
 async function save() {
   clearTimeout(timer); timer = null;
@@ -516,8 +565,8 @@ function drawMid() {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
     mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('full', `${CORNERS}<span></span>`)}</div>` +
-      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
-      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Lines and what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
+      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div><svg class="pl-nums" width="1" height="1" aria-hidden="true"></svg></div>' +
+      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Flows, and lines with what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
       '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
   }
   if (P.space !== $('#plspace')) { sized.disconnect(); P.space = $('#plspace'); P.room = null; sized.observe(P.space); }
@@ -538,7 +587,8 @@ function drawSpace() {
   $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawLegend(); drawMenu(); }
 function drawLines() {
   const D = P.drag, held = !D || !P.moved ? [] : D.kind === 'card' ? [D.c.id] : D.kind === 'tag' ? D.held.cards : [];
-  $('.pl-lines').innerHTML = linesHtml(P.d, { drag: D && D.kind === 'line' ? D : null, menu: P.menu, held, kind: P.kind });
+  $('.pl-lines').innerHTML = linesHtml(P.d, { drag: D && D.kind === 'line' ? D : null, menu: P.menu, held, kind: P.kind, flow: P.flow, picking: P.tool === 'flow' });
+  $('.pl-nums').innerHTML = numbersHtml(P.d, P.flow, held);
 }
 const dots = () => $(P.full ? '.pl-bar [data-pl=more]' : '#titlemore [data-pl=more]');
 /* Only when they change, as this runs with every step of a drag. */
@@ -562,7 +612,10 @@ function drawMenu() {
 const LEGEND = 232;   // what the bar at the right covers, left free when a design is shown whole and there is room
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
-  if (!P.view) P.view = { ...fitTo(P.d.cards, r.width - (legendShown(P) && r.width > 640 ? LEGEND : 0), r.height, outlines(P.d)), fit: true };
+  if (!P.view) {
+    const flow = shownBy(P.d, P.flow);   // Fit shows the chosen flow's cards
+    P.view = { ...fitTo(flow ? P.d.cards.filter((c) => flow.cards.has(c.id)) : P.d.cards, r.width - ((legendShown(P) || flowsShown(P)) && r.width > 640 ? LEGEND : 0), r.height, flow ? [] : outlines(P.d)), fit: true };
+  }
   const V = P.view, dot = 24 * V.z;
   $('#plworld').style.setProperty('--s', Math.max(1, 0.8 / V.z));   // and the dashes of its lines
   $('#plworld').style.setProperty('--z', V.z);   // a region's name and corner keep their size at any zoom
@@ -657,7 +710,7 @@ document.addEventListener('pointerdown', (e) => {
   } else if (card) {
     const c = P.d.cards.find((x) => x.id === card.dataset.cid);
     P.drag = { kind: 'card', c, el: card, dx: p.x - c.x, dy: p.y - c.y, sx: e.clientX, sy: e.clientY };
-  } else if (!within(e, 'button')) P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty };
+  } else if (!within(e, 'button')) P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty, hit: !!within(e, '.hit') };
 });
 document.addEventListener('pointermove', (e) => {
   const D = P.drag;
@@ -700,11 +753,12 @@ document.addEventListener('pointerup', (e) => {
   }
   if (D.kind === 'size') { if (D.did) later(); return draw(); }
   if (D.kind === 'tag') { if (P.moved) { later(); draw(); setTimeout(() => { P.moved = false; }); } return; }
+  if (D.kind === 'space' && D.hit && P.tool === 'flow' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return pickLine(e);
   if (D.kind === 'space' && !D.over && (P.sel || P.region) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = null; return draw(); }
   if (D.kind === 'card' && P.moved) { drawLines(); return later(); }   // now every line goes round it
   if (D.kind !== 'line') return;
   const { id, q } = endOf(e);
-  if (id && id !== D.a.id) return change(join(P.d, D.a.id, id, D.p, q, inHand()));
+  if (id && id !== D.a.id) return change(joined(join(P.d, D.a.id, id, D.p, q, inHand()), D.a.id, id, D.p, q));
   drawLines();
 });
 /* Where a line is let go: the point on a left side it is nearest, else the protocol's row or the card under it. */
@@ -761,6 +815,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
+  if (e.key === 'Enter' && P.flowEdit && within(e, '[data-plflow]')) { e.preventDefault(); return editFlow({ pl: P.flowEdit.id ? 'flowclose' : 'flowadd' }); }
   if (e.key === 'Enter' && P.kindEdit && within(e, '[data-plk]')) { e.preventDefault(); return editKind({ pl: P.kindEdit.id ? 'kindclose' : 'kindadd' }); }
   if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;
   if (e.key === 'Enter' && within(e, '[data-tool=card]')) { e.preventDefault(); return ownCard(); }
@@ -785,6 +840,7 @@ const HINT = 'Write its name or place, never the token. Agents can read this.';
 document.addEventListener('input', (e) => {
   if (e.target.id === 'plq') { P.q = e.target.value; return drawLeft(); }
   if (e.target.matches && e.target.matches('[data-plbox]')) { P.bq = e.target.value; return drawFound(); }
+  if (P.flowEdit && e.target.matches && e.target.matches('[data-plflow]')) return typeFlow(e.target.value);
   if (P.kindEdit && e.target.matches && e.target.matches('[data-plk]')) return typeKind(e.target.value);
   const o = e.target.dataset && e.target.dataset.ptf;
   if (o && P.sel && P.port && (o === 'tools' || o === 'token')) {
@@ -805,10 +861,10 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const k = e.target.dataset && e.target.dataset.plf;
   const [to, q] = k === 'connect' || (e.target.dataset && e.target.dataset.ptf === 'connect') ? e.target.value.split('|') : [];
-  if (k === 'connect' && to) change(join(P.d, P.sel, to, '', q, P.kind || undefined));
+  if (k === 'connect' && to) change(joined(join(P.d, P.sel, to, '', q, P.kind || undefined), P.sel, to, '', q));
   const o = e.target.dataset && e.target.dataset.ptf;
   if (!o || !P.sel || !P.port) return;
-  if (o === 'connect' && to) change(join(P.d, P.sel, to, P.port, q, P.kind || undefined));
+  if (o === 'connect' && to) change(joined(join(P.d, P.sel, to, P.port, q, P.kind || undefined), P.sel, to, P.port, q));
   if (o === 'role') change(setProtocol(P.d, P.sel, P.port, { role: e.target.value }));
   if (o === 'type') change(setProtocol(P.d, P.sel, P.port, { type: e.target.value }));
   if (o === 'bearer') change(setProtocol(P.d, P.sel, P.port, { bearer: e.target.checked }));

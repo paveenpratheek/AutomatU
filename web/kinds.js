@@ -38,7 +38,7 @@ export const usedBy = (d, id) => d.lines.filter((l) => l.k === id).length;
 export const styleOf = (k) => (k ? `--c:${COLORS[k.color] || PLAIN};--d:${(DASHES[k.dash] || DASHES.solid).at || 'none'}` : '');
 export const sample = (k, w = 34) => `<svg class="pl-sample" width="${w}" height="8" viewBox="0 0 ${w} 8" style="${styleOf(k)}" aria-hidden="true"><path d="M1 4H${w - 1}"/></svg>`;
 
-const pencil = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l.7-3L10.6 3.1a1.2 1.2 0 0 1 1.7 0l.6.6a1.2 1.2 0 0 1 0 1.7L6 12.3z"/></svg>';
+export const pencil = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l.7-3L10.6 3.1a1.2 1.2 0 0 1 1.7 0l.6.6a1.2 1.2 0 0 1 0 1.7L6 12.3z"/></svg>';
 
 /* Making one, or changing one: what it means, its colour and its dash. */
 function formHtml(P) {

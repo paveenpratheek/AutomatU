@@ -1057,7 +1057,7 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-bar .kbtn { min-height: 34px; }
 .pl-said { flex: 1 1 60px; min-width: 0; font-size: 13px; color: var(--ink-4); }
 .pl-said.bad { color: var(--hot-ink); }
-.pl-space { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; background-color: #FCFCFC; background-image: radial-gradient(circle, #DCDCDC 1px, transparent 1.4px); }
+.pl-space { container-type: inline-size; position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; background-color: #FCFCFC; background-image: radial-gradient(circle, #DCDCDC 1px, transparent 1.4px); }
 .pl-space:active { cursor: grabbing; }
 .pl-space[data-tool=region], .pl-space[data-tool=card], .pl-space[data-tool=connect], .pl-space[data-tool=connect] .pl-card button { cursor: crosshair; }
 .pl-space[data-tool=region] .pl-set, .pl-space[data-tool=card] .pl-set, .pl-space[data-tool=pan] .pl-set, .pl-space:is([data-tool=region], [data-tool=card], [data-tool=pan]) :is(.pl-rname, .pl-corner, .hit) { pointer-events: none; }
@@ -1067,6 +1067,7 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-kit button[aria-pressed=true] { background: var(--ink); color: #FFFFFF; }
 .pl-kit .pl-lock[aria-pressed=true] { background: var(--hot-soft); color: var(--hot-ink); }
 .pl-space.locked :is(.pl-face, .pl-row button, .pl-rname button) { cursor: pointer; }
+@container (max-width: 640px) { .pl-kit button { gap: 0; font-size: 0; } }   /* only the pictures, where the words do not fit */
 .pl-kit .sep { width: 1px; height: 22px; margin: 0 4px; background: #E4E4E4; }
 .pl-region { position: absolute; box-sizing: border-box; border: 1px solid #DEDCD6; border-radius: 16px; background: rgba(120, 116, 104, 0.09); pointer-events: none; }
 .pl-region.on { border-color: var(--hot); }
@@ -1112,6 +1113,20 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-kind { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
 .pl-kind:hover, .pl-kchange:hover, .pl-knew:hover { background: var(--paper-3); }
 .pl-kind[aria-pressed=true] { background: var(--paper-3); font-weight: 500; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.pl-flow > span { flex: 1 1 auto; }
+.pl-flow > i { flex: none; font-style: normal; font-weight: 400; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.pl-legend h2 ~ h2 { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pl-card.off { opacity: 0.16; }
+.pl-space[data-tool=flow] .pl-card.off { opacity: 0.45; }
+.pl-line.faint { opacity: 0.22; }
+.pl-line.faint:hover { opacity: 1; }
+.pl-space[data-tool=flow] .hit { cursor: pointer; }
+.pl-nums { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.pl-nums .step > g { transform: scale(var(--s, 1)); }
+.pl-nums .step.beside > g { transform: scale(var(--s, 1)) translateX(15px); }
+.pl-nums .step.above > g { transform: scale(var(--s, 1)) translateY(-15px); }   /* on a short line it would hide the arrow */
+.pl-nums .step circle { fill: var(--c, var(--ink-3)); stroke: #FFFFFF; stroke-width: 2; }
+.pl-nums .step text { fill: #FFFFFF; font-size: 11px; font-weight: 600; }
 .pl-kchange { flex: none; width: 30px; height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer; }
 .pl-knew { width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 13px; text-align: left; cursor: pointer; }
 .pl-kform { display: flex; flex-direction: column; gap: 10px; width: 100%; box-sizing: border-box; margin: 6px 0; padding: 10px 8px; border-top: 1px solid var(--line); }
@@ -1119,6 +1134,12 @@ li > .pl-kform { border-bottom: 1px solid var(--line); }
 .pl-kform label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-3); }
 .pl-kform input { width: 100%; min-height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #D6D6D2; border-radius: 8px; background: #FFFFFF; font-size: 13px; color: var(--ink); user-select: text; }
 .pl-kform p { margin: 0; font-size: 12px; color: var(--hot-ink); }
+.pl-steps { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--ink-2); }
+.pl-legend .pl-steps li { gap: 6px; min-height: 30px; padding: 3px 0; }
+.pl-steps span { flex: 1 1 auto; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
+.pl-steps b { flex: none; min-width: 14px; font-weight: 600; color: var(--ink-4); font-variant-numeric: tabular-nums; }
+.pl-steps button { flex: none; width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.pl-steps button:hover { background: var(--paper-3); color: var(--ink); }
 .pl-swatches { display: grid; grid-template-columns: repeat(8, 1fr); }
 .pl-swatches button, .pl-dashes button { display: flex; align-items: center; justify-content: center; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 .pl-swatches i { width: 16px; height: 16px; border-radius: 50%; }

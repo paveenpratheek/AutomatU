@@ -290,3 +290,22 @@ def test_an_acp_is_a_client_that_starts_an_agent(lib):
     for over, kept in ((dict(role="host"), ("", "stdio")), (dict(type="sse"), ("agent", "")), (dict(kind="A2A"), ("", ""))):   # what that protocol does not have
         d = planner.save(d["id"], d["rev"], "Acp", [PlacedCard(id="b", job="Agent", method="Claude", protocols=acp("agent", [], **over))], [])
         assert (d["cards"][0]["protocols"][0]["role"], d["cards"][0]["protocols"][0]["type"]) == kept
+
+
+def test_a_design_keeps_its_flows_and_an_agent_reads_them_step_by_step(lib):
+    from automatu.models import LineKind, PlanFlow
+    cards = [PlacedCard(id=i, job="System", method=m) for i, m in (("a", "Map"), ("b", "Page"), ("c", "GitX"))]
+    flows, kinds = [PlanFlow(id="f1", name="  A commit  comes in "), PlanFlow(id="f2", name="Empty")], [LineKind(id="k1", name="Code")]
+    lines = [PlanLine(a="a", b="b", f={"f1": 5}), PlanLine(a="c", b="a", k="k1", f={"f1": 2}), PlanLine(a="b", b="c")]
+    d = planner.make("Flows")
+    assert d["flows"] == []
+    d = planner.save(d["id"], d["rev"], "Flows", cards, lines, [], kinds, flows)
+    assert d["flows"] == [{"id": "f1", "name": "A commit comes in"}, {"id": "f2", "name": "Empty"}]
+    assert [x.get("f") for x in d["lines"]] == [{"f1": 5}, {"f1": 2}, None]
+    r = planner.for_agent("Flows")
+    assert [(f.name, f.steps) for f in r.flows] == [("A commit comes in", ["System > GitX to System > Map: Code", "System > Map to System > Page"]), ("Empty", [])]
+    d = planner.save(d["id"], d["rev"], "Flows", cards, [PlanLine(a="a", b="b"), PlanLine(a="b", b="a")])
+    assert len(d["flows"]) == 2 and [x.get("f") for x in d["lines"]] == [{"f1": 5}, None], "a page that knows of no flows leaves them"
+    for bad_flows, f in (([flows[0], flows[0]], {}), ([PlanFlow(id="", name="x")], {}), ([], {"f1": 1}), (flows, {"f1": 0}), ([PlanFlow(id=f"f{i}", name="x") for i in range(25)], {})):
+        with pytest.raises(ValueError):
+            planner.save(d["id"], d["rev"], "Flows", cards, [PlanLine(a="a", b="b", f=f)], [], kinds, bad_flows)

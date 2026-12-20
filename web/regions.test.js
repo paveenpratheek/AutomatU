@@ -66,8 +66,8 @@ test('the larger region lies behind, and a name cannot put markup on the page', 
 
 test('the ribbon shows the tool in use, and one letter takes another', () => {
   const html = ribbonHtml('region');
-  assert.deepEqual([...html.matchAll(/data-tool="(\w+)" aria-pressed="(\w+)"/g)].map((m) => m[1] + ' ' + m[2]), ['select false', 'pan false', 'card false', 'connect false', 'region true']);
-  assert.deepEqual(['v', 'h', 'c', 'l', 'R', 'x', 'Enter'].map(toolFor), ['select', 'pan', 'card', 'connect', 'region', '', '']);
+  assert.deepEqual([...html.matchAll(/data-tool="(\w+)" aria-pressed="(\w+)"/g)].map((m) => m[1] + ' ' + m[2]), ['select false', 'pan false', 'card false', 'connect false', 'region true', 'flow false']);
+  assert.deepEqual(['v', 'h', 'c', 'l', 'R', 'f', 'x', 'Enter'].map(toolFor), ['select', 'pan', 'card', 'connect', 'region', 'flow', '', '']);
   const P = { d: design(), tool: 'region' };
   assert.match(spaceHint(P), /Drag over the cards/);
   assert.equal(spaceHint({ ...P, tool: 'select' }), '');

@@ -832,6 +832,13 @@ class PlanLine(BaseModel):
     p: str = ""                # the protocol of a it leaves by, when it leaves by one
     q: str = ""                # the protocol of b it ends at, when it ends at one (t-70852f365b)
     k: str = ""                # its kind, by id: what the line means; none for a plain line
+    f: dict[str, int] = {}     # its step in each flow it is in, by the flow's id (t-9e689d8498)
+
+
+class PlanFlow(BaseModel):
+    """A flow of a design: a layer of some of its lines, in order (t-acf6c49c3e)."""
+    id: str
+    name: str
 
 
 class LineKind(BaseModel):
@@ -864,6 +871,7 @@ class DesignSave(BaseModel):
     lines: list[PlanLine] = []
     regions: list[PlanRegion] | None = None   # None: the page knows of none, so they stay as they are (t-5ba6e035fb)
     kinds: list[LineKind] | None = None       # None: a page from before lines had kinds; they and the lines' own stay
+    flows: list[PlanFlow] | None = None       # None: as kinds
 
 
 class DesignRemove(BaseModel):
@@ -901,6 +909,12 @@ class DesignLine(BaseModel):
     why: str = ""
 
 
+class DesignFlow(BaseModel):
+    """One path the user drew through a design, its lines in order."""
+    name: str
+    steps: list[str] = []
+
+
 class DesignAnswer(BaseModel):
     """A design as an agent reads it, with the names of every design."""
     designs: list[str] = []
@@ -910,6 +924,7 @@ class DesignAnswer(BaseModel):
     kinds: list[str] = []      # the kinds of line in its legend, with how each is drawn
     cards: list[DesignCard] = []
     lines: list[DesignLine] = []
+    flows: list[DesignFlow] = []
     how_to_use: str = ""
 
 

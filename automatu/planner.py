@@ -24,7 +24,8 @@ A design can have regions, named areas that show which system each card belongs
 to (t-f38685b4c8). A card is in one by lying in it (t-e521152d53).
 
 A line can be of a kind the user made, drawn in its colour and dash, whose name
-says what passes along it (t-b21c8e1989).
+says what passes along it (t-b21c8e1989). A design can have flows, layers of some
+of its lines in order; a line keeps its step in each itself (t-9e689d8498).
 
 A card cites the plan boxes it stands for. They start as the library's, and are
 changed only through cites.py, never by a save (t-c43d2d694d).
@@ -37,11 +38,11 @@ import re
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, LineKind, PlacedCard, PlanLine, PlanRegion, Protocol
+from .models import DesignAnswer, DesignCard, DesignFlow, DesignLine, LibraryCard, LineKind, PlacedCard, PlanFlow, PlanLine, PlanRegion, Protocol
 from .security_wall import REAL_PASS_RX
 from .store import db
 
-MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS, MAX_KINDS = 200, 600, 120, 8, 200, 60, 24
+MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS, MAX_KINDS, MAX_FLOWS = 200, 600, 120, 8, 200, 60, 24, 24
 FACE = (224, 92)   # a card's face on the page, as web/regions.js has it
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
 ROLES = {"MCP": {"client": "it only calls", "server": "it only answers",
@@ -160,11 +161,11 @@ def designs() -> list[dict]:
 
 
 def design(design_id: int) -> dict:
-    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions, kinds FROM plan_design WHERE id = %s AND removed_at IS NULL",
+    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions, kinds, flows FROM plan_design WHERE id = %s AND removed_at IS NULL",
                      (design_id,)).fetchone()
     if r is None:
         raise ValueError("no such design: it was removed, or never made")
-    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6], "kinds": r[7]}
+    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6], "kinds": r[7], "flows": r[8]}
 
 
 def _design_name(name: str) -> str:
@@ -204,6 +205,16 @@ def _kinds(given: list[LineKind]) -> list[dict]:
     return out
 
 
+def _flows(given: list[PlanFlow]) -> list[dict]:
+    """A design's flows as they are stored."""
+    if len(given) > MAX_FLOWS:
+        raise ValueError(f"a design holds at most {MAX_FLOWS} flows")
+    out = [{"id": _short(f.id, "a flow's id"), "name": _short(f.name, "a flow's name") or "Flow"} for f in given]
+    if "" in {f["id"] for f in out} or len({f["id"] for f in out}) != len(out):
+        raise ValueError("each flow needs an id of its own")
+    return out
+
+
 def region_of(card: dict, regions: list[dict]) -> str:
     """The regions a card lies in, the outer one first, by the middle of its face."""
     x, y = card.get("x", 0) + FACE[0] / 2, card.get("y", 0) + FACE[1] / 2
@@ -212,7 +223,7 @@ def region_of(card: dict, regions: list[dict]) -> str:
 
 
 def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine], regions: list[PlanRegion] | None = None,
-         kinds: list[LineKind] | None = None) -> dict:
+         kinds: list[LineKind] | None = None, flows: list[PlanFlow] | None = None) -> dict:
     """The design as it stands on the page. The library is only read."""
     if len(placed) > MAX_CARDS or len(lines) > MAX_LINES:
         raise ValueError(f"a design holds at most {MAX_CARDS} cards and {MAX_LINES} lines")
@@ -222,7 +233,7 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         raise ValueError("two cards in the design have the same id")
     conn = db()
     with conn.transaction():
-        row = conn.execute("SELECT rev, cards, lines, kinds FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
+        row = conn.execute("SELECT rev, cards, lines, kinds, flows FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
         if row is None:
             raise ValueError("no such design: it was removed, or never made")
         if row[0] != rev:
@@ -233,7 +244,9 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
         made = row[3] if kinds is None else _kinds(kinds)
         known = {k["id"] for k in made}
-        was = {(x["a"], x["b"], x.get("p", ""), x.get("q", "")): x.get("k", "") for x in row[2]}
+        layers = row[4] if flows is None else _flows(flows)
+        named = {f["id"] for f in layers}
+        was = {(x["a"], x["b"], x.get("p", ""), x.get("q", "")): x for x in row[2]}
         seen, wires = set(), []
         for ln in lines:
             if ln.a not in ids or ln.b not in ids:
@@ -244,13 +257,17 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                 raise ValueError("a line ends at a protocol its card does not carry")
             if ln.a != ln.b and (ln.a, ln.b, ln.p, ln.q) not in seen:
                 seen.add((ln.a, ln.b, ln.p, ln.q))
-                kind = was.get((ln.a, ln.b, ln.p, ln.q), "") if kinds is None else ln.k
+                old = was.get((ln.a, ln.b, ln.p, ln.q), {})
+                kind = old.get("k", "") if kinds is None else ln.k
+                steps = old.get("f", {}) if flows is None else ln.f
+                if not set(steps) <= named or any(not 0 < n < 100_000 for n in steps.values()):
+                    raise ValueError("a line is in a flow the design does not have")
                 if kind and kind not in known:
                     raise ValueError("a line is of a kind the design does not have")
-                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {}), **({"k": kind} if kind else {})})
+                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {}), **({"k": kind} if kind else {}), **({"f": steps} if steps else {})})
         try:
-            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
-                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), design_id))
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, flows = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), Jsonb(layers), design_id))
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"there is a design called {name!r} already") from None
     return design(design_id)
@@ -293,7 +310,7 @@ HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, c
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
        "not match. A line through MCP, A2A or ACP joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. ACP is the Agent Client Protocol: a client, an app, starts a coding agent such as Claude and sends it prompts. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A card's kind says whether it does a job, stores data, is files, or is a person or agent. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. ACP is the Agent Client Protocol: a client, an app, starts a coding agent such as Claude and sends it prompts. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A flow is one path the user drew through the design, step by step: follow each from its first step to its last, and say where the next step does not start at a card the flow has reached, what is missing on the way, and which step the code does not do. A card's kind says whether it does a job, stores data, is files, or is a person or agent. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -330,6 +347,12 @@ def protocol_said(p: Protocol) -> str:
     return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), f"{p.role}: {ROLES[p.kind][p.role]}" if p.role else "", TYPES.get(p.type, ""), token, tools) if x)
 
 
+def _step(ln: DesignLine) -> str:
+    """Memory > Cache to System > Place: Vectors, through MCP client, into MCP server"""
+    over = ", ".join(x for x in (ln.means, f"through {ln.through}" if ln.through else "", f"into {ln.into}" if ln.into else "") if x)
+    return f"{ln.source} to {ln.target}" + (f": {over}" if over else "")
+
+
 def design_called(name: str) -> dict:
     """The design of this name, in any case."""
     listed = designs()
@@ -361,8 +384,10 @@ def for_agent(name: str = "") -> DesignAnswer:
         lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], means=means.get(ln.get("k"), ""), matches=ok,
                                 why="" if ok else "one of them does not say" if ok is None else
                                 f"gives {', '.join(a.gives)}; takes {', '.join(b.takes)}"))
+    flows = [DesignFlow(name=f["name"], steps=[_step(lines[x]) for _, x in sorted(((ln["f"][f["id"]], i) for i, ln in enumerate(d["lines"]) if f["id"] in ln.get("f", {})))])
+             for f in d["flows"]]
     return DesignAnswer(
-        designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW, regions=[r["name"] for r in d["regions"]],
+        flows=flows, designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW, regions=[r["name"] for r in d["regions"]],
         kinds=[f"{k['name']} ({k['color']}, {DASHES[k['dash']]})" for k in d["kinds"]],
         cards=[DesignCard(id=i, path=say[i], kind=SHAPES[c.shape], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
                           takes=c.takes, gives=c.gives, boxes=c.boxes, cited=c.cited,

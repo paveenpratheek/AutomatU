@@ -156,7 +156,7 @@ def cards(query: str = "") -> CardsAnswer:
 @said
 def design(name: str = "") -> DesignAnswer:
     """One design the user made in the Build Planner - its cards, where each came from, what each line between
-    them means, and which match or go through MCP, A2A or ACP - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
+    them means, which match or go through MCP, A2A or ACP, and the flows drawn through them, step by step - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
     return planner.for_agent(name)
 
 
