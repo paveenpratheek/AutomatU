@@ -912,7 +912,7 @@ def planner_make(ask: DesignMake, request: Request) -> dict:
 
 @app.post("/api/planner/save")
 def planner_save(ask: DesignSave, request: Request) -> dict:
-    return _planner_act(request, "change a design", lambda p: p.save(ask.id, ask.rev, ask.name, ask.cards, ask.lines, ask.regions, ask.kinds, ask.flows))
+    return _planner_act(request, "change a design", lambda p: p.save(ask.id, ask.rev, ask.name, ask.cards, ask.lines, ask.regions, ask.kinds, ask.flows, ask.back))
 
 
 @app.post("/api/planner/remove")

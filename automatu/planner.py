@@ -223,7 +223,7 @@ def region_of(card: dict, regions: list[dict]) -> str:
 
 
 def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine], regions: list[PlanRegion] | None = None,
-         kinds: list[LineKind] | None = None, flows: list[PlanFlow] | None = None) -> dict:
+         kinds: list[LineKind] | None = None, flows: list[PlanFlow] | None = None, back: list[str] | None = None) -> dict:
     """The design as it stands on the page. The library is only read."""
     if len(placed) > MAX_CARDS or len(lines) > MAX_LINES:
         raise ValueError(f"a design holds at most {MAX_CARDS} cards and {MAX_LINES} lines")
@@ -233,14 +233,16 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         raise ValueError("two cards in the design have the same id")
     conn = db()
     with conn.transaction():
-        row = conn.execute("SELECT rev, cards, lines, kinds, flows FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
+        row = conn.execute("SELECT rev, cards, lines, kinds, flows, once FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
         if row is None:
             raise ValueError("no such design: it was removed, or never made")
         if row[0] != rev:
             raise Stale("this design was changed in another window since it was opened here")
         before = {c["id"]: c for c in row[1]}
         cited = {b for c in row[1] for b in c.get("boxes", [])}
-        out = [_kept(c, before.get(c.id), cited) for c in placed]
+        out = [_kept(c, before.get(c.id), cited | set(row[5]), c.id in (back or [])) for c in placed]
+        stay = {(c["id"], c["card"]) for c in out}
+        once = sorted(set(row[5]) | {b for c in row[1] if (c["id"], c.get("card")) not in stay for b in c.get("boxes", [])})
         carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
         made = row[3] if kinds is None else _kinds(kinds)
         known = {k["id"] for k in made}
@@ -266,18 +268,19 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                     raise ValueError("a line is of a kind the design does not have")
                 wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {}), **({"k": kind} if kind else {}), **({"f": steps} if steps else {})})
         try:
-            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, flows = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
-                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), Jsonb(layers), design_id))
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, flows = %s, once = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), Jsonb(layers), Jsonb(once), design_id))
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"there is a design called {name!r} already") from None
     return design(design_id)
 
 
-def _kept(c: PlacedCard, before: dict | None, cited: set[str]) -> dict:
+def _kept(c: PlacedCard, before: dict | None, cited: set[str], back: bool = False) -> dict:
     """One placed card as it is stored. Where it came from is the library's word
     at the moment it was placed or swapped in, never the page's. Of the boxes a
-    new card brings, only those the design cites already are taken: it is a
-    duplicate of a card there."""
+    new card brings, only those the design cites, or a card gone from it cited,
+    are taken: it is a duplicate of a card there, or one that undo brought back,
+    which has those it had and no others."""
     d = c.model_dump()
     for k in ("job", "method"):
         d[k] = _clean(d[k], k)
@@ -287,7 +290,7 @@ def _kept(c: PlacedCard, before: dict | None, cited: set[str]) -> dict:
     d["protocols"] = _protocols(c.protocols)
     if before and before.get("card") == c.card:
         return {**d, **{k: before[k] for k in ("project", "was", "boxes")}, "cited": before.get("cited") or {}}
-    brought = [] if before else [b for b in dict.fromkeys(c.boxes) if b in cited]
+    brought = [] if before and not back else [b for b in dict.fromkeys(c.boxes) if b in cited]
     by = {b: w for b, w in c.cited.items() if b in brought}
     if c.card is None:
         return {**d, "project": "", "was": "", "boxes": brought, "cited": by}
@@ -295,7 +298,7 @@ def _kept(c: PlacedCard, before: dict | None, cited: set[str]) -> dict:
     if row is None:
         raise ValueError("the card it was made from is not in the library")
     lib = LibraryCard(**dict(zip(_FIELDS.split(", "), row)))
-    return {**d, "project": lib.project, "was": path_of(lib), "boxes": list(dict.fromkeys([*lib.boxes, *brought])), "cited": by}
+    return {**d, "project": lib.project, "was": path_of(lib), "boxes": brought if back else list(dict.fromkeys([*lib.boxes, *brought])), "cited": by}
 
 
 def remove(design_id: int) -> None:

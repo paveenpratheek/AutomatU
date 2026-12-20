@@ -75,6 +75,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .titlerow { display: flex; align-items: center; gap: 6px; }
 .pl-more { position: relative; display: inline-flex; flex: none; }
 .pl-more:empty { display: none; }
+.pl-bar .pl-step { display: grid; margin: 0 -4px 0 0; }
+.pl-bar .pl-step.again { margin-right: 6px; }
+.pl-step.again svg { transform: scaleX(-1); }
+.pl-step:disabled { opacity: 0.35; cursor: default; background: transparent; }
 .pl-more .sidebtn { margin: 0; }
 .pl-more .sidebtn[aria-expanded=true] { background: var(--paper-3); color: var(--ink); }
 .pl-more .pl-menu { top: calc(100% + 4px); left: 0; z-index: 6; }

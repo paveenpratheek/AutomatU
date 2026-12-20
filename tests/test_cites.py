@@ -127,3 +127,25 @@ def test_an_agent_cites_through_the_one_tool_that_writes(d):
     from automatu import mcp_server
     r = asyncio.run(mcp_server.server.call_tool("cite", {"design": "My design", "cites": [{"card": "c2", "boxes": [PAGE]}], "by": "haiku"}))
     assert "2. Page" in str(r) and held(d, "c2") == ([PAGE], {PAGE: "haiku"})
+
+
+def test_a_card_undo_brings_back_has_the_boxes_it_cited_and_no_page_can_make_one_up(d):
+    planner.add_cards([LibraryCard(project="Asker", job="Search", method="By rules", boxes=[PAGE])])
+    lib = planner.cards()[0].id
+    cites.cite("My design", [CardCites(card="c1", boxes=[MAP])], "haiku")
+    cites.cite_one(d["id"], "c1", add=BAR)
+    d = planner.save(d["id"], d["rev"], "My design", [PlacedCard(**c) for c in d["cards"]] + [PlacedCard(id="c3", card=lib, job="Search", method="By rules")], [])
+    cites.cite_one(d["id"], "c3", remove=PAGE)
+    was = [PlacedCard(**c) for c in planner.design(d["id"])["cards"]]
+    d = planner.save(d["id"], d["rev"], "My design", [was[1]], [])
+    d = planner.save(d["id"], d["rev"], "My design", [was[1]], [])   # and something else is done before it comes back
+    was[0].boxes.append(LOOSE)
+    was[0].cited[LOOSE] = "haiku"
+    d = planner.save(d["id"], d["rev"], "My design", was, [], back=["c1", "c3"])
+    assert held(d, "c1") == ([MAP, BAR], {MAP: "haiku"}), "its own, by whom they were, and not one it never had"
+    assert held(d, "c3") == ([], {}) and d["cards"][2]["was"] == "Asker > Search > By rules", "one the user had taken off stays off"
+    mine = PlacedCard(id="c1", card=lib, job="Search", method="By rules")
+    d = planner.save(d["id"], d["rev"], "My design", [mine, *was[1:]], [])
+    assert held(d, "c1")[0] == [PAGE]
+    d = planner.save(d["id"], d["rev"], "My design", was, [], back=["c1"])
+    assert held(d, "c1") == ([MAP, BAR], {MAP: "haiku"}), "a swap taken back"

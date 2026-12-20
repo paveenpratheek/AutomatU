@@ -8,6 +8,7 @@ import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, e
   requestText, roomFor, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
 import { addFlow, dropFlow, flowsHtml, flowsOf, flowsShown, linesIn, raise, setFlow, shownBy, step } from './flows.js';
+import { go, history, keyOf, recite, remember } from './history.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
@@ -24,7 +25,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, locked: false };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, locked: false, steps: null, back: new Set() };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -102,6 +103,7 @@ export const planner = {
       return drawFrame();
     }
     if (!P.d) return;
+    if (d.pl === 'undo' || d.pl === 'redo') return stepBack(d.pl === 'redo');
     if (d.pl === 'tool') return take(d.tool);
     if (d.pl === 'lock') return lock();
     if (d.pl === 'region') return pickRegion(d.id);
@@ -157,7 +159,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id) });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set() });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -286,7 +288,7 @@ function typeFlow(text) {
   if (E.id && text.trim()) {
     P.d = setFlow(P.d, E.id, { name: text.trim() });
     $(`.pl-flow[data-f="${E.id}"] span`).textContent = text.trim();
-    later();
+    later('flow ' + E.id);
   }
   $('.pl-legend').dataset.html = '';
 }
@@ -296,7 +298,7 @@ function typeKind(text) {
   if (E.id && text.trim()) {
     P.d = setKind(P.d, E.id, { name: text.trim() });
     $(`.pl-kind[data-k="${E.id}"] span`).textContent = text.trim();
-    later();
+    later('kind ' + E.id);
   }
   $('.pl-legend').dataset.html = '';   // the field is left alone; the bar is drawn anew at the next change
 }
@@ -365,6 +367,7 @@ function takeCites(id, at) {
   const news = P.d.cards.filter((c) => at.has(c.id) && told(c) !== told(at.get(c.id)));
   if (!news.length || P.drag || P.menu) return;
   for (const c of news) Object.assign(c, { boxes: at.get(c.id).boxes, cited: at.get(c.id).cited });
+  recite(P.steps, P.d);
   if (!$('#plspace')) return;
   if (P.dialog === 'card' && !(document.activeElement.matches && document.activeElement.matches('.pl-win input, .pl-win textarea, .pl-win select'))) draw(); else if (!P.naming) drawSpace();
 }
@@ -450,13 +453,37 @@ function carry(id, kind, over) {
   P.sel = id; P.port = r.p;
   change(r.d);
 }
-function later() {
+/* tag: what was typed in, so that a word typed is one step of undo and not one for each letter. */
+function later(tag) {
+  remember(P.steps, P.d, tag, performance.now());
+  drawSteps();
+  saveSoon();
+}
+/* One step of undo, or with `again` of redo. What is picked stays picked while it is still there. */
+function stepBack(again) {
+  if (P.drag || !P.d) return;
+  const r = go(P.steps, P.d, again);
+  if (!r) return;
+  P.d = r.d;
+  for (const id of r.gone) P.back.add(id);
+  if (!P.d.cards.some((c) => c.id === P.sel)) { P.sel = P.port = null; if (P.dialog === 'card') P.dialog = ''; }
+  if (!regionsOf(P.d).some((x) => x.id === P.region)) P.region = null;
+  if (!flowsOf(P.d).some((x) => x.id === P.flow)) P.flow = '';
+  if (!kindsOf(P.d).some((x) => x.id === P.kind)) P.kind = '';
+  Object.assign(P, { naming: null, menu: null, kindEdit: null, flowEdit: null });
+  draw(); drawSteps(); saveSoon();
+  host.redraw();   // the name may have changed
+}
+function drawSteps() {
+  for (const [pl, n] of [['undo', P.steps.past.length], ['redo', P.steps.next.length]]) { const b = $(`.pl-bar [data-pl=${pl}]`); if (b) b.disabled = !n; }
+}
+function saveSoon() {
   if (P.stale) return;
   say('Saving…');
   clearTimeout(timer);
   timer = setTimeout(save, 500);
 }
-const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d) });
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d), back: [...P.back] });
 
 async function save() {
   clearTimeout(timer); timer = null;
@@ -465,7 +492,8 @@ async function save() {
   saving = true;
   const id = P.d.id;
   try {
-    const j = await ask('/save', asSaved());
+    const sent = asSaved(), j = await ask('/save', sent);
+    if (j.design) for (const c of sent.back) P.back.delete(c);
     if (P.d && P.d.id === id) settle(j);
   } catch (e) { say('Not saved: ' + e.message, true); }
   saving = false;
@@ -478,6 +506,7 @@ function settle(j) {
   P.d.rev = j.design.rev;
   const at = new Map(j.design.cards.map((c) => [c.id, c]));
   for (const c of P.d.cards) { const s = at.get(c.id); if (s && s.card === c.card) Object.assign(c, { project: s.project, was: s.was, boxes: s.boxes, cited: s.cited }); }
+  recite(P.steps, P.d);
   const row = (P.designs || []).find((x) => x.id === j.design.id);
   if (row) { row.name = j.design.name; row.cards = j.design.cards.length; }
   if (!again && !timer) say('Saved');
@@ -552,6 +581,7 @@ function drawWindow() {
   if (document.activeElement === document.body) win.focus({ preventScroll: true });
 }
 const PANEL = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.75" width="12" height="10.5" rx="2"/><path d="M6.25 2.75v10.5"/></svg>';
+const TURN = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3 2.5 6l3 3M2.5 6H10a3.5 3.5 0 0 1 0 7H6.5"/></svg>';
 const CORNERS = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
 function drawMid() {
   const mid = $('.pl-mid');
@@ -563,7 +593,7 @@ function drawMid() {
   }
   if (!$('#plspace')) {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
-    mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
+    mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span><button type="button" class="sidebtn pl-step" data-pl="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${TURN}</button><button type="button" class="sidebtn pl-step again" data-pl="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${TURN}</button>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('full', `${CORNERS}<span></span>`)}</div>` +
       '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div><svg class="pl-nums" width="1" height="1" aria-hidden="true"></svg></div>' +
       '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Flows, and lines with what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
@@ -571,6 +601,7 @@ function drawMid() {
   }
   if (P.space !== $('#plspace')) { sized.disconnect(); P.space = $('#plspace'); P.room = null; sized.observe(P.space); }
   drawFrame();
+  drawSteps();
   $('[data-pl=reload]').hidden = !P.stale;
   say(P.said, P.bad);
   drawSpace();
@@ -822,6 +853,8 @@ document.addEventListener('keydown', (e) => {
     if (step) { e.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); } else if (e.key === 'Tab') closeMenu(true);
     return;
   }
+  const way = keyOf(e);
+  if (way && P.d && !P.dialog && $('#plspace') && !(e.target.matches && e.target.matches('input, textarea, [contenteditable]'))) { e.preventDefault(); return stepBack(way === 'redo'); }   // in a field the browser undoes the typing
   if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
   if (e.key === 'Enter' && P.flowEdit && within(e, '[data-plflow]')) { e.preventDefault(); return editFlow({ pl: P.flowEdit.id ? 'flowclose' : 'flowadd' }); }
@@ -858,14 +891,14 @@ document.addEventListener('input', (e) => {
     if (hint) { hint.classList.toggle('bad', secret); hint.textContent = secret ? 'That looked like the token itself, so it was cleared and not saved. Write where it is kept.' : HINT; }
     P.d = setProtocol(P.d, P.sel, P.port, { [o]: o === 'tools' ? words(e.target.value) : e.target.value });
     drawSpace();
-    return later();
+    return later(`${P.sel} ${P.port} ${o}`);
   }
   const k = e.target.dataset && e.target.dataset.plf;
   if (!k || k === 'connect' || !P.sel) return;
   P.d = setCard(P.d, P.sel, { [k]: k === 'takes' || k === 'gives' ? words(e.target.value) : e.target.value });
   if (k === 'method') $('.pl-wh h2').textContent = e.target.value;
   drawSpace();   // the window is left alone, so the cursor stays in it
-  later();
+  later(`${P.sel} ${k}`);
 });
 document.addEventListener('change', (e) => {
   const k = e.target.dataset && e.target.dataset.plf;

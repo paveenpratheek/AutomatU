@@ -872,6 +872,7 @@ class DesignSave(BaseModel):
     regions: list[PlanRegion] | None = None   # None: the page knows of none, so they stay as they are (t-5ba6e035fb)
     kinds: list[LineKind] | None = None       # None: a page from before lines had kinds; they and the lines' own stay
     flows: list[PlanFlow] | None = None       # None: as kinds
+    back: list[str] = []       # the cards undo brought back, by id: each has the plan boxes it cited (t-35a46c4980)
 
 
 class DesignRemove(BaseModel):
