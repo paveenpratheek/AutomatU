@@ -12,6 +12,7 @@
  * (t-1fe58d8ce1).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
+import { boxesHtml, canvasesOf, citesHtml, peekHtml, refOf } from './cites.js';
 import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
 
@@ -127,11 +128,11 @@ export function freeSpot(cards, h = H, regions = []) {
 /* The design's own copy of a library card. */
 export const copyOf = (card, id, at) => ({
   id, card: card.id, project: card.project, job: card.job, method: card.method, tools: card.tools || '', works_on: card.works_on || '',
-  takes: [...(card.takes || [])], gives: [...(card.gives || [])], boxes: [...(card.boxes || [])], was: pathOf(card), x: at.x, y: at.y,
+  takes: [...(card.takes || [])], gives: [...(card.gives || [])], boxes: [...(card.boxes || [])], cited: {}, was: pathOf(card), x: at.x, y: at.y,
   protocols: protocols(card).map((p) => ({ ...p, tools: [...p.tools] })),
 });
 export const ownCard = (id, at) => ({
-  id, card: null, project: '', job: 'New job', method: 'New card', tools: '', works_on: '', takes: [], gives: [], boxes: [], protocols: [], was: '', x: at.x, y: at.y,
+  id, card: null, project: '', job: 'New job', method: 'New card', tools: '', works_on: '', takes: [], gives: [], boxes: [], cited: {}, protocols: [], was: '', x: at.x, y: at.y,
 });
 
 export function place(d, card, at) {
@@ -250,9 +251,10 @@ export function libraryHtml(P) {
 }
 
 export function cardsHtml(P) {
+  const named = canvasesOf(P.d).size > 1;
   return P.d.cards.map((c) =>
     `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
-    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate or remove.">${names(c)}</button>` +
+    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate or remove.">${names(c)}</button>${citesHtml(c, named)}` +
     `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
@@ -281,12 +283,13 @@ export function linesHtml(d, drag, menu) {
 }
 
 /* What a right click offers: Erase on a line, Duplicate and Remove on a card; and, under the dots beside a design's name, Rename and Delete. */
-const MENUS = { line: 'This line', card: 'This card', design: 'This design' };
+const MENUS = { line: 'This line', card: 'This card', design: 'This design', cite: 'This plan box' };
 export function menuHtml(P) {
   const M = P.menu;
   if (!M) return '';
   const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
-  const items = M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) 
+  const items = M.kind === 'cite' ? peekHtml(M, P.d.cards.find((c) => c.id === P.sel)) + item('box', 'Open the box', ` data-ref="${esc(M.ref)}"`) + item('uncite', 'Remove', ` class="hot" data-ref="${esc(M.ref)}"`)
+    : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) 
     : M.kind === 'design' ? item('rename', 'Rename') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"');
   return `<div class="pl-menu" role="menu" aria-label="${MENUS[M.kind]}">${items}</div>`;
 }
@@ -323,10 +326,10 @@ function protocolHtml(c, p, free) {
     `<button type="button" class="kbtn quiet" data-pl="unprotocol" data-p="${esc(p.id)}">Remove ${p.kind}</button></div>`;
 }
 
-/* A card opened by a double click, in a window with two ribbons: its
-   protocols, and Info, which is all the rest - its names, what it joins, where
+/* A card opened by a double click, in a window with three ribbons: its
+   protocols, the plan boxes it cites, and Info, which is all the rest - its names, what it joins, where
    it came from, and what it can be swapped for. */
-const RIBBONS = { protocols: 'Protocols', info: 'Info' };
+const RIBBONS = { protocols: 'Protocols', boxes: 'Plan boxes', info: 'Info' };
 export function windowHtml(P) {
   const c = P.d && P.d.cards.find((x) => x.id === P.sel), on = RIBBONS[P.ribbon] ? P.ribbon : 'protocols';
   if (!c) return '';
@@ -334,7 +337,7 @@ export function windowHtml(P) {
     '<span class="pl-said" role="status"></span><button type="button" class="ch-x" data-pl="nodialog" aria-label="Close">×</button></header>' +
     `<div class="pl-ribbon" role="tablist" aria-label="What to change">${Object.entries(RIBBONS).map(([k, v]) =>
       `<button type="button" role="tab" id="plr-${k}" data-pl="ribbon" data-ribbon="${k}" aria-selected="${k === on}" aria-controls="plbody">${v}</button>`).join('')}</div>` +
-    `<div class="pl-wb ${on}" id="plbody" role="tabpanel" aria-labelledby="plr-${on}">${on === 'info' ? infoHtml(P, c) : protocolsHtml(P, c)}</div>`;
+    `<div class="pl-wb ${on}" id="plbody" role="tabpanel" aria-labelledby="plr-${on}">${on === 'info' ? infoHtml(P, c) : on === 'boxes' ? boxesHtml(P, c) : protocolsHtml(P, c)}</div>`;
 }
 const linesOf = (P, c) => ({ from: P.d.lines.filter((l) => l.b === c.id), to: P.d.lines.filter((l) => l.a === c.id) });
 /* What a new line from here can end at: every other card, and each protocol of it that answers and speaks the same. */
@@ -368,16 +371,10 @@ function infoHtml(P, c) {
       : '<p class="pl-none">Not connected yet.</p>') +
     (free.length ? `<label class="pl-sel">Connect to<select data-plf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
     (alt.length ? `<h3>Swap for</h3><div class="pl-swaps">${alt.map((x) => `<button type="button" class="pl-lib" data-pl="swap" data-id="${x.id}">${names(x)}</button>`).join('')}</div>` : '') +
-    ((c.boxes || []).length ? `<h3>Built in</h3><div class="pl-boxes">${c.boxes.map((r) =>
-      `<button type="button" data-pl="box" data-ref="${esc(r)}" title="Open it on the map">${esc((refOf(r) || { box: r }).box)}</button>`).join('')}</div>` : '') +
     '<button type="button" class="kbtn quiet pl-rm" data-pl="drop">Remove from the design</button>';
 }
 
-/* A hex ref names its canvas first and its box last. */
-export function refOf(ref) {
-  const m = /^h:([^/]+)\/([^/]+)\/(.+)$/.exec(String(ref));
-  return m ? { canvas: m[1], totem: m[2], box: m[3] } : null;
-}
+export { refOf };
 
 /* What Ask an agent copies, to paste into Claude or Gemini. */
 export const requestText = (name) =>

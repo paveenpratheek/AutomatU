@@ -6,6 +6,7 @@
  */
 import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, place, refOf,
   requestText, roomFor, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
+import { foundHtml } from './cites.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 
@@ -20,7 +21,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '' };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -75,7 +76,7 @@ export const planner = {
     }
     if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'delete') return showDialog(d.pl);
     if (d.pl === 'nodialog') return closeDialog();
-    if (d.pl === 'ribbon') { P.ribbon = d.ribbon; draw(); return $(`#plr-${d.ribbon}`).focus(); }
+    if (d.pl === 'ribbon') { P.ribbon = d.ribbon; if (d.ribbon === 'boxes') loadBoxes(); draw(); return $(`#plr-${d.ribbon}`).focus(); }
     if (d.pl === 'open') return flush().then(() => open(+d.id));
     if (d.pl === 'fold') {
       if (!P.open.delete(d.k)) P.open.add(d.k);
@@ -104,6 +105,10 @@ export const planner = {
     if (d.pl === 'reload') return open(P.d.id);
     if (d.pl === 'add') { const r = place(P.d, library()); change(r.d); return show(r.id); }   // not picked: several are added in a row
     if (d.pl === 'pick') return pick(d.id);
+    if (d.pl === 'peek') return peek(el);
+    if (d.pl === 'cites') return openCard(d.id, 'boxes');
+    if (d.pl === 'addcite') { P.bq = ''; return cite({ add: d.ref }).then(() => { const i = $('[data-plbox]'); if (i) i.focus(); }); }
+    if (d.pl === 'uncite') return cite({ remove: d.ref });
     if (d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q));
     if (d.pl === 'swap') P.port = null;
     if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
@@ -184,8 +189,9 @@ function ownCard(at) {
 }
 /* The window grows out of its card. It opens on the ribbon last used, or on the protocol clicked. */
 function openCard(id, ribbon, port) {
-  P.sel = id; P.port = port || null; P.dialog = 'card';
+  P.sel = id; P.port = port || null; P.dialog = 'card'; P.menu = null; P.bq = '';
   if (ribbon) P.ribbon = ribbon;
+  if (P.ribbon === 'boxes') loadBoxes();
   draw();
   const win = $('.pl-win'), w = win.getBoundingClientRect(), c = document.querySelector(`.pl-card[data-cid="${id}"]`).getBoundingClientRect();
   win.style.transformOrigin = `${c.left + c.width / 2 - w.left}px ${c.top + c.height / 2 - w.top}px`;
@@ -198,6 +204,55 @@ function closeDialog() {
   const face = card && document.querySelector(`.pl-card[data-cid="${card}"] .pl-face`);
   if (face) face.focus({ preventScroll: true });
 }
+
+/* ------------------------------------------------------------ citing plan boxes */
+
+/* A click on a number says which box it is; opening it is a second one (t-b2ab6c7c94). */
+function peek(el) {
+  if (P.moved) { P.moved = false; return; }
+  const r = $('#plspace').getBoundingClientRect(), b = el.getBoundingClientRect();
+  P.sel = el.dataset.id; P.port = P.region = P.hit = null;
+  P.menu = { kind: 'cite', ref: el.dataset.ref, x: b.left - r.left, y: b.bottom - r.top + 4 };
+  draw();
+  $('.pl-menu button').focus({ preventScroll: true });
+}
+/* Read again each time the ribbon opens, as the canvases change; what was read shows meanwhile. */
+async function loadBoxes() {
+  try { const j = await ask('/boxes'); P.boxes = { list: j.boxes, problem: j.problem }; } catch (e) { P.boxes = { list: [], problem: 'The plan boxes could not be read: ' + e.message }; }
+  drawFound();
+}
+function drawFound() {
+  const el = $('.pl-hits'), c = P.d && P.d.cards.find((x) => x.id === P.sel);
+  if (el && c) el.innerHTML = foundHtml(P, c);
+}
+/* Kept apart from the design's own save (t-c43d2d694d), but after it, so that the store knows the card. */
+async function cite(what) {
+  const id = P.d.id, card = P.sel;
+  draw();
+  try {
+    await flush();
+    const j = await ask('/cite', { id, card, ...what });
+    if (j.problem) return say('Not cited: ' + j.problem, true);
+    takeCites(id, new Map(j.design.cards.map((c) => [c.id, c])));
+    say('Saved');
+  } catch (e) { say('Not cited: ' + e.message, true); }
+}
+/* What the store says each card cites, drawn when it is news and nothing is being held or typed. */
+function takeCites(id, at) {
+  if (!P.d || P.d.id !== id) return;
+  const told = (c) => JSON.stringify([c.boxes || [], Object.entries(c.cited || {}).sort()]);
+  const news = P.d.cards.filter((c) => at.has(c.id) && told(c) !== told(at.get(c.id)));
+  if (!news.length || P.drag || P.menu) return;
+  for (const c of news) Object.assign(c, { boxes: at.get(c.id).boxes, cited: at.get(c.id).cited });
+  if (!$('#plspace')) return;
+  if (P.dialog === 'card' && !(document.activeElement.matches && document.activeElement.matches('.pl-win input, .pl-win textarea, .pl-win select'))) draw(); else if (!P.naming) drawSpace();
+}
+/* An agent may be citing now: its numbers show within seconds. */
+setInterval(async () => {
+  if (!P.d || document.hidden || !$('#plspace') || saving || timer) return;
+  const id = P.d.id;
+  try { takeCites(id, new Map(Object.entries((await ask('/cites?id=' + id)).cards))); } catch (_) { /* asked again in a moment */ }
+}, 4000);
 
 /* ------------------------------------------------------------ full screen */
 
@@ -301,7 +356,7 @@ function settle(j) {
   if (!j.design) { P.stale = j.stale; say('Not saved: ' + j.problem, true); if (j.stale) draw(); return; }
   P.d.rev = j.design.rev;
   const at = new Map(j.design.cards.map((c) => [c.id, c]));
-  for (const c of P.d.cards) { const s = at.get(c.id); if (s && s.card === c.card) Object.assign(c, { project: s.project, was: s.was, boxes: s.boxes }); }
+  for (const c of P.d.cards) { const s = at.get(c.id); if (s && s.card === c.card) Object.assign(c, { project: s.project, was: s.was, boxes: s.boxes, cited: s.cited }); }
   const row = (P.designs || []).find((x) => x.id === j.design.id);
   if (row) { row.name = j.design.name; row.cards = j.design.cards.length; }
   if (!again && !timer) say('Saved');
@@ -632,7 +687,7 @@ document.addEventListener('focusout', (e) => { if (e.target.matches && e.target.
 
 /* From the keyboard, Enter opens a card and Space picks it. */
 document.addEventListener('keydown', (e) => {
-  const b = e.key === 'Enter' && within(e, '.pl-card button');
+  const b = e.key === 'Enter' && within(e, '.pl-card button:not(.pl-cite)');
   if (!b) return;
   e.preventDefault();
   openCard(b.dataset.id, b.dataset.p && 'protocols', b.dataset.p);
@@ -644,6 +699,7 @@ const HINT = 'Write its name or place, never the token. Agents can read this.';
 
 document.addEventListener('input', (e) => {
   if (e.target.id === 'plq') { P.q = e.target.value; return drawLeft(); }
+  if (e.target.matches && e.target.matches('[data-plbox]')) { P.bq = e.target.value; return drawFound(); }
   const o = e.target.dataset && e.target.dataset.ptf;
   if (o && P.sel && P.port && (o === 'tools' || o === 'token')) {
     const secret = o === 'token' && looksSecret(e.target.value), hint = $('#pltoken');

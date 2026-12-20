@@ -137,17 +137,16 @@ test('what is typed in a card shows as text, never as page', () => {
   const d = { ...empty(), name: evil, cards: [{ ...copyOf(HYBRID, 'c1', { x: 0, y: 0 }), job: evil, method: evil, tools: evil, works_on: evil, gives: [evil], takes: [evil], was: evil, boxes: ['h:C/tm-1/' + evil],
     protocols: [{ id: evil, kind: 'MCP', type: 'http', tools: [evil], bearer: true, token: evil }] }] };
   const P = { d, sel: 'c1', port: evil, cards: [{ ...HYBRID, job: evil, method: evil, finds: [] }], designs: [{ id: 9, name: evil, cards: 1 }], q: '' };
-  for (const html of [cardsHtml(P), windowHtml(P), windowHtml({ ...P, ribbon: 'info' }), libraryHtml(P), sideHtml(P), linesHtml({ ...d, cards: d.cards.concat({ ...d.cards[0], id: 'c2' }), lines: [{ a: 'c1', b: 'c2' }] })]) assert.doesNotMatch(html, /<img/);
+  for (const html of [cardsHtml(P), windowHtml(P), windowHtml({ ...P, ribbon: 'info' }), windowHtml({ ...P, ribbon: 'boxes' }), menuHtml({ ...P, menu: { kind: 'cite', ref: 'h:C/tm-1/' + evil } }), libraryHtml(P), sideHtml(P), linesHtml({ ...d, cards: d.cards.concat({ ...d.cards[0], id: 'c2' }), lines: [{ a: 'c1', b: 'c2' }] })]) assert.doesNotMatch(html, /<img/);
 });
 
-test('Info holds all of a card but its protocols: names, connections, swaps and plan boxes', () => {
+test('Info holds all of a card but its protocols: names, connections and swaps', () => {
   const { d, a } = two(), html = windowHtml({ d, sel: a, ribbon: 'info', cards: LIB });
   assert.match(html, /data-plf="method" value="Hybrid"/);
   assert.doesNotMatch(html, /Add MCP/);
   assert.match(html, /From <span>Finder &gt; Search &gt; Hybrid/);
   assert.match(html, /<i>to<\/i><span>Cited/);
   assert.match(html, /data-pl="swap" data-id="2"/);
-  assert.match(html, /data-ref="h:Finder\/tm-1\/3. Search"[^>]*>3. Search</);
   assert.doesNotMatch(html, /Connect to/, 'nothing left to connect to');
   assert.equal(windowHtml({ d, sel: null, cards: LIB }), '');
 });

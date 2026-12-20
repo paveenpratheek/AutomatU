@@ -2,9 +2,11 @@
 agy, or anywhere MCP is spoken, ask AutomatU for context on the same shared,
 arranged memory. Over stdio; started with `automatu mcp`.
 
-Every tool only reads (t-ae4cb0d0a9): AutomatU answers, and the agent writes
-what it decides through NoteX and GitX itself. The work is in context.py;
-this file only names the tools and says what each is for.
+Every tool but one only reads (t-ae4cb0d0a9): AutomatU answers, and the agent
+writes what it decides through NoteX and GitX itself. cite writes the plan boxes
+a design's cards stand for, which is AutomatU's own data (t-08467bdbe1). The
+work is in context.py, planner.py and cites.py; this file only names the tools
+and says what each is for.
 """
 from __future__ import annotations
 
@@ -15,8 +17,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import context, planner
-from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardsAnswer, DesignAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
+from . import cites as citing, context, planner
+from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
 from .store import migrate
 
 
@@ -50,6 +52,7 @@ def said(fn):
 
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+CITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
 server = MCPServer(
     name="automatu",
@@ -61,7 +64,7 @@ server = MCPServer(
         "under it, related boxes, decisions; words_only for just its words), find (boxes about a subject), since (what changed since a time "
         "or a map), shelf (every box of a canvas with everything under it - large), canvases (the canvases the user added - the only "
         "ones AutomatU answers about), agents (who answers for what), cards (parts of the user's built projects, to reuse before designing "
-        "one again), design (a design the user made from them in the Build Planner). It only reads: write the canvas yourself through NoteX, and record "
+        "one again), design (a design the user made from them in the Build Planner), cite (the plan boxes a design's cards stand for - only when the user asks). The rest only read: write the canvas yourself through NoteX, and record "
         "decisions yourself through GitX."),
 )
 
@@ -155,6 +158,19 @@ def design(name: str = "") -> DesignAnswer:
     """One design the user made in the Build Planner - its cards, where each came from, and which lines between
     them match or go through MCP or A2A - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
     return planner.for_agent(name)
+
+
+@server.tool(annotations=CITES)
+@said
+def cite(design: str, cites: list[CardCites], by: str) -> CiteAnswer:
+    """Cites on a design's cards the plan boxes they stand for, shown to the user as box numbers at the top of each card.
+    Only when the user asks. First design(name) for the cards and their ids, then outline(canvas) for a plan's boxes by name, or find(query)
+    when a card's words do not name one; open a box with box(..., words_only=true) when its name leaves doubt. Cite the box that plans the
+    part the card names, usually one, at most three; leave a card out when no box is about it - a missing citation is better than a wrong one.
+    cites: the cards by id, each with its boxes' hex refs as those tools give them; send many cards in one call. by: your name, such as haiku.
+    A call again replaces your own earlier citations on the cards it names and never the user's. The answer says what was refused and why, and
+    which cards cite nothing yet."""
+    return citing.cite(design, cites, by)
 
 
 def run() -> None:

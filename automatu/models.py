@@ -817,7 +817,8 @@ class PlacedCard(BaseModel):
     works_on: str = ""
     takes: list[str] = []
     gives: list[str] = []
-    boxes: list[str] = []
+    boxes: list[str] = []      # the plan boxes it cites, by hex ref
+    cited: dict[str, str] = {}  # each box an agent cited, to the agent's name; the rest are the user's or the library's
     protocols: list[Protocol] = []
     was: str = ""              # the path of the card it was made from, as it was then
     x: float = 0
@@ -864,6 +865,7 @@ class CardsAnswer(BaseModel):
 
 
 class DesignCard(BaseModel):
+    id: str                    # to name it to cite
     path: str
     region: str = ""           # the region it lies in, the outer one first
     came_from: str
@@ -871,7 +873,8 @@ class DesignCard(BaseModel):
     works_on: str = ""
     takes: list[str] = []
     gives: list[str] = []
-    boxes: list[str] = []
+    boxes: list[str] = []      # the plan boxes it cites
+    cited: dict[str, str] = {}  # which of them an agent cited, and which agent
     protocols: list[str] = []  # each in words: its type, its token's place, its tools
     joined: bool = False
 
@@ -894,6 +897,48 @@ class DesignAnswer(BaseModel):
     cards: list[DesignCard] = []
     lines: list[DesignLine] = []
     how_to_use: str = ""
+
+
+class CitableBox(BaseModel):
+    """A box a card can cite."""
+    ref: str                   # h:<canvas>/<totem id>/<box>
+    canvas: str
+    totem: str
+    name: str
+    plan: bool = False         # it is in a build plan
+
+
+class CiteChange(BaseModel):
+    """The user's own citing or taking back of one box."""
+    id: int
+    card: str
+    add: str = ""
+    remove: str = ""
+
+
+class CardCites(BaseModel):
+    """The plan boxes one card stands for, as an agent found them."""
+    card: str                  # the card's id in the design, such as c7
+    boxes: list[str] = []      # hex refs, as outline, find and box give them
+
+
+class CitedCard(BaseModel):
+    card: str
+    name: str
+    boxes: list[str] = []      # all it cites now, the user's own too
+
+
+class RefusedCite(BaseModel):
+    card: str
+    box: str = ""
+    why: str
+
+
+class CiteAnswer(BaseModel):
+    design: str
+    cards: list[CitedCard] = []
+    refused: list[RefusedCite] = []
+    uncited: list[str] = []    # the cards that cite nothing yet
 
 
 class RepoParam(BaseModel):

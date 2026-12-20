@@ -22,6 +22,9 @@ goes against a role is marked, never refused (t-4060fbece0).
 
 A design can have regions, named areas that show which system each card belongs
 to (t-f38685b4c8). A card is in one by lying in it (t-e521152d53).
+
+A card cites the plan boxes it stands for. They start as the library's, and are
+changed only through cites.py, never by a save (t-c43d2d694d).
 """
 from __future__ import annotations
 
@@ -206,7 +209,8 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         if row[0] != rev:
             raise Stale("this design was changed in another window since it was opened here")
         before = {c["id"]: c for c in row[1]}
-        out = [_kept(c, before.get(c.id)) for c in placed]
+        cited = {b for c in row[1] for b in c.get("boxes", [])}
+        out = [_kept(c, before.get(c.id), cited) for c in placed]
         carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
         seen, wires = set(), []
         for ln in lines:
@@ -227,9 +231,11 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
     return design(design_id)
 
 
-def _kept(c: PlacedCard, before: dict | None) -> dict:
+def _kept(c: PlacedCard, before: dict | None, cited: set[str]) -> dict:
     """One placed card as it is stored. Where it came from is the library's word
-    at the moment it was placed or swapped in, never the page's."""
+    at the moment it was placed or swapped in, never the page's. Of the boxes a
+    new card brings, only those the design cites already are taken: it is a
+    duplicate of a card there."""
     d = c.model_dump()
     for k in ("job", "method"):
         d[k] = _clean(d[k], k)
@@ -237,15 +243,17 @@ def _kept(c: PlacedCard, before: dict | None) -> dict:
         d[k] = _clean(d[k], k, False)
     d["takes"], d["gives"] = [_clean(x, "takes") for x in c.takes], [_clean(x, "gives") for x in c.gives]
     d["protocols"] = _protocols(c.protocols)
-    if c.card is None:
-        return {**d, "project": "", "was": "", "boxes": []}
     if before and before.get("card") == c.card:
-        return {**d, **{k: before[k] for k in ("project", "was", "boxes")}}
+        return {**d, **{k: before[k] for k in ("project", "was", "boxes")}, "cited": before.get("cited") or {}}
+    brought = [] if before else [b for b in dict.fromkeys(c.boxes) if b in cited]
+    by = {b: w for b, w in c.cited.items() if b in brought}
+    if c.card is None:
+        return {**d, "project": "", "was": "", "boxes": brought, "cited": by}
     row = db().execute(f"SELECT {_FIELDS} FROM plan_card WHERE id = %s", (c.card,)).fetchone()
     if row is None:
         raise ValueError("the card it was made from is not in the library")
     lib = LibraryCard(**dict(zip(_FIELDS.split(", "), row)))
-    return {**d, "project": lib.project, "was": path_of(lib), "boxes": lib.boxes}
+    return {**d, "project": lib.project, "was": path_of(lib), "boxes": list(dict.fromkeys([*lib.boxes, *brought])), "cited": by}
 
 
 def remove(design_id: int) -> None:
@@ -260,7 +268,7 @@ HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, c
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
        "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. A card marked changed is no longer what was built. This is for the user to decide on: change nothing.")
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -293,15 +301,21 @@ def protocol_said(p: Protocol) -> str:
     return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), f"{p.role}: {ROLES[p.role]}" if p.role else "", TYPES.get(p.type, ""), token, tools) if x)
 
 
+def design_called(name: str) -> dict:
+    """The design of this name, in any case."""
+    listed = designs()
+    hit = [d for d in listed if d["name"].lower() == name.strip().lower()]
+    if not hit:
+        raise ValueError(f"no design called {name!r} - there are: " + (", ".join(d["name"] for d in listed) or "none yet"))
+    return design(hit[0]["id"])
+
+
 def for_agent(name: str = "") -> DesignAnswer:
     """One design in words, for an agent asked whether it holds together."""
     listed = designs()
     if not name.strip():
         return DesignAnswer(designs=[d["name"] for d in listed])
-    hit = [d for d in listed if d["name"].lower() == name.strip().lower()]
-    if not hit:
-        raise ValueError(f"no design called {name!r} - there are: " + (", ".join(d["name"] for d in listed) or "none yet"))
-    d = design(hit[0]["id"])
+    d = design_called(name)
     placed = {c["id"]: PlacedCard(**c) for c in d["cards"]}
     say = {i: path_of(c) or c.method for i, c in placed.items()}
     joined = {x for ln in d["lines"] for x in (ln["a"], ln["b"])}
@@ -319,6 +333,6 @@ def for_agent(name: str = "") -> DesignAnswer:
                                 f"gives {', '.join(a.gives)}; takes {', '.join(b.takes)}"))
     return DesignAnswer(
         designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW, regions=[r["name"] for r in d["regions"]],
-        cards=[DesignCard(path=say[i], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
-                          takes=c.takes, gives=c.gives, boxes=c.boxes,
+        cards=[DesignCard(id=i, path=say[i], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
+                          takes=c.takes, gives=c.gives, boxes=c.boxes, cited=c.cited,
                           protocols=[protocol_said(p) for p in c.protocols], joined=i in joined) for i, c in placed.items()])

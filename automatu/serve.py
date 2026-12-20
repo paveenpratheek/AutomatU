@@ -24,7 +24,7 @@ from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
-                     DeskAgentSend, DeskAgentView, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
+                     DeskAgentSend, DeskAgentView, CiteChange, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 _cloud_mcp = CloudMcpAsgi()
@@ -901,7 +901,7 @@ def _planner_act(request: Request, what: str, fn, *args) -> dict:
         return {"design": fn(planner, *args), "problem": "", "stale": False}
     except planner.Stale as e:
         return {"design": None, "problem": str(e), "stale": True}
-    except ValueError as e:
+    except (ValueError, RuntimeError) as e:   # RuntimeError: NoteX is off, so a box cannot be looked up
         return {"design": None, "problem": str(e), "stale": False}
 
 
@@ -918,6 +918,34 @@ def planner_save(ask: DesignSave, request: Request) -> dict:
 @app.post("/api/planner/remove")
 def planner_remove(ask: DesignRemove, request: Request) -> dict:
     return _planner_act(request, "remove a design", lambda p: p.remove(ask.id))
+
+
+@app.post("/api/planner/cite")
+def planner_cite(ask: CiteChange, request: Request) -> dict:
+    from . import cites
+    return _planner_act(request, "cite a plan box", lambda _: cites.cite_one(ask.id, ask.card, ask.add, ask.remove))
+
+
+@app.get("/api/planner/cites")
+def planner_cites(id: int) -> dict:
+    """What each card of a design cites now: an agent may have cited since the page read it."""
+    _local_only("read a design")
+    from . import cites
+    try:
+        return {"cards": cites.cited(id)}
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/planner/boxes")
+def planner_boxes() -> dict:
+    """The plan boxes a card can cite, with why there are none when NoteX cannot be asked."""
+    _local_only("read the canvases")
+    from . import cites
+    try:
+        return {"boxes": [b.model_dump() for b in cites.citable()], "problem": ""}
+    except RuntimeError as e:
+        return {"boxes": [], "problem": str(e)}
 
 
 @app.get("/api/planner/repos")
