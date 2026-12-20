@@ -690,7 +690,7 @@ function drawMenu() {
   m.style.top = Math.max(8, Math.min(P.menu.y, r.height - m.offsetHeight - 8)) + 'px';
 }
 
-const LEGEND = 232;   // what the bar at the right covers, left free when a design is shown whole and there is room
+const LEGEND = 314;   // what the bar at the right covers, left free when a design is shown whole and there is room
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
   if (!P.view) {
