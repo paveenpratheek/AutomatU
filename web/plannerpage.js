@@ -143,8 +143,8 @@ export const planner = {
     if (d.pl === 'shape') return change(setShape(P.d, P.sel, d.shape));
     if (d.pl === 'twin') { const r = duplicate(P.d, P.sel); change(r.d, r.id); return show(r.id); }
     if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
-    if (d.pl === 'fit') {   // the place one is in, and once that is shown, the whole design
-      P.place = P.view.fit && P.view.place ? 'all' : here();
+    if (d.pl === 'fit') {   // the place one is in, once that is shown the whole design, and then back to the same place
+      if (P.view.fit && P.view.place) { P.from = P.place || placeMiddle(); P.place = 'all'; } else P.place = P.view.fit && P.place === 'all' ? P.from : here();
       P.view = null; return applyView();
     }
     if (d.pl === 'box') {
@@ -236,6 +236,8 @@ function travel(id, end) {
   P.place = { x: r.x + r.w / 2, y: r.y + END.head }; P.view = null; P.tunnel = id; P.end = end;
   draw();
 }
+/* The place shown when a design is opened, told by one of its cards. */
+function placeMiddle() { const c = (placeAt(places(P.d, heightOf, outlines(P.d)), null).find((x) => x.card) || {}).card; return c ? { x: c.x, y: c.y } : here(); }
 /* The middle of what is on the screen, in the space's own units. */
 function here() { const r = $('#plspace').getBoundingClientRect(), V = P.view; return { x: (r.width / 2 - V.tx) / V.z, y: (r.height / 2 - V.ty) / V.z }; }
 function take(tool) {
