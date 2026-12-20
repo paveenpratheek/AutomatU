@@ -10,6 +10,7 @@ import { foundHtml } from './cites.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
+import { setShape } from './shapes.js';
 
 const $ = (s) => document.querySelector(s);
 const TKEY = 'automatu.planner.side';
@@ -126,6 +127,7 @@ export const planner = {
     if (d.pl === 'swap') P.port = null;
     if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
     if (d.pl === 'drop') { P.dialog = ''; return change(dropCard(P.d, P.sel), null); }
+    if (d.pl === 'shape') return change(setShape(P.d, P.sel, d.shape));
     if (d.pl === 'twin') { const r = duplicate(P.d, P.sel); change(r.d, r.id); return show(r.id); }
     if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
     if (d.pl === 'fit') { P.view = null; return applyView(); }

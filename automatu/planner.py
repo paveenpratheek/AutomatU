@@ -46,6 +46,7 @@ FACE = (224, 92)   # a card's face on the page, as web/regions.js has it
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
 ROLES = {"client": "it only calls", "server": "it only answers",
          "host": "agents connect to it and it connects on - in MCP's terms a server to them and a host to what it reaches"}   # t-02da4bc986
+SHAPES = {"": "step", "store": "data store", "files": "files", "person": "person or agent"}   # by their names in web/shapes.js
 DASHES = {"solid": "solid", "dash": "dashed", "dot": "dotted", "dashdot": "dash and dot"}
 TYPES = {"stdio": "stdio", "sse": "SSE", "http": "Streamable HTTP"}
 
@@ -289,7 +290,7 @@ HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, c
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
        "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A card's kind says whether it does a job, stores data, is files, or is a person or agent. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -356,6 +357,6 @@ def for_agent(name: str = "") -> DesignAnswer:
     return DesignAnswer(
         designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW, regions=[r["name"] for r in d["regions"]],
         kinds=[f"{k['name']} ({k['color']}, {DASHES[k['dash']]})" for k in d["kinds"]],
-        cards=[DesignCard(id=i, path=say[i], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
+        cards=[DesignCard(id=i, path=say[i], kind=SHAPES[c.shape], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
                           takes=c.takes, gives=c.gives, boxes=c.boxes, cited=c.cited,
                           protocols=[protocol_said(p) for p in c.protocols], joined=i in joined) for i, c in placed.items()])

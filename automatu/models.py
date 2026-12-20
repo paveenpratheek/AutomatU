@@ -821,6 +821,7 @@ class PlacedCard(BaseModel):
     cited: dict[str, str] = {}  # each box an agent cited, to the agent's name; the rest are the user's or the library's
     protocols: list[Protocol] = []
     was: str = ""              # the path of the card it was made from, as it was then
+    shape: Literal["", "store", "files", "person"] = ""   # what it is, by how it is drawn; none for a step (t-1f21fed948)
     x: float = 0
     y: float = 0
 
@@ -877,6 +878,7 @@ class CardsAnswer(BaseModel):
 class DesignCard(BaseModel):
     id: str                    # to name it to cite
     path: str
+    kind: str = "step"         # what the user drew it as: step, data store, files, person or agent
     region: str = ""           # the region it lies in, the outer one first
     came_from: str
     changed: bool = False

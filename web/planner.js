@@ -17,6 +17,7 @@ import { COLORS, PLAIN, kindItems, kindOf, kindsOf, ofKind, sample, styleOf } fr
 import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
 import { middleOf, pathOfPoints, routes } from './routes.js';
+import { shapeItems, shapeOf, toEdges } from './shapes.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const W = 224, H = 92, ROW = 30;   // a card's face, and one protocol under it
@@ -152,7 +153,7 @@ export function duplicate(d, id) {
 }
 /* The card swapped in keeps the lines. One at a protocol moves to the new card's own of that kind, or else to the card itself. */
 export function swapCard(d, id, card) {
-  const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? copyOf(card, id, c) : c)), lines: [] };
+  const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? { ...copyOf(card, id, c), shape: shapeOf(c) } : c)), lines: [] };
   const its = (here, p) => { const old = here && protocolOf(was, p), now = old && protocols(card).find((x) => x.kind === old.kind); return old ? (now ? now.id : '') : p; };
   return makeRoom(d.lines.reduce((x, l) => join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q), l.k), next), id);
 }
@@ -243,8 +244,8 @@ export function libraryHtml(P) {
 export function cardsHtml(P) {
   const named = canvasesOf(P.d).size > 1;
   return P.d.cards.map((c) =>
-    `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
-    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate or remove.">${names(c)}</button>${citesHtml(c, named)}` +
+    `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}${shapeOf(c) ? ` s-${shapeOf(c)}` : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
+    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate, remove or change its shape.">${names(c)}</button>${citesHtml(c, named)}` +
     `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
@@ -266,7 +267,7 @@ function judge(a, b, l) {
 export function linesHtml(d, { drag, menu, held, kind } = {}) {
   const by = new Map(d.cards.map((c) => [c.id, c])), ways = routesOf(d, held);
   const drawn = d.lines.map((l, i) => {
-    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot } = ways[i], p = pathOfPoints(points, dot ? 7 : 1);
+    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot } = ways[i], p = pathOfPoints(toEdges(points, a, b, W, heightOf), dot ? 7 : 1);
     const why = (k ? k.name + ': ' : '') + `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), [x, y] = bad ? middleOf(points) : [];
     return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
       (bad ? `<g class="mark" transform="translate(${x} ${y})"><circle r="8"/><path d="M0 -4V1M0 3.6V4"/></g>` : '') +
@@ -290,7 +291,7 @@ export function menuHtml(P) {
   const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
   const items = M.kind === 'cite' ? peekHtml(M, P.d.cards.find((c) => c.id === P.sel)) + item('box', 'Open the box', ` data-ref="${esc(M.ref)}"`) + item('uncite', 'Remove', ` class="hot" data-ref="${esc(M.ref)}"`)
     : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) + kindItems(P.d, P.d.lines.find((l) => same(l, M.a, M.b, M.p, M.q)))
-    : M.kind === 'design' ? item('rename', 'Rename') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"');
+    : M.kind === 'design' ? item('rename', 'Rename') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"') + shapeItems(P.d && P.d.cards.find((c) => c.id === P.sel));
   return `<div class="pl-menu" role="menu" aria-label="${MENUS[M.kind]}">${items}</div>`;
 }
 /* The dots beside the design's name: on the page, or in the bar of the full screen, where the page's name is covered. */
@@ -303,7 +304,7 @@ export function moreHtml(P, bar) {
 
 const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
-  return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate or remove it.';
+  return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';
 };
 const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :

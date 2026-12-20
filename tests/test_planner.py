@@ -238,6 +238,16 @@ def test_a_design_keeps_its_regions_and_an_agent_reads_which_card_is_in_which(li
     assert planner.save(d["id"], d["rev"], "Regions", cards, [], [])["regions"] == []
 
 
+def test_a_card_keeps_its_shape_and_an_agent_reads_what_it_is(lib):
+    from pydantic import ValidationError
+    d = planner.make("Shapes")
+    d = planner.save(d["id"], d["rev"], "Shapes", [PlacedCard(id="a", job="System", method="Cache", shape="store"), PlacedCard(id="b", job="System", method="Place")], [])
+    assert [c["shape"] for c in d["cards"]] == ["store", ""]
+    assert [c.kind for c in planner.for_agent("Shapes").cards] == ["data store", "step"]
+    with pytest.raises(ValidationError):
+        PlacedCard(id="a", job="System", method="Cache", shape="star")
+
+
 def test_a_line_is_of_a_kind_the_user_made_and_an_agent_reads_what_it_means(lib):
     from pydantic import ValidationError
 
