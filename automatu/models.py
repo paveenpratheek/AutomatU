@@ -963,7 +963,7 @@ class RepoParam(BaseModel):
 
 
 class RepoTool(BaseModel):
-    """An MCP tool or an A2A skill, as a repository's code declares it (t-44d9a62fb5)."""
+    """An MCP tool, an A2A skill, or an agent started over ACP, as a repository's code declares it (t-44d9a62fb5)."""
     name: str
     does: str = ""
     takes: list[RepoParam] = []
@@ -975,8 +975,11 @@ class RepoTool(BaseModel):
 
 
 class RepoServer(BaseModel):
-    """An MCP server or an A2A agent found in a repository."""
-    kind: Literal["MCP", "A2A"]
+    """An MCP server, an A2A agent, or an ACP client or agent found in a repository."""
+    kind: Literal["MCP", "A2A", "ACP"]
+    role: Literal["", "client", "agent"] = ""   # of an ACP (t-d7f1873651)
+    calls: list[str] = []      # what an ACP client asks of its agent
+    answers: list[str] = []    # what an ACP client or agent answers the other side
     name: str
     file: str
     types: list[str] = []      # stdio, http (Streamable HTTP) or sse

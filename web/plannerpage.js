@@ -378,7 +378,7 @@ async function loadRepos() {
   } catch (e) { P.reposFailed = 'The repositories could not be read: ' + e.message; drawLeft(); }
   P.reading = false;
 }
-const at = (repo, s) => ((P.read[repo] || {}).servers || []).find((x) => x.file === s.file && x.kind === s.kind);
+const at = (repo, s) => ((P.read[repo] || {}).servers || []).find((x) => x.file === s.file && x.kind === s.kind && (x.role || '') === (s.role || ''));
 /* Read again, a server already checked keeps what the check found, as long as its code names the same tools. */
 function seen(repo, s) {
   const was = at(repo, s), names = (x) => x.tools.filter((t) => t.file).map((t) => t.name).join();
@@ -732,7 +732,7 @@ document.addEventListener('dragstart', (e) => {
   const l = within(e, '.pl-cards .pl-lib'), s = within(e, '.pl-fold.server');
   if (l && l.dataset.kind) e.dataTransfer.setData(KIND, JSON.stringify({ kind: l.dataset.kind, role: l.dataset.role }));
   else if (l) e.dataTransfer.setData(CARD, l.dataset.id);
-  else if (s) e.dataTransfer.setData(KIND, JSON.stringify({ repo: s.dataset.repo, file: s.dataset.file, kind: s.dataset.kind }));
+  else if (s) e.dataTransfer.setData(KIND, JSON.stringify({ repo: s.dataset.repo, file: s.dataset.file, kind: s.dataset.kind, role: s.dataset.role }));
 });
 document.addEventListener('dragover', (e) => {
   const types = e.dataTransfer.types;

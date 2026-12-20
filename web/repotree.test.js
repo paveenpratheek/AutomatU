@@ -19,7 +19,7 @@ test('each level shows only once the one above is open', () => {
   const two = reposHtml(page('repos', r, keyOf.repo(EMPTY)));
   assert.match(two, /<em>MCP<\/em><b>lib<\/b><i>2<\/i>/);
   assert.match(two, /<em>A2A<\/em><b>resume maker/);
-  assert.match(two, /No MCP or A2A/);
+  assert.match(two, /No MCP, A2A or ACP/);
   const three = reposHtml(page('repos', r, s));
   assert.match(three, /<code>find<\/code>/);
   assert.match(three, /<code>extra<\/code><i>only with a setting/);
@@ -65,4 +65,20 @@ test('names from a repository cannot put markup on the page', () => {
   const P = { ...page('repos', keyOf.repo(r), keyOf.server(r, s), keyOf.tool(r, s, t)), repos: [r], read: { [evil]: { servers: [s] } } };
   assert.doesNotMatch(reposHtml(P), /<img/);
   assert.doesNotMatch(reposHtml({ ...P, read: { [evil]: { failed: evil } } }), /<img/);
+});
+
+test('an ACP shows its side, the agents it starts and what it answers, and arrives on a card as that', () => {
+  const ACP = { kind: 'ACP', role: 'client', name: 'occupant', file: 'a/occupant.py', types: ['stdio'], bearer: false, unread: [], said: '', calls: ['new_session', 'prompt'], answers: ['request_permission'], tools: [tool('claude', { does: '' }), tool('agy', { does: '' })] };
+  const SIDE = { ...ACP, role: 'agent', tools: [], calls: [], answers: ['prompt'] }, k = keyOf.server(LIB, ACP);
+  assert.notEqual(k, keyOf.server(LIB, SIDE), 'both sides in one file are two rows');
+  const P = { ...page('repos', keyOf.repo(LIB), k, keyOf.server(LIB, SIDE), keyOf.tool(LIB, ACP, ACP.tools[1])), read: { [LIB.repo]: { servers: [ACP, SIDE] } } }, html = reposHtml(P);
+  assert.match(html, /<b>Lib<\/b><i>ACP<\/i>/);
+  assert.match(html, /data-kind="ACP" data-role="client"[^>]*title="stdio · 2 agents · a\/occupant\.py"[^>]*>.*?<em>ACP client<\/em><b>occupant<\/b><i>2<\/i>/);
+  assert.match(html, /Starts the agents below\..*Asks them for new session, prompt\..*Answers request permission\..*<code>claude<\/code>.*a\/mcp\.py:7/s);
+  assert.match(html, /<em>ACP agent<\/em><b>occupant<\/b><\/button>/, 'an agent starts none, so it has no number');
+  assert.doesNotMatch(html, /Check it works|Takes/);
+  assert.deepEqual(protocolFrom(ACP), { kind: 'ACP', role: 'client', name: 'occupant', type: 'stdio', bearer: false, tools: ['claude', 'agy'] });
+  const r = place({ id: 1, name: 'D', cards: [], lines: [] }, null), p = addProtocol(r.d, r.id, 'ACP', protocolFrom(ACP)).d.cards[0].protocols[0];
+  assert.equal(protocolSaid(p), 'occupant · stdio · claude, agy');
+  assert.deepEqual(findTools([LIB], P.read, 'acp agy').map((x) => x.servers.map((s) => s.tools.map((t) => t.name))), [[['agy']]]);
 });

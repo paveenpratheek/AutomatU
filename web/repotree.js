@@ -1,7 +1,8 @@
 /*
  * Repos, at the top of the Build Planner's left side (t-4701caf95e): folding
  * levels from Repos to a repository, to the protocols its code has, to every
- * tool of an MCP or skill of an A2A, to what that one does and takes. What it
+ * tool of an MCP, skill of an A2A or agent an ACP client starts, to what that
+ * one does and takes. What it
  * shows was read from the code (t-44d9a62fb5); whether the running server offers
  * a tool is known only once the user has checked it (t-672a7d5a84).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
@@ -16,7 +17,9 @@ const CHEV = '<svg class="pl-chev" width="12" height="12" viewBox="0 0 12 12" ar
 export function foldRow(k, open, name, more = '', cls = '', attrs = '') {
   return `<button type="button" class="pl-fold ${cls}" data-pl="fold" data-k="${esc(k)}" aria-expanded="${open}"${attrs}>${CHEV}${name}${more ? `<i>${more}</i>` : ''}</button>`;
 }
-export const keyOf = { repo: (r) => 'r ' + r.repo, server: (r, s) => `s ${r.repo} ${s.kind} ${s.file}`, tool: (r, s, t) => `t ${r.repo} ${s.kind} ${s.file} ${t.name}` };
+export const keyOf = { repo: (r) => 'r ' + r.repo, server: (r, s) => `s ${r.repo} ${kindOf(s)} ${s.file}`, tool: (r, s, t) => `t ${r.repo} ${kindOf(s)} ${s.file} ${t.name}` };
+const kindOf = (s) => [s.kind, s.role].filter(Boolean).join(' ');   // a file can hold both sides of an ACP
+const WHAT = { MCP: 'tool', A2A: 'skill', ACP: 'agent' };
 
 const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 const wordsOf = (q) => String(q || '').toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
@@ -28,8 +31,8 @@ export function findTools(repos, read, q) {
   if (!words.length) return (repos || []).map((r) => ({ r, servers: serversOf(read, r) }));
   return (repos || []).flatMap((r) => {
     const servers = (serversOf(read, r) || []).flatMap((s) => {
-      if (holds(words, s.kind, s.name)) return [s];
-      const tools = s.tools.filter((t) => holds(words, r.name, s.name, t.name, t.does));
+      if (holds(words, kindOf(s), s.name)) return [s];
+      const tools = s.tools.filter((t) => holds(words, r.name, kindOf(s), s.name, t.name, t.does));
       return tools.length ? [{ ...s, tools, found: s.tools.length }] : [];
     });
     return servers.length ? [{ r, servers }] : holds(words, r.name) ? [{ r, servers: serversOf(read, r) }] : [];
@@ -39,10 +42,10 @@ const serversOf = (read, r) => { const x = (read || {})[r.repo]; return x && x.s
 
 /* What an MCP or A2A found in a repository brings to a card: an MCP is a server
    there, as that is what its code was seen to be (t-2edd60a447), with its type and the
-   tools it offers. One its code adds only under a setting comes along once the server was seen to offer it. */
+   tools it offers; an ACP is the side its code was seen to be (t-d7f1873651), with the agents it starts. One its code adds only under a setting comes along once the server was seen to offer it. */
 export function protocolFrom(s) {
-  const type = s.kind === 'MCP' ? s.types[0] || 'stdio' : '';
-  return { kind: s.kind, role: s.kind === 'MCP' ? 'server' : '', name: s.name, type, bearer: !!s.bearer && type !== 'stdio', tools: s.tools.filter((t) => t.offered === true || (t.offered !== false && !t.maybe)).map((t) => t.name) };
+  const type = s.kind === 'A2A' ? '' : s.types[0] || 'stdio';
+  return { kind: s.kind, role: s.kind === 'MCP' ? 'server' : s.role || '', name: s.name, type, bearer: !!s.bearer && type !== 'stdio', tools: s.tools.filter((t) => t.offered === true || (t.offered !== false && !t.maybe)).map((t) => t.name) };
 }
 
 export function reposHtml(P) {
@@ -58,23 +61,26 @@ function repoHtml(P, { r, servers }, q) {
   const k = keyOf.repo(r), open = (q && !!(servers || []).length) || P.open.has(k), x = (P.read || {})[r.repo];
   const kinds = [...new Set((servers || []).map((s) => s.kind))].join(' · ');
   const inner = !open ? '' : x && x.failed ? `<p class="pl-none bad">It could not be read: ${esc(x.failed)}</p>` : !servers ? '<p class="pl-none">Reading its code…</p>'
-    : servers.length ? servers.map((s) => serverHtml(P, r, s)).join('') : '<p class="pl-none">No MCP or A2A in its Python or JavaScript code.</p>';
+    : servers.length ? servers.map((s) => serverHtml(P, r, s)).join('') : '<p class="pl-none">No MCP, A2A or ACP in its Python or JavaScript code.</p>';
   return foldRow(k, open, `<b>${esc(r.name)}</b>`, kinds, `repo${servers && !servers.length ? ' none' : ''}`) + (inner && `<div class="pl-in">${inner}</div>`);
 }
 
+const listed = (names) => names.map((x) => x.replace(/_/g, ' ')).join(', ');
 function serverHtml(P, r, s) {
-  const k = keyOf.server(r, s), open = !!s.found || P.open.has(k), what = s.kind === 'MCP' ? 'tool' : 'skill';
-  const ready = !!P.d, here = `data-repo="${esc(r.repo)}" data-file="${esc(s.file)}" data-kind="${s.kind}"`;
-  const row = foldRow(k, open, `<em>${s.kind}</em><b>${esc(s.name)}</b>`, s.found ? `${s.tools.length} of ${s.found}` : String(s.tools.length), 'server',
-    ` draggable="${ready}" ${here} title="${esc([s.types.map((t) => TYPES[t]).join(', '), count(s.found || s.tools.length, what), s.file].filter(Boolean).join(' · '))}${ready ? '. Drag onto a card.' : ''}"`);
+  const k = keyOf.server(r, s), open = !!s.found || P.open.has(k), what = WHAT[s.kind], none = s.kind === 'ACP' && !s.tools.length;
+  const ready = !!P.d, here = `data-repo="${esc(r.repo)}" data-file="${esc(s.file)}" data-kind="${s.kind}"${s.role ? ` data-role="${s.role}"` : ''}`;
+  const row = foldRow(k, open, `<em>${kindOf(s)}</em><b>${esc(s.name)}</b>`, s.found ? `${s.tools.length} of ${s.found}` : none ? '' : String(s.tools.length), 'server',
+    ` draggable="${ready}" ${here} title="${esc([s.types.map((t) => TYPES[t]).join(', '), none ? '' : count(s.found || s.tools.length, what), s.file].filter(Boolean).join(' · '))}${ready ? '. Drag onto a card.' : ''}"`);
   if (!open) return row;
   const busy = P.checking === k;
   const says = [s.types.map((t) => TYPES[t]).join(', '), s.bearer ? 'bearer token' : ''].filter(Boolean).join(' · ');
-  const acts = `<div class="pl-acts"><button type="button" class="kbtn quiet" data-pl="bring" ${here}${ready ? '' : ' disabled'} title="${ready ? 'Adds it to the picked card, with its tools' : 'Open a design first'}">Add to card</button>` +
+  const acts = `<div class="pl-acts"><button type="button" class="kbtn quiet" data-pl="bring" ${here}${ready ? '' : ' disabled'} title="${ready ? `Adds it to the picked card${none ? '' : `, with its ${what}s`}` : 'Open a design first'}">Add to card</button>` +
     (s.kind === 'MCP' ? `<button type="button" class="kbtn quiet" data-pl="check" data-k="${esc(k)}" ${here}${busy ? ' disabled' : ''} title="Starts the server, asks which tools it offers, and closes it. No tool is run.">${busy ? 'Checking…' : 'Check it works'}</button>` : '') + '</div>';
   const said = s.said ? `<p class="pl-works${s.works === true ? ' ok' : s.works === false ? ' bad' : ''}" role="status">${esc(s.said)}</p>` : '';
+  const acp = s.kind !== 'ACP' ? '' : [s.tools.length && 'Starts the agents below', (s.calls || []).length && `Asks them for ${listed(s.calls)}`, (s.answers || []).length && `Answers ${listed(s.answers)}`]
+    .filter(Boolean).map((x) => `<p class="pl-none">${esc(x)}.</p>`).join('');
   const unread = (s.unread || []).length ? `<p class="pl-none">More tools are added in a way that cannot be read here: ${esc(s.unread.join(', '))}. ${s.kind === 'MCP' ? 'Check it to see them.' : ''}</p>` : '';
-  return row + `<div class="pl-in">${says ? `<p class="pl-none">${esc(says)}</p>` : ''}${acts}${said}${s.tools.map((t) => toolHtml(P, r, s, t)).join('')}${unread}</div>`;
+  return row + `<div class="pl-in">${says ? `<p class="pl-none">${esc(says)}</p>` : ''}${acts}${said}${acp}${s.tools.map((t) => toolHtml(P, r, s, t)).join('')}${unread}</div>`;
 }
 
 /* What is known of a tool, beside its name. Offered, not working: no tool is ever called (t-7de5ddd2c3). */

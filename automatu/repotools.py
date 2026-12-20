@@ -1,6 +1,7 @@
-"""What a repository offers over MCP and A2A, read from its code with no model
+"""What a repository offers over MCP, A2A and ACP, read from its code with no model
 (t-44d9a62fb5): the tools of each MCP server and the skills of each A2A agent,
-with what each takes, what it says it does, and its file and line.
+with what each takes, what it says it does, and its file and line. ACP is read by
+acpread.py.
 
 Reading runs nothing. Python is read from its syntax tree, JavaScript by
 jsread.py. A tool added in a way neither can follow is said, never dropped in
@@ -21,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import jsread
+from . import acpread, jsread
 from .binding import _norm, repositories_near
 from .models import RepoParam, RepoServer, RepoTool
 
@@ -80,7 +81,7 @@ def _grep(folder: Path, pattern: str) -> list[str]:
 
 
 def read_folder(folder: Path) -> list[RepoServer]:
-    """Every MCP server and A2A agent the tracked files of a repository declare."""
+    """Every MCP server, A2A agent, and ACP client or agent the tracked files of a repository declare."""
     files = []
     for name in _grep(folder, GREP):
         try:
@@ -102,7 +103,8 @@ def read_folder(folder: Path) -> list[RepoServer]:
                                   bearer="stdio" not in types and bool(re.search(r"authorization\W+bearer", f.text, re.I))))
         if f.skills:
             out.append(RepoServer(kind="A2A", name=_stem(f.path), file=f.path, tools=f.skills, bearer=guarded))
-    return sorted(out, key=lambda s: (s.kind != "MCP", -len(s.tools), s.file))
+    out += acpread.found(folder, _grep(folder, acpread.GREP), BIG)
+    return sorted(out, key=lambda s: (("MCP", "A2A", "ACP").index(s.kind), -len(s.tools), s.file))
 
 
 def _stem(path: str) -> str:
