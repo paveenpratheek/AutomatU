@@ -84,7 +84,8 @@ test('each side is a place, and an end goes with the region it is in', () => {
   const d = dug(), all = places(d, heightOf, []);
   assert.equal(all.length, 2);
   assert.deepEqual(placeAt(all, { x: 5100, y: 100 }).filter((x) => x.card).map((x) => x.card.id), ['record', 'search']);
-  assert.deepEqual(placeAt(all, null).filter((x) => x.card).length, 2);
+  const more = { ...d, cards: d.cards.concat([1, 2, 3].map((n) => ({ ...d.cards[0], id: 'in' + n, x: 5000, y: 100 + 150 * n }))) };
+  assert.equal(placeAt(places(more, heightOf, []), null)[0].card.id, d.cards[0].id, 'opened where it was started, though more is drawn at the far side');
   const far = { ...d, cards: d.cards.map((c) => (c.id === 'record' ? { ...c, x: 9000 } : c)) };
   assert.equal(places(far, heightOf, []).length, 3);
   assert.equal(places({ ...far, lines: [{ a: 'agent', b: 'record', t: 't1', e: 0 }] }, heightOf, []).length, 2, 'a card joined to an end is in its place, however far');

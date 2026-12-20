@@ -82,10 +82,11 @@ export function places(d, heightOf, outlines) {
   all.forEach((x, i) => { const r = root(i); if (!out.has(r)) out.set(r, []); out.get(r).push(x); });
   return [...out.values()];
 }
-/* The place a point is in or nearest to; with no point, the one with the most cards. */
+/* The place a point is in or nearest to; with no point, the one the design was started in, where its first card is (t-808a9fe229). */
 export function placeAt(all, at) {
-  const far = (x) => Math.hypot(Math.max(x.x - at.x, 0, at.x - x.x - x.w), Math.max(x.y - at.y, 0, at.y - x.y - x.h)), cards = (p) => p.filter((x) => x.card).length;
-  return all.slice().sort((p, q) => (at ? Math.min(...p.map(far)) - Math.min(...q.map(far)) : cards(q) - cards(p)))[0] || [];
+  if (!at) return all[0] || [];
+  const far = (x) => Math.hypot(Math.max(x.x - at.x, 0, at.x - x.x - x.w), Math.max(x.y - at.y, 0, at.y - x.y - x.h));
+  return all.slice().sort((p, q) => Math.min(...p.map(far)) - Math.min(...q.map(far)))[0] || [];
 }
 
 /* ------------------------------------------------------------ drawing */
