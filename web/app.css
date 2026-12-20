@@ -1119,7 +1119,9 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-card.off { opacity: 0.16; }
 .pl-space[data-tool=flow] .pl-card.off { opacity: 0.45; }
 .pl-line.faint { opacity: 0.22; }
-.pl-line.faint:hover { opacity: 1; }
+.pl-line.near { opacity: 1; }
+.pl-space[data-tool=flow] .pl-line:hover:not(.near) > path:not(.hit) { stroke: var(--c, #9A9993); stroke-width: max(2px, 1.6px / var(--z, 1)); }
+.pl-line.near > path:not(.hit) { stroke: var(--ink); stroke-width: max(2.6px, 2px / var(--z, 1)); }
 .pl-space[data-tool=flow] .hit { cursor: pointer; }
 .pl-nums { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .pl-nums .step > g { transform: scale(var(--s, 1)); }

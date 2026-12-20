@@ -3,13 +3,15 @@
  * their way, and apart from each other. Each line first takes the sides of its
  * two cards that give the shortest clear way; the lines on one side are then
  * spread along it in the order of where they go, and each is drawn in turn,
- * the shortest first, by the cheapest of the ways that follow a card's edge or
- * the middle between. A line at a protocol leaves by the right, or ends at the
+ * the shortest first, by the cheapest of the ways that follow a card's edge, the
+ * middle between, or the side of a line already drawn. One that still lies on
+ * another is then drawn again, now that the rest are there (t-305d2e20f7). A line at a protocol leaves by the right, or ends at the
  * left, at that protocol's row.
  * No DOM here, so it is tested in Node.
  */
-const STUB = 16, CLEAR = 8;            // the least it runs straight out of a card, and the room it leaves beside one
-const TURN = 40, THROUGH = 5000, CROSS = 25, SHARE = 160;   // what a turn, a card run through, a crossing and a shared way cost, in pixels of length
+const STUB = 16, TIGHT = 10, CLEAR = 8;   // how far it runs straight out of a card, the least where room is short, and the room it leaves beside one
+const TURN = 40, THROUGH = 5000, CROSS = 25, SHARE = 400, NEAR = 7;   // what a turn, a card run through, a crossing and a shared way cost, in pixels of length
+const BESIDE = 9, ROUNDS = 3;   // how far from a line the next one runs, and how often those on each other are drawn again
 const SIDES = { right: { k: 0, s: 1, cost: 0 }, left: { k: 0, s: -1, cost: 0 }, bottom: { k: 1, s: 1, cost: 30 }, top: { k: 1, s: -1, cost: 30 } };
 
 const mid = (b) => [b.x + b.w / 2, b.y + b.face / 2];
@@ -22,7 +24,7 @@ const point = (k, u, v) => (k === 0 ? [u, v] : [v, u]);
 
 /* The ways from one port to another worth looking at. On each axis they may turn at the places in `turns`. */
 function* ways(a, b, turns, stubs) {
-  const ok = (p, v) => p.s * (v - p.at[p.k]) >= STUB;
+  const ok = (p, v) => p.s * (v - p.at[p.k]) >= stubs[0];
   const k = a.k, o = 1 - k;
   if (k === b.k) {
     if (a.at[o] === b.at[o] && a.s * (b.at[k] - a.at[k]) > 0 && b.s * (a.at[k] - b.at[k]) > 0) yield [a.at, b.at];
@@ -49,6 +51,19 @@ function eachPart(w, fn) {
     fn(flat, flat ? y1 : x1, flat ? Math.min(x1, x2) : Math.min(y1, y2), flat ? Math.max(x1, x2) : Math.max(y1, y2));
   }
 }
+/* A way with one straight part moved sideways; none when that part is at a card, or would leave it too little to run out of one. */
+const NUDGES = [0, 3, -3, 6, -6, 9, -9, 12, -12];
+function shifted(w, part, by) {
+  if (!by) return w;
+  if (part < 1 || part > w.length - 3) return null;
+  const k = w[part][0] === w[part + 1][0] ? 0 : 1, out = w.map((x) => [...x]);
+  out[part][k] += by; out[part + 1][k] += by;
+  for (const [i, j] of [[0, 1], [w.length - 1, w.length - 2]]) {
+    const was = w[j][k] - w[i][k], now = out[j][k] - out[i][k];
+    if (was && (Math.sign(now) !== Math.sign(was) || Math.abs(now) < TIGHT)) return null;
+  }
+  return out;
+}
 /* How many cards a way runs through or too close beside. Its own two it may touch, where it starts and ends. */
 function through(w, boxes, a, b) {
   let n = 0;
@@ -60,12 +75,12 @@ function through(w, boxes, a, b) {
   });
   return n;
 }
-/* What it costs to cross lines already drawn, or to run on top of one. */
+/* What it costs to cross lines already drawn, or to run on top of one: less the further beside it, so that in a tight gap they still part. */
 function beside(w, drawn) {
   let n = 0;
   eachPart(w, (flat, at, from, to) => {
     for (const d of drawn) {
-      if (d.flat === flat) { const both = Math.min(to, d.to) - Math.max(from, d.from); if (both > 2 && Math.abs(at - d.at) < 7) n += SHARE + both * 2; }
+      if (d.flat === flat) { const both = Math.min(to, d.to) - Math.max(from, d.from); const gap = Math.abs(at - d.at); if (both > 2 && gap < NEAR) n += (SHARE + both * 3) * (1 - gap / NEAR); }
       else if (at > d.from && at < d.to && d.at > from && d.at < to) n += CROSS;
     }
   });
@@ -84,10 +99,10 @@ function cheapest(a, b, pa, pb, boxes, turns, stubs, drawn, most = Infinity) {
   return best && { way: best, cost: least };
 }
 /* Places to turn: beside every card, in as many lanes as asked, and round the middle of the gap between the two. */
-function edges(boxes, lanes) {
+function edges(boxes, lanes, first = STUB) {
   const at = [new Set(), new Set()];
   for (const c of boxes) for (let i = 0; i < lanes; i++) {
-    const off = STUB + 10 * i;
+    const off = first + 10 * i;
     at[0].add(c.x - off).add(c.x + c.w + off); at[1].add(c.y - off).add(c.y + c.h + off);
   }
   return at.map((s) => [...s]);
@@ -104,14 +119,14 @@ const around = (at, pa, pb, steps) => at.map((all, k) => { const m = Math.round(
  * a card being dragged costs only its own lines.
  */
 export function routes(boxes, wires, kept = []) {
-  const by = new Map(boxes.map((b) => [b.id, b])), near = edges(boxes, 1), far = edges(boxes, 3);
+  const by = new Map(boxes.map((b) => [b.id, b])), close = edges(boxes, 1), far = edges(boxes, 3);
   const plan = wires.map((w, i) => ({ w, i })).filter(({ i }) => !kept[i]).map(({ w, i }) => {
     const a = by.get(w.a), b = by.get(w.b);
     let best = null;
     for (const from of w.out != null ? ['right'] : Object.keys(SIDES)) for (const to of w.into != null ? ['left'] : Object.keys(SIDES)) {
       const side = SIDES[from].cost + SIDES[to].cost + (from === 'left' ? 60 : 0) + (to === 'right' ? 60 : 0);
       const pa = portOf(a, from, 0, w.out), pb = portOf(b, to, 0, w.into);
-      const got = cheapest(a, b, pa, pb, boxes, around(near, pa, pb, 0), [STUB], [], best ? best.cost - side : Infinity);
+      const got = cheapest(a, b, pa, pb, boxes, around(close, pa, pb, 0), [STUB], [], best ? best.cost - side : Infinity);
       if (got) best = { from, to, cost: got.cost + side };
     }
     return { i, w, a, b, from: best.from, to: best.to, cost: best.cost, offA: 0, offB: 0, aloneA: w.out == null, aloneB: w.into == null };
@@ -138,11 +153,47 @@ export function routes(boxes, wires, kept = []) {
 
   const drawn = [], out = wires.map((_, i) => kept[i]);
   for (const k of kept) if (k) eachPart(k.points, (flat, at, from, to) => drawn.push({ flat, at, from, to }));
-  for (const p of plan.slice().sort((x, y) => x.cost - y.cost || x.i - y.i)) {
-    const [pa, pb] = ports(p);
-    const way = cheapest(p.a, p.b, pa, pb, boxes, around(far, pa, pb, 4), [STUB, STUB + 10, STUB + 20], drawn).way;
-    eachPart(way, (flat, at, from, to) => drawn.push({ flat, at, from, to }));
+  const tight = kept.some(Boolean) ? null : edges(boxes, 1, TIGHT);
+  const parts = new Map(), near = (m, d) => m.flat === d.flat && Math.abs(m.at - d.at) < NEAR && Math.min(m.to, d.to) - Math.max(m.from, d.from) > 2;
+  const draw = (p, under) => {
+    const [pa, pb] = ports(p), others = drawn.concat(...[...parts].filter(([q]) => q !== p).map(([, x]) => x)), turns = around(under ? tight : far, pa, pb, 4);
+    for (const d of under || []) turns[d.flat ? 1 : 0].push(d.at - BESIDE, d.at + BESIDE, d.at - 2 * BESIDE, d.at + 2 * BESIDE);
+    const { way } = cheapest(p.a, p.b, pa, pb, boxes, turns, under ? [TIGHT, STUB, STUB + 10] : [STUB, STUB + 10, STUB + 20], others), mine = [];
+    eachPart(way, (flat, at, from, to) => mine.push({ flat, at, from, to }));
+    parts.set(p, mine);
     out[p.i] = { points: way, dot: SIDES[p.to].k === 0 && Math.abs(p.offB) < 9 };
+  };
+  const order = plan.slice().sort((x, y) => x.cost - y.cost || x.i - y.i);
+  for (const p of order) draw(p);
+  /* Again for those on another, with the lanes beside it to choose from. While a card is held there is no time for it. */
+  for (let round = 0; round < ROUNDS && tight; round++) {
+    let moved = false;
+    for (const p of order) {
+      const under = [...parts].filter(([q]) => q !== p).flatMap(([, x]) => x.filter((d) => parts.get(p).some((m) => near(m, d))));
+      if (!under.length) continue;
+      const was = String(out[p.i].points);
+      draw(p, under);
+      moved = moved || String(out[p.i].points) !== was;
+    }
+    if (!moved) break;
+  }
+  /* In a narrow gap neither may have room to move until the other has: both are nudged at once. */
+  const set = (p, points) => { const mine = []; eachPart(points, (flat, at, from, to) => mine.push({ flat, at, from, to })); parts.set(p, mine); out[p.i] = { ...out[p.i], points }; };
+  for (const p of tight ? order : []) for (const q of order) {
+    if (p.i >= q.i) continue;
+    const hit = parts.get(p).flatMap((m, i) => parts.get(q).map((d, j) => [m, d, i, j])).find(([m, d]) => near(m, d));
+    if (!hit) continue;
+    const rest = [...parts].filter(([x]) => x !== p && x !== q).flatMap(([, x]) => x), [wp, wq] = [out[p.i].points, out[q.i].points];
+    let best = null, least = Infinity;
+    for (const a of NUDGES) for (const b of NUDGES) {
+      const np = shifted(wp, hit[2], a), nq = np && shifted(wq, hit[3], b);
+      if (!nq) continue;
+      const mine = [];
+      eachPart(np, (flat, at, from, to) => mine.push({ flat, at, from, to }));
+      const cost = THROUGH * (through(np, boxes, p.a, p.b) + through(nq, boxes, q.a, q.b)) + beside(np, rest) + beside(nq, rest.concat(mine)) + Math.abs(a) + Math.abs(b);
+      if (cost < least) { least = cost; best = [np, nq]; }
+    }
+    if (best) { set(p, best[0]); set(q, best[1]); }
   }
   return out;
 }

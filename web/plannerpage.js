@@ -666,7 +666,15 @@ function nearest(e) {
     const m = h.getScreenCTM(), all = h.getTotalLength();
     return Math.min(...Array.from({ length: 101 }, (_, i) => { const p = h.getPointAtLength(all * i / 100).matrixTransform(m); return Math.hypot(p.x - e.clientX, p.y - e.clientY); }));
   };
-  return [...document.querySelectorAll('.pl-lines .hit')].map((h) => ({ h, far: far(h) })).sort((a, b) => a.far - b.far)[0].h;
+  const under = document.elementsFromPoint(e.clientX, e.clientY).filter((x) => x.classList.contains('hit'));
+  return (under.length ? under : [...document.querySelectorAll('.pl-lines .hit')]).map((h) => ({ h, far: far(h) })).sort((a, b) => a.far - b.far)[0].h;
+}
+/* With the Flow tool, the line a click here would take is drawn dark, so that of two side by side it is seen which (t-305d2e20f7). */
+function showNear(e) {
+  const near = P.d && P.tool === 'flow' && P.flow && within(e, '.hit') ? nearest(e).closest('.pl-line') : null, was = $('.pl-line.near');
+  if (was === near) return;
+  if (was) was.classList.remove('near');
+  if (near) near.classList.add('near');
 }
 /* The cards are left as drawn, so a press that closes it still takes hold of the one under it. */
 function closeMenu(back) {
@@ -714,7 +722,8 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('pointermove', (e) => {
   const D = P.drag;
-  if (!D || !$('#plspace')) return;
+  if (!D) return showNear(e);
+  if (!$('#plspace')) return;
   if (D.over && !P.moved) { if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return; P.moved = true; }
   if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; P.view.fit = false; return applyView(); }
   const p = inSpace(e);

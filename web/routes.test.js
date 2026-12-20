@@ -40,6 +40,17 @@ test('lines that share a side or a gap keep apart', () => {
   }
 });
 
+test('two lines through one narrow gap are moved apart, though neither had room alone', () => {
+  const boxes = [box('top', 0, 0), box('low', 0, 121), box('x', 900, 400), box('y', 900, -400)];
+  const [p, q] = routes(boxes, [wire('x', 'top'), wire('y', 'low')]).map((r) => r.points);
+  for (const b of boxes.slice(0, 2)) for (const w of [p, q]) assert.ok(square(w) && !over(w, b), JSON.stringify(w));
+  const flat = (w) => w.slice(1).map((c, i) => [w[i], c]).filter(([a, c]) => a[1] === c[1]);
+  for (const [a, b] of flat(p)) for (const [c, d] of flat(q)) {
+    const both = Math.min(Math.max(a[0], b[0]), Math.max(c[0], d[0])) - Math.max(Math.min(a[0], b[0]), Math.min(c[0], d[0]));
+    assert.ok(both <= 2 || Math.abs(a[1] - c[1]) >= 7, `${a[1]} and ${c[1]}`);
+  }
+});
+
 test('a line at a protocol leaves by its row and ends at the left of another', () => {
   const [r] = routes([box('a', 600, 0, 122), box('b', 0, 0, 122)], [wire('a', 'b', 107, 107)]);
   assert.deepEqual([r.points[0], r.points.at(-1)], [[824, 107], [0, 107]]);
