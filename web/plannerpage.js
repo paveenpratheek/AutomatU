@@ -4,9 +4,10 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, place, refOf,
+import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, paint, place, refOf,
   requestText, roomFor, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
+import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 
@@ -21,7 +22,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '' };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -93,6 +94,9 @@ export const planner = {
     if (!P.d) return;
     if (d.pl === 'tool') return take(d.tool);
     if (d.pl === 'region') return pickRegion(d.id);
+    if (d.pl === 'kind') { P.kind = d.k; P.kindEdit = null; return P.tool === 'connect' ? drawLegend() : take('connect'); }
+    if (d.pl.startsWith('kind') || d.pl === 'unkind') return editKind(d);
+    if (d.pl === 'paint' && was) return change(paint(P.d, was.a, was.b, was.p, was.q, d.k));
     if (d.pl === 'unregion') { P.region = null; return change(dropRegion(P.d, d.id)); }
     if (d.pl === 'bring') return P.sel ? carry(P.sel, d.kind, found(d)) : say('Pick a card first, or drag it onto one.', true);
     const library = () => P.cards.find((c) => c.id === +d.id);
@@ -131,7 +135,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else if (P.full) fullScreen(false); else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit) { P.kindEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else if (P.full) fullScreen(false); else return false;
     return true;
   },
 };
@@ -139,7 +143,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -177,7 +181,64 @@ function named(text) {
 }
 function take(tool) {
   P.tool = tool; P.sel = P.port = P.region = null;
+  P.kindEdit = tool === 'connect' && !kindsOf(P.d).length ? draftKind(P.d) : null;   // with none yet, the bar opens ready to make one
   draw();
+}
+
+/* ------------------------------------------------------------ kinds of line */
+
+/* What a line drawn now is: the kind chosen at the right, or plain when Connect is taken and none is. */
+const inHand = () => P.kind || (P.tool === 'connect' ? '' : undefined);
+function editKind(d) {
+  const E = P.kindEdit;
+  if (d.pl === 'kindnew' || d.pl === 'kindedit') {
+    P.kindEdit = d.pl === 'kindnew' ? draftKind(P.d) : { ...kindsOf(P.d).find((k) => k.id === d.k) };
+    if (d.k) P.kind = d.k;
+    drawLegend();
+    $('[data-plk]').focus({ preventScroll: true });
+    return $('[data-plk]').select();
+  }
+  if (!E) return;
+  if (d.pl === 'kindclose') { P.kindEdit = null; return drawLegend(); }
+  if (d.pl === 'kindset') {
+    const over = d.color ? { color: d.color } : { dash: d.dash };
+    Object.assign(E, over, { sure: false });
+    return E.id ? change(setKind(P.d, E.id, over)) : drawLegend();
+  }
+  if (d.pl === 'kindadd') {
+    if (!E.name.trim()) { say('Write what the line means first.', true); return $('[data-plk]').focus({ preventScroll: true }); }
+    const r = addKind(P.d, E);
+    P.kind = r.id; P.kindEdit = null;
+    change(r.d);
+    return $('.pl-kind[aria-pressed=true]').focus({ preventScroll: true });
+  }
+  if (d.pl === 'unkind') {
+    if (usedBy(P.d, E.id) && !E.sure) { E.sure = true; return drawLegend(); }
+    P.kind = ''; P.kindEdit = null;
+    change(dropKind(P.d, E.id));
+    return $('.pl-legend button').focus({ preventScroll: true });
+  }
+}
+/* Drawn again only when it changed, keeping the button the keyboard is on. */
+function drawLegend() {
+  const el = $('.pl-legend'), html = legendHtml(P);
+  if (!el || el.dataset.html === html) return;
+  const on = el.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  const came = el.hidden !== !html;
+  el.innerHTML = html; el.dataset.html = html; el.hidden = !html;
+  if (came && P.view && P.view.fit) { P.view = null; applyView(); }   // a design shown whole makes room for the bar
+  const back = on && on.pl && [...el.querySelectorAll('button')].find((b) => ['pl', 'k', 'color', 'dash'].every((k) => b.dataset[k] === on[k]));
+  if (back) back.focus({ preventScroll: true });
+}
+function typeKind(text) {
+  const E = P.kindEdit;
+  E.name = text;
+  if (E.id && text.trim()) {
+    P.d = setKind(P.d, E.id, { name: text.trim() });
+    $(`.pl-kind[data-k="${E.id}"] span`).textContent = text.trim();
+    later();
+  }
+  $('.pl-legend').dataset.html = '';   // the field is left alone; the bar is drawn anew at the next change
 }
 /* A card of the user's own, put where they clicked, opens for its name. */
 function ownCard(at) {
@@ -335,7 +396,7 @@ function later() {
   clearTimeout(timer);
   timer = setTimeout(save, 500);
 }
-const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d) });
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d) });
 
 async function save() {
   clearTimeout(timer); timer = null;
@@ -445,7 +506,7 @@ function drawMid() {
     mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('full', `${CORNERS}<span></span>`)}</div>` +
       '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
-      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
+      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Lines and what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
       '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
   }
   if (P.space !== $('#plspace')) { sized.disconnect(); P.space = $('#plspace'); P.room = null; sized.observe(P.space); }
@@ -462,8 +523,11 @@ function drawSpace() {
   kit.innerHTML = ribbonHtml(P.tool);
   if (on) kit.querySelector(`[data-tool=${P.tool}]`).focus({ preventScroll: true });
   drawRegions();
-  $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawMenu(); }
-function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null, P.menu); }
+  $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawLegend(); drawMenu(); }
+function drawLines() {
+  const D = P.drag, held = !D || !P.moved ? [] : D.kind === 'card' ? [D.c.id] : D.kind === 'tag' ? D.held.cards : [];
+  $('.pl-lines').innerHTML = linesHtml(P.d, { drag: D && D.kind === 'line' ? D : null, menu: P.menu, held, kind: P.kind });
+}
 const dots = () => $(P.full ? '.pl-bar [data-pl=more]' : '#titlemore [data-pl=more]');
 /* Only when they change, as this runs with every step of a drag. */
 function drawMore() {
@@ -483,10 +547,12 @@ function drawMenu() {
   m.style.top = Math.max(8, Math.min(P.menu.y, r.height - m.offsetHeight - 8)) + 'px';
 }
 
+const LEGEND = 232;   // what the bar at the right covers, left free when a design is shown whole
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
-  if (!P.view) P.view = { ...fitTo(P.d.cards, r.width, r.height, outlines(P.d)), fit: true };
+  if (!P.view) P.view = { ...fitTo(P.d.cards, r.width - (legendShown(P) ? LEGEND : 0), r.height, outlines(P.d)), fit: true };
   const V = P.view, dot = 24 * V.z;
+  $('#plworld').style.setProperty('--s', Math.max(1, 0.8 / V.z));   // and the dashes of its lines
   $('#plworld').style.setProperty('--z', V.z);   // a region's name and corner keep their size at any zoom
   $('#plworld').style.transform = `translate(${V.tx}px, ${V.ty}px) scale(${V.z})`;
   space.style.backgroundSize = `${dot}px ${dot}px`;
@@ -516,7 +582,7 @@ const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
 /* A right click on a line or a card opens its menu, whichever tool is taken; anywhere else the browser keeps its own. */
 document.addEventListener('contextmenu', (e) => {
   const space = P.d && within(e, '#plspace');
-  if (!space || P.drag || within(e, 'input')) return;
+  if (!space || P.drag || within(e, 'input, .pl-legend')) return;
   if (within(e, '.pl-menu')) return e.preventDefault();
   let el = e.target;
   if (!within(e, '.pl-card, .hit')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
@@ -550,7 +616,7 @@ document.addEventListener('pointerdown', (e) => {
   if (within(e, '.pl-menu') || P.menu && P.menu.kind === 'design' && within(e, '[data-pl=more]')) return;
   if (P.menu) closeMenu();
   if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
-  if (within(e, '.pl-kit, .pl-zoom, [data-plr]')) return;
+  if (within(e, '.pl-kit, .pl-zoom, .pl-legend, [data-plr]')) return;
   const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e), corner = within(e, '[data-corner]'), tag = within(e, '[data-rid]');
   P.moved = false;
   if (P.tool === 'pan') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty }; P.moved = true; return; }
@@ -618,10 +684,10 @@ document.addEventListener('pointerup', (e) => {
   if (D.kind === 'size') { if (D.did) later(); return draw(); }
   if (D.kind === 'tag') { if (P.moved) { later(); draw(); setTimeout(() => { P.moved = false; }); } return; }
   if (D.kind === 'space' && (P.sel || P.region) && P.tool === 'select' && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) { P.sel = P.port = P.region = null; return draw(); }
-  if (D.kind === 'card' && P.moved) return later();
+  if (D.kind === 'card' && P.moved) { drawLines(); return later(); }   // now every line goes round it
   if (D.kind !== 'line') return;
   const { id, q } = endOf(e);
-  if (id && id !== D.a.id) return change(join(P.d, D.a.id, id, D.p, q));
+  if (id && id !== D.a.id) return change(join(P.d, D.a.id, id, D.p, q, inHand()));
   drawLines();
 });
 /* Where a line is let go: the point on a left side it is nearest, else the protocol's row or the card under it. */
@@ -636,7 +702,7 @@ function endOf(e) {
 document.addEventListener('pointercancel', () => { if (P.drag) { P.drag = null; if ($('#plspace')) drawSpace(); } });
 document.addEventListener('wheel', (e) => {
   const sp = within(e, '#plspace');
-  if (!sp || !P.view) return;
+  if (!sp || !P.view || within(e, '.pl-legend')) return;
   e.preventDefault();
   if (P.menu) closeMenu();
   const r = sp.getBoundingClientRect();
@@ -678,6 +744,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
+  if (e.key === 'Enter' && P.kindEdit && within(e, '[data-plk]')) { e.preventDefault(); return editKind({ pl: P.kindEdit.id ? 'kindclose' : 'kindadd' }); }
   if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;
   if (e.key === 'Enter' && within(e, '[data-tool=card]')) { e.preventDefault(); return ownCard(); }
   const tool = toolFor(e.key);
@@ -700,6 +767,7 @@ const HINT = 'Write its name or place, never the token. Agents can read this.';
 document.addEventListener('input', (e) => {
   if (e.target.id === 'plq') { P.q = e.target.value; return drawLeft(); }
   if (e.target.matches && e.target.matches('[data-plbox]')) { P.bq = e.target.value; return drawFound(); }
+  if (P.kindEdit && e.target.matches && e.target.matches('[data-plk]')) return typeKind(e.target.value);
   const o = e.target.dataset && e.target.dataset.ptf;
   if (o && P.sel && P.port && (o === 'tools' || o === 'token')) {
     const secret = o === 'token' && looksSecret(e.target.value), hint = $('#pltoken');
@@ -719,10 +787,10 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const k = e.target.dataset && e.target.dataset.plf;
   const [to, q] = k === 'connect' || (e.target.dataset && e.target.dataset.ptf === 'connect') ? e.target.value.split('|') : [];
-  if (k === 'connect' && to) change(join(P.d, P.sel, to, '', q));
+  if (k === 'connect' && to) change(join(P.d, P.sel, to, '', q, P.kind || undefined));
   const o = e.target.dataset && e.target.dataset.ptf;
   if (!o || !P.sel || !P.port) return;
-  if (o === 'connect' && to) change(join(P.d, P.sel, to, P.port, q));
+  if (o === 'connect' && to) change(join(P.d, P.sel, to, P.port, q, P.kind || undefined));
   if (o === 'role') change(setProtocol(P.d, P.sel, P.port, { role: e.target.value }));
   if (o === 'type') change(setProtocol(P.d, P.sel, P.port, { type: e.target.value }));
   if (o === 'bearer') change(setProtocol(P.d, P.sel, P.port, { bearer: e.target.checked }));

@@ -76,7 +76,7 @@ export const TOOLS = {
   select: { key: 'v', name: 'Select', tip: '' },
   pan: { key: 'h', name: 'Pan', tip: 'Drag anywhere to move the space. Press V to select again.' },
   card: { key: 'c', name: 'Card', label: true, tip: 'Click where your own card should go.' },
-  connect: { key: 'l', name: 'Connect', label: true, tip: 'Drag from a card, or one of its protocols, to another. Press V when done.' },
+  connect: { key: 'l', name: 'Connect', label: true, tip: 'Choose a line at the right, then drag from a card to another. Press V when done.' },
   region: { key: 'r', name: 'Region', label: true, tip: 'Drag over the cards that belong together.' },
 };
 export const toolFor = (key) => Object.keys(TOOLS).find((t) => TOOLS[t].key === String(key).toLowerCase()) || '';

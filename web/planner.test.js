@@ -1,8 +1,8 @@
 /* The Build Planner's cards, designs and drawing, with no page (box 45). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, duplicate, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
-  linesHtml, looksSecret, matches, menuHtml, moreHtml, pathOf, place, protocolSaid, refOf, requestText, roomFor, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
+import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, duplicate, findCards, fitTo, freeSpot, heightOf, join, libraryHtml,
+  linesHtml, looksSecret, matches, menuHtml, moreHtml, pathOf, place, protocolSaid, refOf, requestText, roomFor, routesOf, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
 const RULES = { id: 2, project: 'Asker', job: 'search', method: 'By rules', works_on: 'database tables', takes: ['question'], gives: ['rows'], finds: ['structured data retrieval'], boxes: [] };
@@ -59,12 +59,16 @@ test('a line whose ends do not match is marked, and one that cannot be judged is
   assert.match(linesHtml(swapped), /pl-line bad.*gives rows, takes Passages/);
 });
 
-test('a line goes side to side, or top to bottom when the next card is not to the right', () => {
-  const ends = (d) => { const n = d.match(/-?[\d.]+/g).map(Number); return [n.slice(0, 2), n.slice(-2)]; };
-  const a = { x: 0, y: 0 };
-  assert.deepEqual(ends(linePath(a, { x: 400, y: 200 })), [[W, H / 2], [392, 200 + H / 2]]);
-  assert.deepEqual(ends(linePath(a, { x: -300, y: 200 })), [[W / 2, H], [-300 + W / 2, 198]], 'under it: bottom to top');
-  assert.deepEqual(ends(linePath(a, { x: 0, y: -200 })), [[W / 2, 0], [W / 2, -200 + H + 2]], 'over it: top to bottom');
+test('a line is worked out from where its cards are, and only a held card moves its own', () => {
+  const card = (id, x, y) => ({ id, x, y, method: id, job: 'j', protocols: [] });
+  const d = { cards: [card('a', 0, 0), card('b', 400, 0), card('c', 0, 300), card('e', 400, 300)], lines: [{ a: 'a', b: 'b' }, { a: 'c', b: 'e' }] };
+  const was = routesOf(d);
+  assert.deepEqual(was[0].points, [[W, H / 2], [400, H / 2]], 'side to side, straight');
+  assert.equal(routesOf({ ...d, name: 'renamed' }), was, 'nothing moved, so nothing is worked out again');
+  const moved = { ...d, cards: d.cards.map((c) => (c.id === 'b' ? { ...c, y: 150 } : c)) }, held = routesOf(moved, ['b']);
+  assert.equal(held[1], was[1], 'the other line is left as it was');
+  assert.notDeepEqual(held[0], was[0]);
+  assert.notEqual(routesOf(moved), held, 'let go, every line is worked out');
 });
 
 test('a swap keeps the place and the lines, among cards of the same job', () => {
@@ -82,7 +86,7 @@ test('a protocol is put on a card, and a line leaves by it', () => {
   assert.equal(heightOf(card), H + 2 * ROW);
   let d = join(join(q.d, t.a, t.b, 'p1'), t.a, t.b, 'p1');
   assert.deepEqual(d.lines, [{ a: t.a, b: t.b }, { a: t.a, b: t.b, p: 'p1' }], 'beside the plain line, and once');
-  assert.match(linePath(d.cards[0], d.cards[1], 'p1'), new RegExp(`^M${W} ${H + ROW / 2} `), 'it starts at the protocol');
+  assert.deepEqual(routesOf(d)[1].points[0], [W, d.cards[0].y + H + ROW / 2], 'it starts at the protocol');
   assert.deepEqual(cut(d, t.a, t.b).lines, [{ a: t.a, b: t.b, p: 'p1' }]);
   assert.deepEqual(dropProtocol(d, t.a, 'p1').lines, [{ a: t.a, b: t.b }], 'a removed protocol takes its lines');
   assert.equal(addProtocol(dropProtocol(d, t.a, 'p1'), t.a, 'MCP').p, 'p1');
@@ -186,8 +190,10 @@ test('a client has one point, a server one on the other side, a host both', () =
 test('a line ends at a protocol, and goes with it', () => {
   const { d, id } = chain(), [a, b, c] = d.cards;
   assert.deepEqual(d.lines[0], { a: id[0], b: id[1], p: 'p1', q: 'p1' });
-  assert.match(linePath(a, b, 'p1', 'p1'), new RegExp(`^M${W} ${H + ROW / 2} .* ${400 - 8} ${H + ROW / 2}$`));
-  assert.match(linePath(b, { ...a, protocols: c.protocols }, 'p1', 'p1'), new RegExp(` -8 ${H + ROW / 2}$`), 'the left side, though the card is behind');
+  const ends = (x) => [x.points[0], x.points.at(-1)];
+  assert.deepEqual(ends(routesOf(d)[0]), [[a.x + W, a.y + H + ROW / 2], [b.x, b.y + H + ROW / 2]]);
+  const back = { ...d, cards: [{ ...a, protocols: c.protocols }, b, c], lines: [{ a: b.id, b: a.id, p: 'p1', q: 'p1' }] };
+  assert.deepEqual(ends(routesOf(back)[0])[1], [a.x, a.y + H + ROW / 2], 'the left side, though the card is behind');
   assert.equal(join(d, id[0], id[1], 'p1').lines.length, 3, 'one to the card itself is another line');
   assert.equal(cut(d, id[0], id[1], 'p1').lines.length, 2);
   assert.equal(cut(d, id[0], id[1], 'p1', 'p1').lines.length, 1);
@@ -226,7 +232,7 @@ test('the window gives an MCP its role first, and offers only ends that answer',
 
 test('a click on a line does nothing; its menu erases that line and marks it', () => {
   const { d, id } = chain(), menu = { kind: 'line', a: id[0], b: id[1], p: 'p1', q: 'p1' };
-  const plain = linesHtml(d), open = linesHtml(d, null, menu);
+  const plain = linesHtml(d), open = linesHtml(d, { menu });
   assert.doesNotMatch(plain, /data-pl=|pl-line on/, 'nothing for a click to reach');
   assert.equal(open.split('pl-line on').length, 2, 'one line is marked');
   assert.match(open, /pl-line on.*?<title>client to host/);

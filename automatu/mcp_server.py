@@ -155,8 +155,8 @@ def cards(query: str = "") -> CardsAnswer:
 @server.tool(annotations=READ_ONLY)
 @said
 def design(name: str = "") -> DesignAnswer:
-    """One design the user made in the Build Planner - its cards, where each came from, and which lines between
-    them match or go through MCP or A2A - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
+    """One design the user made in the Build Planner - its cards, where each came from, what each line between
+    them means, and which match or go through MCP or A2A - for checking whether the cards suit it. name: the design's name; none for the list of designs."""
     return planner.for_agent(name)
 
 

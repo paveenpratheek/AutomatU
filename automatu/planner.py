@@ -23,6 +23,9 @@ goes against a role is marked, never refused (t-4060fbece0).
 A design can have regions, named areas that show which system each card belongs
 to (t-f38685b4c8). A card is in one by lying in it (t-e521152d53).
 
+A line can be of a kind the user made, drawn in its colour and dash, whose name
+says what passes along it (t-b21c8e1989).
+
 A card cites the plan boxes it stands for. They start as the library's, and are
 changed only through cites.py, never by a save (t-c43d2d694d).
 """
@@ -34,15 +37,16 @@ import re
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, PlacedCard, PlanLine, PlanRegion, Protocol
+from .models import DesignAnswer, DesignCard, DesignLine, LibraryCard, LineKind, PlacedCard, PlanLine, PlanRegion, Protocol
 from .security_wall import REAL_PASS_RX
 from .store import db
 
-MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS = 200, 600, 120, 8, 200, 60
+MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS, MAX_KINDS = 200, 600, 120, 8, 200, 60, 24
 FACE = (224, 92)   # a card's face on the page, as web/regions.js has it
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
 ROLES = {"client": "it only calls", "server": "it only answers",
          "host": "agents connect to it and it connects on - in MCP's terms a server to them and a host to what it reaches"}   # t-02da4bc986
+DASHES = {"solid": "solid", "dash": "dashed", "dot": "dotted", "dashdot": "dash and dot"}
 TYPES = {"stdio": "stdio", "sse": "SSE", "http": "Streamable HTTP"}
 
 
@@ -152,11 +156,11 @@ def designs() -> list[dict]:
 
 
 def design(design_id: int) -> dict:
-    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions FROM plan_design WHERE id = %s AND removed_at IS NULL",
+    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions, kinds FROM plan_design WHERE id = %s AND removed_at IS NULL",
                      (design_id,)).fetchone()
     if r is None:
         raise ValueError("no such design: it was removed, or never made")
-    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6]}
+    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6], "kinds": r[7]}
 
 
 def _design_name(name: str) -> str:
@@ -186,6 +190,16 @@ def _regions(given: list[PlanRegion]) -> list[dict]:
     return [{**r.model_dump(), "id": _short(r.id, "a region's id"), "name": _short(r.name, "a region's name") or "Region"} for r in given]
 
 
+def _kinds(given: list[LineKind]) -> list[dict]:
+    """A design's kinds of line as they are stored."""
+    if len(given) > MAX_KINDS:
+        raise ValueError(f"a design holds at most {MAX_KINDS} kinds of line")
+    out = [{**k.model_dump(), "id": _short(k.id, "a kind's id"), "name": _short(k.name, "what a line means") or "Line"} for k in given]
+    if "" in {k["id"] for k in out} or len({k["id"] for k in out}) != len(out):
+        raise ValueError("each kind of line needs an id of its own")
+    return out
+
+
 def region_of(card: dict, regions: list[dict]) -> str:
     """The regions a card lies in, the outer one first, by the middle of its face."""
     x, y = card.get("x", 0) + FACE[0] / 2, card.get("y", 0) + FACE[1] / 2
@@ -193,7 +207,8 @@ def region_of(card: dict, regions: list[dict]) -> str:
     return " > ".join(r["name"] for r in sorted(inside, key=lambda r: -r["w"] * r["h"]))
 
 
-def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine], regions: list[PlanRegion] | None = None) -> dict:
+def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine], regions: list[PlanRegion] | None = None,
+         kinds: list[LineKind] | None = None) -> dict:
     """The design as it stands on the page. The library is only read."""
     if len(placed) > MAX_CARDS or len(lines) > MAX_LINES:
         raise ValueError(f"a design holds at most {MAX_CARDS} cards and {MAX_LINES} lines")
@@ -203,7 +218,7 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         raise ValueError("two cards in the design have the same id")
     conn = db()
     with conn.transaction():
-        row = conn.execute("SELECT rev, cards FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
+        row = conn.execute("SELECT rev, cards, lines, kinds FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
         if row is None:
             raise ValueError("no such design: it was removed, or never made")
         if row[0] != rev:
@@ -212,6 +227,9 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         cited = {b for c in row[1] for b in c.get("boxes", [])}
         out = [_kept(c, before.get(c.id), cited) for c in placed]
         carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
+        made = row[3] if kinds is None else _kinds(kinds)
+        known = {k["id"] for k in made}
+        was = {(x["a"], x["b"], x.get("p", ""), x.get("q", "")): x.get("k", "") for x in row[2]}
         seen, wires = set(), []
         for ln in lines:
             if ln.a not in ids or ln.b not in ids:
@@ -222,10 +240,13 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                 raise ValueError("a line ends at a protocol its card does not carry")
             if ln.a != ln.b and (ln.a, ln.b, ln.p, ln.q) not in seen:
                 seen.add((ln.a, ln.b, ln.p, ln.q))
-                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {})})
+                kind = was.get((ln.a, ln.b, ln.p, ln.q), "") if kinds is None else ln.k
+                if kind and kind not in known:
+                    raise ValueError("a line is of a kind the design does not have")
+                wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {}), **({"k": kind} if kind else {})})
         try:
-            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), rev = rev + 1, saved_at = now() WHERE id = %s",
-                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), design_id))
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), design_id))
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"there is a design called {name!r} already") from None
     return design(design_id)
@@ -268,7 +289,7 @@ HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, c
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
        "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -319,20 +340,22 @@ def for_agent(name: str = "") -> DesignAnswer:
     placed = {c["id"]: PlacedCard(**c) for c in d["cards"]}
     say = {i: path_of(c) or c.method for i, c in placed.items()}
     joined = {x for ln in d["lines"] for x in (ln["a"], ln["b"])}
+    means = {k["id"]: k["name"] for k in d["kinds"]}
     lines = []
     for ln in d["lines"]:
         a, b = placed[ln["a"]], placed[ln["b"]]
         out, into = (next((p for p in c.protocols if p.id == ln.get(k)), None) for c, k in ((a, "p"), (b, "q")))
         if out or into:   # joined over a protocol: what they give and take is not compared (t-da7ff76f72)
             why = against(out, into)
-            lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], through=_called(out), into=_called(into), matches=False if why else None, why=why))
+            lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], means=means.get(ln.get("k"), ""), through=_called(out), into=_called(into), matches=False if why else None, why=why))
             continue
         ok = matches(a.gives, b.takes)
-        lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], matches=ok,
+        lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], means=means.get(ln.get("k"), ""), matches=ok,
                                 why="" if ok else "one of them does not say" if ok is None else
                                 f"gives {', '.join(a.gives)}; takes {', '.join(b.takes)}"))
     return DesignAnswer(
         designs=[x["name"] for x in listed], name=d["name"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW, regions=[r["name"] for r in d["regions"]],
+        kinds=[f"{k['name']} ({k['color']}, {DASHES[k['dash']]})" for k in d["kinds"]],
         cards=[DesignCard(id=i, path=say[i], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or "the user's own card", changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
                           takes=c.takes, gives=c.gives, boxes=c.boxes, cited=c.cited,
                           protocols=[protocol_said(p) for p in c.protocols], joined=i in joined) for i, c in placed.items()])

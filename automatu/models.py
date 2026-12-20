@@ -830,6 +830,15 @@ class PlanLine(BaseModel):
     b: str                     # the card that takes
     p: str = ""                # the protocol of a it leaves by, when it leaves by one
     q: str = ""                # the protocol of b it ends at, when it ends at one (t-70852f365b)
+    k: str = ""                # its kind, by id: what the line means; none for a plain line
+
+
+class LineKind(BaseModel):
+    """A kind of line in a design: how it is drawn, and by its name what it means (t-b21c8e1989)."""
+    id: str
+    name: str
+    color: Literal["rust", "green", "violet", "blue", "amber", "pink", "black", "grey"] = "grey"
+    dash: Literal["solid", "dash", "dot", "dashdot"] = "solid"
 
 
 class PlanRegion(BaseModel):
@@ -853,6 +862,7 @@ class DesignSave(BaseModel):
     cards: list[PlacedCard] = []
     lines: list[PlanLine] = []
     regions: list[PlanRegion] | None = None   # None: the page knows of none, so they stay as they are (t-5ba6e035fb)
+    kinds: list[LineKind] | None = None       # None: a page from before lines had kinds; they and the lines' own stay
 
 
 class DesignRemove(BaseModel):
@@ -882,6 +892,7 @@ class DesignCard(BaseModel):
 class DesignLine(BaseModel):
     source: str
     target: str
+    means: str = ""            # what the user says passes along it, the name of its kind
     through: str = ""          # the protocol it leaves by, such as "MCP client"
     into: str = ""             # the protocol it ends at, such as "MCP host"
     matches: bool | None = None
@@ -894,6 +905,7 @@ class DesignAnswer(BaseModel):
     name: str = ""
     saved_at: str = ""
     regions: list[str] = []
+    kinds: list[str] = []      # the kinds of line in its legend, with how each is drawn
     cards: list[DesignCard] = []
     lines: list[DesignLine] = []
     how_to_use: str = ""

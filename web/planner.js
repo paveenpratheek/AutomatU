@@ -13,8 +13,10 @@
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { boxesHtml, canvasesOf, citesHtml, peekHtml, refOf } from './cites.js';
+import { COLORS, PLAIN, kindItems, kindOf, kindsOf, ofKind, sample, styleOf } from './kinds.js';
 import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
+import { middleOf, pathOfPoints, routes } from './routes.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const W = 224, H = 92, ROW = 30;   // a card's face, and one protocol under it
@@ -152,16 +154,19 @@ export function duplicate(d, id) {
 export function swapCard(d, id, card) {
   const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? copyOf(card, id, c) : c)), lines: [] };
   const its = (here, p) => { const old = here && protocolOf(was, p), now = old && protocols(card).find((x) => x.kind === old.kind); return old ? (now ? now.id : '') : p; };
-  return makeRoom(d.lines.reduce((x, l) => join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q)), next), id);
+  return makeRoom(d.lines.reduce((x, l) => join(x, l.a, l.b, its(l.a === id, l.p), its(l.b === id, l.q), l.k), next), id);
 }
 export const dropCard = (d, id) => ({ ...d, cards: d.cards.filter((c) => c.id !== id), lines: d.lines.filter((l) => l.a !== id && l.b !== id) });
 export const setCard = (d, id, over) => ({ ...d, cards: d.cards.map((c) => (c.id === id ? { ...c, ...over } : c)) });
 const same = (l, a, b, p, q) => l.a === a && l.b === b && (l.p || '') === (p || '') && (l.q || '') === (q || '');
-/* p is the protocol of a it leaves by, q the one of b it ends at. */
-export function join(d, a, b, p = '', q = '') {
-  if (a === b || d.lines.some((l) => same(l, a, b, p, q))) return d;
-  return { ...d, lines: d.lines.concat({ a, b, ...(p && { p }), ...(q && { q }) }) };
+/* p is the protocol of a it leaves by, q the one of b it ends at, k its kind.
+   Joined again, a line takes the kind it is joined with now (t-a20623ae33). */
+export function join(d, a, b, p = '', q = '', k) {
+  if (a === b) return d;
+  if (d.lines.some((l) => same(l, a, b, p, q))) return k === undefined ? d : paint(d, a, b, p, q, k);
+  return { ...d, lines: d.lines.concat(ofKind({ a, b, ...(p && { p }), ...(q && { q }) }, k)) };
 }
+export const paint = (d, a, b, p, q, k) => ({ ...d, lines: d.lines.map((l) => (same(l, a, b, p, q) ? ofKind(l, k) : l)) });
 export const cut = (d, a, b, p = '', q = '') => ({ ...d, lines: d.lines.filter((l) => !same(l, a, b, p, q)) });
 
 /* The other library cards that do the same job. */
@@ -170,36 +175,21 @@ export const words = (s) => String(s || '').split(',').map((x) => x.trim()).filt
 
 /* ------------------------------------------------------------ drawing */
 
-/* A line leaves the right side for a card further right. To a card under or
-   over it, it leaves the bottom or top instead, or it would loop behind both.
-   It ends short of the dot it reaches, so its arrow shows. A line that leaves a
-   protocol always leaves the right side, where the protocol's dot is, and one
-   that ends at a protocol always reaches the left. */
-export function linePath(a, b, p, q) {
-  if (protocolOf(b, q)) { const s = exit(a, p), e = enter(b, q); return reach(s, e.x, e.y, e.x - s.x < 24 ? 72 : 24); }
-  const across = b.x - (a.x + W), down = b.y - (a.y + heightOf(a)), up = a.y - (b.y + heightOf(b));
-  if (protocolOf(a, p)) {
-    if (across >= 24) return reach(exit(a, p), b.x - 8, b.y + H / 2);
-    const s = exit(a, p), x2 = b.x + W + 8, y2 = b.y + H / 2, k = Math.max(s.x, x2) + 56;
-    return `M${s.x} ${s.y} C${k} ${s.y} ${k} ${y2} ${x2} ${y2}`;
-  }
-  if (across < 24 && (down >= 0 || up >= 0)) {
-    const s = down >= 0 ? 1 : -1, x1 = a.x + W / 2, x2 = b.x + W / 2;
-    const y1 = down >= 0 ? a.y + heightOf(a) : a.y, y2 = (down >= 0 ? b.y : b.y + heightOf(b)) - 2 * s;
-    const k = s * Math.max(18, Math.min(90, Math.abs(y2 - y1) / 2));
-    return `M${x1} ${y1} C${x1} ${y1 + k} ${x2} ${y2 - k} ${x2} ${y2}`;
-  }
-  return reach(exit(a), b.x - 8, b.y + H / 2);
+/* Where each line runs, worked out again only when a card or a line has changed
+   its place. While cards are held, only their own lines are (t-40f4e35f9a). */
+let last = { key: '', wires: [], out: [], whole: false };
+export function routesOf(d, held = []) {
+  const level = (id, p) => { const c = d.cards.find((x) => x.id === id), n = p ? protocols(c).findIndex((x) => x.id === p) : -1; return n < 0 ? null : c.y + H + ROW * (n + 0.5); };
+  const boxes = d.cards.map((c) => ({ id: c.id, x: c.x, y: c.y, w: W, h: heightOf(c), face: H }));
+  const wires = d.lines.map((l) => ({ a: l.a, b: l.b, out: level(l.a, l.p), into: level(l.b, l.q) })), key = JSON.stringify([boxes, wires]);
+  if (key === last.key && (held.length || last.whole)) return last.out;
+  const alike = held.length && last.wires.length === wires.length;
+  const kept = alike ? wires.map((w, i) => (!held.includes(w.a) && !held.includes(w.b) && JSON.stringify(w) === JSON.stringify(last.wires[i]) ? last.out[i] : undefined)) : [];
+  last = { key, wires, out: routes(boxes, wires, kept), whole: !held.length };
+  return last.out;
 }
-/* Where a line leaves: the middle of the card's face, or of the protocol's row. */
-const level = (c, p) => c.y + (protocolOf(c, p) ? H + ROW * (protocols(c).findIndex((x) => x.id === p) + 0.5) : H / 2);
-const exit = (a, p) => ({ x: a.x + W, y: level(a, p) }), enter = (b, q) => ({ x: b.x - 8, y: level(b, q) });
-function reach({ x: x1, y: y1 }, x2, y2, least = 24) {
-  const k = Math.max(least, Math.min(160, Math.abs(x2 - x1) / 2));
-  return `M${x1} ${y1} C${x1 + k} ${y1} ${x2 - k} ${y2} ${x2} ${y2}`;
-}
-const ARROWS = ['pl-arr', 'pl-arr-bad'].map((id) =>
-  `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5 0.5 7.5 4 0.5 7.5Z"/></marker>`).join('');
+const arrow = (id, color) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0.5 0.5 7.5 4 0.5 7.5Z" style="fill:${color}"/></marker>`;
+const ARROWS = arrow('pl-arr', PLAIN) + arrow('pl-arr-bad', 'var(--hot)') + Object.entries(COLORS).map(([k, v]) => arrow('pl-arr-' + k, v)).join('');
 /* The view that shows every card and region below the tool ribbon, never larger than life. */
 const RIBBON = 56;
 export function fitTo(cards, w, h, regions = []) {
@@ -270,16 +260,26 @@ function judge(a, b, l) {
   const why = over ? against(a, b, l) : matches(a, b) === false ? `gives ${a.gives.join(', ')}, takes ${b.takes.join(', ')}` : '';
   return { over, why, bad: !!why };
 }
-/* Every line, marked when its ends do not match, the one a menu is open on, and the one being drawn. A click on a line does nothing (t-1151cb233d). */
-export function linesHtml(d, drag, menu) {
-  const by = new Map(d.cards.map((c) => [c.id, c]));
-  const drawn = d.lines.map((l) => {
-    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), p = linePath(a, b, l.p, l.q);
-    const why = `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : '');
-    return `<g class="pl-line${bad ? ' bad' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"><path d="${p}" marker-end="url(#pl-arr${bad ? '-bad' : ''})"/><path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
-      `<title>${esc(why.replace(/\.$/, ''))}. Right-click to erase.</title></path></g>`;
+/* Every line in its kind's colour and dash, with a small mark when its ends do
+   not match (t-d32066435a), the one a menu is open on, and the one being drawn.
+   A click on a line does nothing (t-1151cb233d). */
+export function linesHtml(d, { drag, menu, held, kind } = {}) {
+  const by = new Map(d.cards.map((c) => [c.id, c])), ways = routesOf(d, held);
+  const drawn = d.lines.map((l, i) => {
+    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot } = ways[i], p = pathOfPoints(points, dot ? 7 : 1);
+    const why = (k ? k.name + ': ' : '') + `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), [x, y] = bad ? middleOf(points) : [];
+    return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
+      (bad ? `<g class="mark" transform="translate(${x} ${y})"><circle r="8"/><path d="M0 -4V1M0 3.6V4"/></g>` : '') +
+      `<path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
+      `<title>${esc(why.replace(/\.$/, ''))}. Right-click to ${kindsOf(d).length ? 'change or erase it' : 'erase'}.</title></path></g>`;
   }).join('');
-  return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" d="${reach(exit(drag.a, drag.p), drag.x, drag.y)}"/>` : '');
+  return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" style="${styleOf(kindsOf(d).find((k) => k.id === kind))}" d="${dragPath(drag)}"/>` : '');
+}
+/* The line being drawn: out of the side nearer to the pointer, then to it. */
+function dragPath({ a, p, x, y }) {
+  const c = protocolOf(a, p), n = c ? protocols(a).indexOf(c) : 0, right = c || x >= a.x + W / 2;
+  const x1 = right ? a.x + W : a.x, y1 = c ? a.y + H + ROW * (n + 0.5) : a.y + H / 2, m = right ? Math.max(x1 + 16, (x1 + x) / 2) : Math.min(x1 - 16, (x1 + x) / 2);
+  return `M${x1} ${y1}H${m}V${y}H${x}`;
 }
 
 /* What a right click offers: Erase on a line, Duplicate and Remove on a card; and, under the dots beside a design's name, Rename and Delete. */
@@ -289,7 +289,7 @@ export function menuHtml(P) {
   if (!M) return '';
   const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
   const items = M.kind === 'cite' ? peekHtml(M, P.d.cards.find((c) => c.id === P.sel)) + item('box', 'Open the box', ` data-ref="${esc(M.ref)}"`) + item('uncite', 'Remove', ` class="hot" data-ref="${esc(M.ref)}"`)
-    : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) 
+    : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) + kindItems(P.d, P.d.lines.find((l) => same(l, M.a, M.b, M.p, M.q)))
     : M.kind === 'design' ? item('rename', 'Rename') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"');
   return `<div class="pl-menu" role="menu" aria-label="${MENUS[M.kind]}">${items}</div>`;
 }
@@ -360,7 +360,7 @@ function infoHtml(P, c) {
   const other = (id) => P.d.cards.find((x) => x.id === id);
   const field = (k, label, v, hint = '') =>
     `<label>${label}<input data-plf="${k}" value="${esc(v)}" maxlength="120" autocomplete="off"${hint ? ` placeholder="${hint}"` : ''}></label>`;
-  const wire = (l, way, x) => { const { over, bad, why } = judge(other(l.a), other(l.b), l); return `<li><i>${way}</i><span>${esc(x.method)}</span>${over ? `<i>${over}</i>` : ''}${bad ? `<em>${over ? esc(why) : 'does not match'}</em>` : ''}` +
+  const wire = (l, way, x) => { const { over, bad, why } = judge(other(l.a), other(l.b), l); const k = kindOf(P.d, l); return `<li><i>${way}</i><span>${esc(x.method)}</span>${k ? `<i class="pl-means">${sample(k, 26)}${esc(k.name)}</i>` : ''}${over ? `<i>${over}</i>` : ''}${bad ? `<em>${over ? esc(why) : 'does not match'}</em>` : ''}` +
     `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc(other(l.b).method)}">Remove</button></li>`; };
   const { from, to } = linesOf(P, c), free = freeBy(P, c, ''), alt = swaps(P.cards, c);
   return `<div class="pl-form">${field('method', 'Method', c.method)}${field('job', 'Job', c.job)}${field('tools', 'Tools', c.tools)}` +

@@ -236,3 +236,28 @@ def test_a_design_keeps_its_regions_and_an_agent_reads_which_card_is_in_which(li
         with pytest.raises(ValidationError):
             PlanRegion(**{"id": "r", "name": "x", "x": 0, "y": 0, "w": 1, "h": 1, **over})
     assert planner.save(d["id"], d["rev"], "Regions", cards, [], [])["regions"] == []
+
+
+def test_a_line_is_of_a_kind_the_user_made_and_an_agent_reads_what_it_means(lib):
+    from pydantic import ValidationError
+
+    from automatu.models import LineKind
+    cards = [PlacedCard(id=i, job="System", method=m) for i, m in (("a", "Map"), ("b", "Page"), ("c", "GitX"))]
+    kinds = [LineKind(id="k1", name="  Plan   words ", color="green", dash="dash"), LineKind(id="k2", name="Vectors", color="violet", dash="dot")]
+    d = planner.make("Kinds")
+    assert d["kinds"] == []
+    lines = [PlanLine(a="a", b="b", k="k1"), PlanLine(a="b", b="c")]
+    d = planner.save(d["id"], d["rev"], "Kinds", cards, lines, [], kinds)
+    assert d["kinds"][0] == {"id": "k1", "name": "Plan words", "color": "green", "dash": "dash"}
+    assert d["lines"] == [{"a": "a", "b": "b", "k": "k1"}, {"a": "b", "b": "c"}]
+    r = planner.for_agent("Kinds")
+    assert r.kinds == ["Plan words (green, dashed)", "Vectors (violet, dotted)"] and [x.means for x in r.lines] == ["Plan words", ""]
+    d = planner.save(d["id"], d["rev"], "Kinds", cards, [PlanLine(a="a", b="b"), PlanLine(a="a", b="c")])
+    assert len(d["kinds"]) == 2 and d["lines"] == [{"a": "a", "b": "b", "k": "k1"}, {"a": "a", "b": "c"}], "a page that knows of no kinds leaves them"
+    for bad_kinds, bad_lines in (([kinds[0], kinds[0]], []), ([LineKind(id="", name="x")], []), ([], [PlanLine(a="a", b="b", k="k1")]),
+                                 ([LineKind(id=f"k{i}", name="x") for i in range(25)], [])):
+        with pytest.raises(ValueError):
+            planner.save(d["id"], d["rev"], "Kinds", cards, bad_lines, [], bad_kinds)
+    for over in ({"color": "#123456"}, {"dash": "wavy"}):
+        with pytest.raises(ValidationError):
+            LineKind(**{"id": "k", "name": "x", **over})
