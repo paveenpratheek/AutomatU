@@ -8,7 +8,7 @@ import json
 import pytest
 
 from automatu import planner
-from automatu.models import LibraryCard, PlacedCard, PlanLine
+from automatu.models import LibraryCard, PlacedCard, PlanLine, Protocol
 
 SEARCH = dict(project="Finder", job="Search", method="Hybrid", tools="BM25 + vectors", works_on="documents", takes=["question", "index"],
               gives=["passages"], finds=["semantic search"], boxes=["h:Finder/tm-1/3. Search"])
@@ -271,3 +271,22 @@ def test_a_line_is_of_a_kind_the_user_made_and_an_agent_reads_what_it_means(lib)
     for over in ({"color": "#123456"}, {"dash": "wavy"}):
         with pytest.raises(ValidationError):
             LineKind(**{"id": "k", "name": "x", **over})
+
+
+def test_an_acp_is_a_client_that_starts_an_agent(lib):
+    def acp(which, tools, **over):
+        return [Protocol(**{"id": "p1", "kind": "ACP", "role": which, "type": "stdio", "tools": tools, **over})]
+    cards = [PlacedCard(id="a", job="Host", method="AutomatU", protocols=acp("client", ["claude", "agy"])),
+             PlacedCard(id="b", job="Agent", method="Claude", protocols=acp("agent", ["claude-agent-acp"])),
+             PlacedCard(id="c", job="Context", method="GitX", protocols=[Protocol(id="p1", kind="MCP", role="server")])]
+    lines = [PlanLine(a=a, b=b, p="p1", q="p1") for a, b in (("a", "b"), ("b", "a"), ("a", "c"))]
+    d = planner.make("Acp")
+    d = planner.save(d["id"], d["rev"], "Acp", cards, lines)
+    r = planner.for_agent("Acp")
+    assert r.cards[0].protocols == ["ACP, client: it starts an agent and sends it prompts, stdio, starts: claude, agy"]
+    assert r.cards[1].protocols == ["ACP, agent: a client starts it, and it answers, stdio, runs as: claude-agent-acp"]
+    assert [(x.through, x.into) for x in r.lines[:1]] == [("ACP client", "ACP agent")] and r.lines[0].matches is None and not r.lines[0].why
+    assert "leaves an ACP agent" in r.lines[1].why and r.lines[2].why == "ACP and MCP do not speak to each other"
+    for over, kept in ((dict(role="host"), ("", "stdio")), (dict(type="sse"), ("agent", "")), (dict(kind="A2A"), ("", ""))):   # what that protocol does not have
+        d = planner.save(d["id"], d["rev"], "Acp", [PlacedCard(id="b", job="Agent", method="Claude", protocols=acp("agent", [], **over))], [])
+        assert (d["cards"][0]["protocols"][0]["role"], d["cards"][0]["protocols"][0]["type"]) == kept

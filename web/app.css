@@ -1178,7 +1178,7 @@ li > .pl-kform { border-bottom: 1px solid var(--line); }
 .pl-kinds { display: flex; gap: 6px; margin-bottom: 4px; }
 .pl-sec .pl-kinds { display: grid; grid-template-columns: 1fr 1fr; }
 .pl-kinds .pl-lib { align-items: center; margin: 0; padding: 8px 6px; }
-.pl-kinds .kbtn { min-height: 34px; }
+.pl-kinds .kbtn { flex: 1 1 0; min-height: 34px; padding: 0 6px; font-size: 13px; white-space: nowrap; }
 .pl-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; margin-bottom: 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; text-align: left; cursor: pointer; }
 .pl-open:hover, .pl-open[aria-pressed=true] { background: var(--paper-2); }
 .pl-open[aria-pressed=true] { border-color: #B5B5B5; }

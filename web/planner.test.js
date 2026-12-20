@@ -275,3 +275,23 @@ test("the dots beside the design's name hold Rename and Delete, on the page or i
   assert.doesNotMatch(moreHtml({ d, menu: { kind: 'card' } }, false), /role="menu"/);
   assert.doesNotMatch(moreHtml({ d: { ...d, name: '"><img>' } }, false), /<img/);
 });
+
+test('an ACP client starts an agent: one point each, and a line the other way is marked', () => {
+  const card = (id, x, role, kind = 'ACP') => ({ id, x, y: 0, job: 'j', method: id, takes: [], gives: [], boxes: [], protocols: [{ id: 'p1', kind, role, name: '', type: 'stdio', tools: role === 'client' ? ['claude', 'agy'] : [], bearer: false, token: '' }] });
+  const d = { cards: [card('app', 0, 'client'), card('claude', 400, 'agent'), card('gitx', 800, 'server', 'MCP')], lines: [{ a: 'app', b: 'claude', p: 'p1', q: 'p1' }] }, [app, claude, gitx] = d.cards, over = { p: 'p1', q: 'p1' };
+  const row = (c) => cardsHtml({ d: { ...d, cards: [c] } }).split('pl-row')[1];
+  assert.ok(/pl-dot out/.test(row(app)) && !/pl-dot in/.test(row(app)) && /<b>ACP client<\/b><span>stdio · claude, agy</.test(row(app)));
+  assert.ok(/pl-dot in/.test(row(claude)) && !/pl-dot out/.test(row(claude)));
+  assert.doesNotMatch(linesHtml(d), /pl-line bad/);
+  assert.match(against(claude, app, over), /is an agent, which a client starts/);
+  assert.match(against({ ...app, protocols: [{ ...app.protocols[0], role: '' }] }, app, over), /is a client, which starts the agent/);
+  assert.equal(against(app, gitx, over), 'ACP and MCP do not speak to each other.');
+  assert.deepEqual([endsAt(claude, 'p1'), endsAt(app, 'p1')], ['p1', '']);
+  const open = (id) => windowHtml({ d, sel: id, port: 'p1', cards: [] });
+  assert.match(open('app'), /value="client" selected>Client.*value="agent">Agent.*value="http">Streamable HTTP \(draft\).*Agents it starts/s);
+  assert.doesNotMatch(open('app'), /value="host"|value="sse"/);
+  assert.match(open('claude'), /Program it runs as/);
+  assert.equal(addProtocol(d, 'gitx', 'ACP').d.cards[2].protocols[1].type, 'stdio');
+  const blank = libraryHtml({ d, cards: [], q: '' });
+  assert.match(blank, /data-kind="ACP" data-role="client"[^>]*><b>ACP client.*data-kind="ACP" data-role="agent"[^>]*><b>ACP agent/);
+});

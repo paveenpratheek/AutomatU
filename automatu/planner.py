@@ -11,7 +11,7 @@ A card placed in a design is the design's own copy. Where it came from is
 written here, from the library, when it is first placed, and no save of a
 design ever writes a library card (t-9b763d34c1).
 
-A card can carry the protocols it is joined through, MCP and A2A, each with its
+A card can carry the protocols it is joined through, MCP, A2A and ACP, each with its
 options, and a line can leave one of them for another card (t-9d737027b0). Where
 a bearer token is kept is written there, never the token (t-15abc68b56).
 
@@ -44,8 +44,11 @@ from .store import db
 MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS, MAX_KINDS = 200, 600, 120, 8, 200, 60, 24
 FACE = (224, 92)   # a card's face on the page, as web/regions.js has it
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
-ROLES = {"client": "it only calls", "server": "it only answers",
-         "host": "agents connect to it and it connects on - in MCP's terms a server to them and a host to what it reaches"}   # t-02da4bc986
+ROLES = {"MCP": {"client": "it only calls", "server": "it only answers",
+         "host": "agents connect to it and it connects on - in MCP's terms a server to them and a host to what it reaches"},   # t-02da4bc986
+         "ACP": {"client": "it starts an agent and sends it prompts", "agent": "a client starts it, and it answers"}}   # t-6210cbf1fa
+CARRIED = {"MCP": ("stdio", "sse", "http"), "ACP": ("stdio", "http")}   # the types each can have (t-22618e5109)
+LISTED = {"MCP": "tools", "A2A": "skills", "ACP client": "starts", "ACP": "starts", "ACP agent": "runs as"}   # what its tools are
 SHAPES = {"": "step", "store": "data store", "files": "files", "person": "person or agent"}   # by their names in web/shapes.js
 DASHES = {"solid": "solid", "dash": "dashed", "dot": "dotted", "dashdot": "dash and dot"}
 TYPES = {"stdio": "stdio", "sse": "SSE", "http": "Streamable HTTP"}
@@ -100,12 +103,12 @@ def _protocols(given: list[Protocol]) -> list[dict]:
     for n, p in enumerate(given, 1):
         if len(p.tools) > MAX_TOOLS:
             raise ValueError(f"a protocol names at most {MAX_TOOLS} tools")
-        kind = p.type if p.kind == "MCP" else ""
+        kind = p.type if p.type in CARRIED.get(p.kind, ()) else ""
         bearer = p.bearer and kind != "stdio"   # a process on this PC has no header to carry one (t-306b6ea05a)
         token = _short(p.token, "where a token is kept") if bearer else ""
         if looks_secret(token):
             raise ValueError("write where the bearer token is kept, such as AUTOMATU_TOKEN, never the token itself")
-        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "role": p.role if p.kind == "MCP" else "", "name": _short(p.name, "a server's name"), "type": kind, "bearer": bearer, "token": token,
+        out.append({"id": _short(p.id, "a protocol's id") or f"p{n}", "kind": p.kind, "role": p.role if p.role in ROLES.get(p.kind, {}) else "", "name": _short(p.name, "a server's name"), "type": kind, "bearer": bearer, "token": token,
                     "tools": [t for t in (_short(t, "a tool's name") for t in p.tools) if t]})
     if len({p["id"] for p in out}) != len(out):
         raise ValueError("two protocols on a card have the same id")
@@ -289,8 +292,8 @@ def remove(design_id: int) -> None:
 HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, canvas, words_only=true), then the decisions they cite with "
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
-       "not match. A line through MCP or A2A joins two systems over that protocol: say whether its type suits where each one runs, whether the "
-       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A card's kind says whether it does a job, stores data, is files, or is a person or agent. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
+       "not match. A line through MCP, A2A or ACP joins two systems over that protocol: say whether its type suits where each one runs, whether the "
+       "tools it names exist, and whether it needs a bearer token it does not name a place for. An MCP client only calls, a server only answers, and a host does both: ask of a host whether its program can connect on today, or whether that has to be built. ACP is the Agent Client Protocol: a client, an app, starts a coding agent such as Claude and sends it prompts. A region names the system its cards belong to: of a line between two regions, ask what carries it when it names no protocol. What a line means is the user's own word for what passes along it: say where that does not suit the two cards. A card's kind says whether it does a job, stores data, is files, or is a person or agent. A card marked changed is no longer what was built. This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite.")
 
 
 def matches(gives: list[str], takes: list[str]) -> bool | None:
@@ -303,12 +306,16 @@ def matches(gives: list[str], takes: list[str]) -> bool | None:
 def against(out: Protocol | None, into: Protocol | None) -> str:
     """Why a line over these protocols cannot work; empty when nothing speaks
     against it. web/planner.js judges the same way (t-4060fbece0)."""
+    if out and out.role == "agent":
+        return "it leaves an ACP agent, which a client starts; it starts none itself"
+    if into and into.kind == "ACP" and into.role == "client":
+        return "it ends at an ACP client, which starts the agent; nothing connects to it"
     if out and out.role == "server":
         return "it leaves an MCP server, which only answers; a host can connect on"
     if into and into.role == "client":
         return "it ends at an MCP client, which only calls; nothing connects to it"
     if out and into and out.kind != into.kind:
-        return "MCP and A2A do not speak to each other"
+        return f"{out.kind} and {into.kind} do not speak to each other"
     return ""
 
 
@@ -319,8 +326,8 @@ def _called(p: Protocol | None) -> str:
 def protocol_said(p: Protocol) -> str:
     """MCP automatu, server: it only answers, Streamable HTTP, bearer token kept in AUTOMATU_TOKEN, tools: ask, read"""
     token = (f"bearer token kept in {p.token}" if p.token else "bearer token, place not said") if p.bearer else ""
-    tools = f"{'tools' if p.kind == 'MCP' else 'skills'}: {', '.join(p.tools)}" if p.tools else ""
-    return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), f"{p.role}: {ROLES[p.role]}" if p.role else "", TYPES.get(p.type, ""), token, tools) if x)
+    tools = f"{LISTED.get(_called(p), LISTED[p.kind])}: {', '.join(p.tools)}" if p.tools else ""
+    return ", ".join(x for x in (f"{p.kind} {p.name}".strip(), f"{p.role}: {ROLES[p.kind][p.role]}" if p.role else "", TYPES.get(p.type, ""), token, tools) if x)
 
 
 def design_called(name: str) -> dict:

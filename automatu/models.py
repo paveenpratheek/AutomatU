@@ -781,11 +781,11 @@ class Calibration(Strict):
 class Protocol(BaseModel):
     """One protocol a card is joined through (t-9d737027b0)."""
     id: str = ""
-    kind: Literal["MCP", "A2A"]
-    role: Literal["", "client", "host", "server"] = ""   # of an MCP (t-1fe58d8ce1); empty when nobody chose
+    kind: Literal["MCP", "A2A", "ACP"]   # ACP is the Agent Client Protocol (t-575b36d351)
+    role: Literal["", "client", "host", "server", "agent"] = ""   # an MCP is a client, host or server (t-1fe58d8ce1), an ACP a client or agent (t-6210cbf1fa); empty when nobody chose
     name: str = ""             # the server's or the agent's own name, when it came from a repository
-    tools: list[str] = []      # an MCP server's tools, or an A2A agent's skills
-    type: Literal["", "stdio", "sse", "http"] = ""   # of an MCP; http is Streamable HTTP
+    tools: list[str] = []      # an MCP's tools, an A2A agent's skills, the agents an ACP client starts, or the program an ACP agent runs as
+    type: Literal["", "stdio", "sse", "http"] = ""   # of an MCP or ACP; http is Streamable HTTP
     bearer: bool = False       # whether it is authorized with a bearer token
     token: str = ""            # where that token is kept, never the token (t-15abc68b56)
 

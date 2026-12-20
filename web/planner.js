@@ -6,7 +6,7 @@
  * the design's own copy (t-9b763d34c1); one is swapped for another with the
  * same job and keeps its place and its lines, and a line whose ends do not
  * match is marked, never refused (t-cb5d066e79). Under its name a card lists
- * the protocols it is joined through, MCP and A2A, and a line can leave one of
+ * the protocols it is joined through, MCP, A2A and ACP, and a line can leave one of
  * them (t-9d737027b0) and end at one (t-70852f365b). An MCP is a client, which
  * has one point and only calls, a server, or a host, with a point on both sides
  * (t-1fe58d8ce1).
@@ -30,24 +30,32 @@ const said = (c) => [pathOf(c), c.works_on, ...(c.takes || []), ...(c.gives || [
 
 /* ------------------------------------------------------------ protocols */
 
-const KINDS = { MCP: 'Tools an agent calls', A2A: 'One agent asks another' };
-const ROLES = {
-  client: { name: 'Client', says: 'It only calls. It has one point, on the right.' },
-  host: { name: 'Host', says: 'Agents connect to it, and it connects on to others. It has a point on both sides.' },
-  server: { name: 'Server', says: 'It only answers. It has one point, on the left.' },
+/* Each protocol: the roles it can have (t-1fe58d8ce1, t-6210cbf1fa), how it can be
+   carried, and what is listed under it. ACP is the Agent Client Protocol (t-575b36d351). */
+const KINDS = {
+  MCP: { says: 'Tools an agent calls', types: ['stdio', 'sse', 'http'], unsaid: 'Client only calls, server only answers, host does both.', one: 'tool', list: (p) => (p.role === 'client' ? ['Tools it calls', 'ask, read'] : ['Tools', 'ask, read']), roles: {
+    client: { name: 'Client', says: 'It only calls. It has one point, on the right.' },
+    host: { name: 'Host', says: 'Agents connect to it, and it connects on to others. It has a point on both sides.' },
+    server: { name: 'Server', says: 'It only answers. It has one point, on the left.' },
+  } },
+  A2A: { says: 'One agent asks another', types: [], one: 'skill', list: () => ['Skills', 'write a resume'], roles: {} },
+  ACP: { says: 'An app runs a coding agent', types: ['stdio', 'http'], unsaid: 'Client starts the agent, agent answers it.', list: (p) => (p.role === 'agent' ? ['Program it runs as', 'claude-agent-acp'] : ['Agents it starts', 'claude, agy']), roles: {
+    client: { name: 'Client', says: 'An app that starts an agent and sends it prompts. It has one point, on the right.' },
+    agent: { name: 'Agent', says: 'A client starts it, and it answers. It has one point, on the left.' },
+  } },
 };
-const BLANK = [...Object.keys(ROLES).map((role) => ({ kind: 'MCP', role, says: ROLES[role].says })), { kind: 'A2A', role: '', says: KINDS.A2A + '.' }];
+const BLANK = Object.entries(KINDS).flatMap(([kind, k]) => (Object.keys(k.roles).length ? Object.entries(k.roles).map(([role, r]) => ({ kind, role, says: r.says })) : [{ kind, role: '', says: k.says + '.' }]));
 const label = (p) => [p.kind, p.role].filter(Boolean).join(' ');
 /* Whether a line can leave it, and end at it. One with no role chosen does both (t-c4c3e1ed14). */
-const sends = (p) => p.role !== 'server', answers = (p) => p.role !== 'client';
+const sends = (p) => p.role !== 'server' && p.role !== 'agent', answers = (p) => p.role !== 'client';
 const TYPES = { stdio: 'stdio', sse: 'SSE', http: 'Streamable HTTP' };
 const protocols = (c) => c.protocols || [];
 /* Why a line over protocols cannot work, or nothing; planner.py judges the same way (t-4060fbece0). */
 export function against(a, b, l) {
   const out = protocolOf(a, l.p), into = protocolOf(b, l.q);
-  if (out && !sends(out)) return `${a.method}'s MCP is a server and only answers. Make it a host to connect on.`;
-  if (into && !answers(into)) return `${b.method}'s MCP is a client and only calls, so nothing connects to it.`;
-  if (out && into && out.kind !== into.kind) return 'MCP and A2A do not speak to each other.';
+  if (out && !sends(out)) return out.kind === 'ACP' ? `${a.method}'s ACP is an agent, which a client starts. Make it a client to start another.` : `${a.method}'s MCP is a server and only answers. Make it a host to connect on.`;
+  if (into && !answers(into)) return into.kind === 'ACP' ? `${b.method}'s ACP is a client, which starts the agent, so nothing connects to it.` : `${b.method}'s MCP is a client and only calls, so nothing connects to it.`;
+  if (out && into && out.kind !== into.kind) return `${out.kind} and ${into.kind} do not speak to each other.`;
   return '';
 }
 /* What a line let go over a card's protocol ends at: that protocol, unless nothing can connect to it. */
@@ -68,11 +76,11 @@ export function addProtocol(d, id, kind, over) {
   const c = d.cards.find((x) => x.id === id);
   let n = 1;
   while (protocols(c).some((p) => p.id === 'p' + n)) n++;
-  const p = { id: 'p' + n, kind, role: '', name: '', tools: [], type: kind === 'MCP' ? 'stdio' : '', bearer: false, token: '' };
+  const p = { id: 'p' + n, kind, role: '', name: '', tools: [], type: KINDS[kind].types[0] || '', bearer: false, token: '' };
   const next = setCard(d, id, { protocols: protocols(c).concat(p) });
   return { d: makeRoom(over ? setProtocol(next, id, p.id, over) : next, id), p: p.id };
 }
-/* Over stdio an MCP runs on this PC, with no header to carry a token (t-306b6ea05a). */
+/* Over stdio an MCP or ACP runs on this PC, with no header to carry a token (t-306b6ea05a). */
 export function setProtocol(d, id, p, over) {
   const was = protocolOf(d.cards.find((c) => c.id === id), p), next = { ...was, ...over };
   if (next.type === 'stdio') next.bearer = false;
@@ -222,8 +230,8 @@ const names = (c) => `<span class="pl-job">${esc([project(c), c.job].filter(Bool
 
 /* A protocol in a few words: whose it is, its type, how many tools, and whether a token is needed. */
 export function protocolSaid(p) {
-  const n = p.tools.length, what = p.kind === 'MCP' ? 'tool' : 'skill';
-  return [p.name, (TYPES[p.type] || '').replace(' HTTP', ''), n ? `${n} ${what}${n === 1 ? '' : 's'}` : '', p.bearer ? 'token' : ''].filter(Boolean).join(' · ');
+  const n = p.tools.length, what = KINDS[p.kind].one, listed = !n ? '' : what ? `${n} ${what}${n === 1 ? '' : 's'}` : p.tools.join(', ');
+  return [p.name, (TYPES[p.type] || '').replace(' HTTP', ''), listed, p.bearer ? 'token' : ''].filter(Boolean).join(' · ');
 }
 
 /* Blank protocols, and the cards by job, each folding under its name. */
@@ -249,7 +257,7 @@ export function cardsHtml(P) {
     `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
-      `title="${esc([label(p), protocolSaid(p), p.tools.join(', ')].filter(Boolean).join(' · '))}"><b>${label(p)}</b><span>${esc(protocolSaid(p))}</span></button>` +
+      `title="${esc([label(p), protocolSaid(p), KINDS[p.kind].one && p.tools.join(', ')].filter(Boolean).join(' · '))}"><b>${label(p)}</b><span>${esc(protocolSaid(p))}</span></button>` +
       (sends(p) ? `<span class="pl-dot out" data-out="${c.id}" data-p="${esc(p.id)}" aria-hidden="true" title="Drag to a card it reaches through ${p.kind}, or to that card's ${p.kind}"></span>` : '') + '</div>').join('') +
     '</div>').join('');
 }
@@ -304,25 +312,25 @@ export function moreHtml(P, bar) {
 
 const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
-  return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';
+  return p && p.role === 'agent' ? 'This ACP is an agent, which a client starts. Drag from the client to it.' : p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';
 };
 const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
-/* One protocol's options: the MCP's role and type, its tools, and where its token is kept. */
+/* One protocol's options: an MCP's or ACP's role and type, what it lists, and where its token is kept. */
 function protocolHtml(c, p, free) {
-  const role = p.kind !== 'MCP' ? '' : `<label>Role<select data-ptf="role" aria-describedby="plrole">${p.role ? '' : '<option value="" selected>Not chosen</option>'}${Object.entries(ROLES).map(([k, v]) =>
+  const K = KINDS[p.kind], [named, such] = K.list(p), role = !Object.keys(K.roles).length ? '' : `<label>Role<select data-ptf="role" aria-describedby="plrole">${p.role ? '' : '<option value="" selected>Not chosen</option>'}${Object.entries(K.roles).map(([k, v]) =>
     `<option value="${k}"${p.role === k ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>` +
-    `<p class="pl-none" id="plrole">${p.role ? ROLES[p.role].says : 'Client only calls, server only answers, host does both.'}</p>`;
-  const type = p.kind !== 'MCP' ? '' : `<label>Type<select data-ptf="type">${Object.entries(TYPES).map(([k, v]) =>
-    `<option value="${k}"${p.type === k ? ' selected' : ''}>${v}${k === 'sse' ? ' (older)' : ''}</option>`).join('')}</select></label>`;
+    `<p class="pl-none" id="plrole">${p.role ? K.roles[p.role].says : K.unsaid}</p>`;
+  const type = !K.types.length ? '' : `<label>Type<select data-ptf="type">${K.types.map((k) =>
+    `<option value="${k}"${p.type === k ? ' selected' : ''}>${TYPES[k]}${k === 'sse' ? ' (older)' : p.kind === 'ACP' && k === 'http' ? ' (draft)' : ''}</option>`).join('')}</select></label>`;
   const token = p.type === 'stdio' ? '<p class="pl-none">It runs on your PC, so it needs no bearer token.</p>'
     : `<label class="pl-check"><input type="checkbox" data-ptf="bearer"${p.bearer ? ' checked' : ''}>Needs a bearer token</label>` +
       (p.bearer ? `<label>Token is kept in<input data-ptf="token" value="${esc(p.token)}" maxlength="120" autocomplete="off" placeholder="AUTOMATU_TOKEN" aria-describedby="pltoken"></label>` +
         '<p class="pl-none" id="pltoken">Write its name or place, never the token. Agents can read this.</p>' : '');
-  return `<div class="pl-form pl-proto">${role}${type}<label>${p.role === 'client' ? 'Tools it calls' : p.kind === 'MCP' ? 'Tools' : 'Skills'}<textarea data-ptf="tools" rows="3" maxlength="6000" ` +
-    `placeholder="${p.kind === 'MCP' ? 'ask, read' : 'write a resume'}">${esc(p.tools.join(', '))}</textarea></label>${token}` +
+  return `<div class="pl-form pl-proto">${role}${type}<label>${named}<textarea data-ptf="tools" rows="3" maxlength="6000" ` +
+    `placeholder="${such}">${esc(p.tools.join(', '))}</textarea></label>${token}` +
     (sends(p) && free.length ? `<label>Connect through ${p.kind} to<select data-ptf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
     `<button type="button" class="kbtn quiet" data-pl="unprotocol" data-p="${esc(p.id)}">Remove ${p.kind}</button></div>`;
 }
@@ -352,9 +360,9 @@ const targets = (free) => free.map((t) => `<option value="${esc(`${t.c.id}|${t.q
 function protocolsHtml(P, c) {
   const all = protocols(c), p = protocolOf(c, P.port) || all[0];
   const list = all.map((x) => `<button type="button" class="pl-open" data-pl="port" data-id="${c.id}" data-p="${esc(x.id)}" aria-pressed="${x === p}"><b>${label(x)}</b><span>${esc(protocolSaid(x))}</span></button>`).join('');
-  const add = Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" title="${KINDS[k]}">Add ${k}</button>`).join('');
+  const add = Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" aria-label="Add ${k}" title="Add ${k}. ${KINDS[k].says}">+ ${k}</button>`).join('');
   return `<div class="pl-plist">${list}<div class="pl-kinds">${add}</div></div>` +
-    (p ? protocolHtml(c, p, freeBy(P, c, p.id)) : '<p class="pl-none">This card has no protocol yet. Add MCP or A2A to say how other systems reach it.</p>');
+    (p ? protocolHtml(c, p, freeBy(P, c, p.id)) : '<p class="pl-none">This card has no protocol yet. Add MCP, A2A or ACP to say how other systems reach it.</p>');
 }
 
 function infoHtml(P, c) {
