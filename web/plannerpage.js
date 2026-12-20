@@ -4,7 +4,7 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, place, refOf,
+import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, place, refOf,
   requestText, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
@@ -18,7 +18,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '' };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '' };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -63,6 +63,7 @@ export const planner = {
   click(el) {
     const d = el.dataset;
     if (el.disabled) return;
+    P.menu = null;
     if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'delete') return showDialog(d.pl);
     if (d.pl === 'nodialog') return closeDialog();
     if (d.pl === 'ribbon') { P.ribbon = d.ribbon; draw(); return $(`#plr-${d.ribbon}`).focus(); }
@@ -88,10 +89,11 @@ export const planner = {
     if (d.pl === 'reload') return open(P.d.id);
     if (d.pl === 'add') { const r = place(P.d, library()); change(r.d); return show(r.id); }   // not picked: several are added in a row
     if (d.pl === 'pick') return pick(d.id);
-    if (d.pl === 'line' || d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q));
+    if (d.pl === 'cut') return change(cut(P.d, d.a, d.b, d.p, d.q));
     if (d.pl === 'swap') P.port = null;
     if (d.pl === 'swap') return change(swapCard(P.d, P.sel, library()));
     if (d.pl === 'drop') { P.dialog = ''; return change(dropCard(P.d, P.sel), null); }
+    if (d.pl === 'twin') { const r = duplicate(P.d, P.sel); change(r.d, r.id); return show(r.id); }
     if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
     if (d.pl === 'fit') { P.view = null; return applyView(); }
     if (d.pl === 'box') {
@@ -108,7 +110,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.dialog) closeDialog(); else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.naming) { P.naming = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region) { P.sel = P.region = null; draw(); } else return false;
     return true;
   },
 };
@@ -116,7 +118,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, tool: 'select', view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', view: null, stale: false, dialog: '', said: '', bad: false, failed: '' });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -335,7 +337,7 @@ function drawMid() {
     mid.innerHTML = `<div class="pl-bar">${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('rename', 'Rename')}${b('delete', 'Delete')}</div>` +
       '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div></div>' +
-      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
+      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
       '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
   }
   $('[data-pl=reload]').hidden = !P.stale;
@@ -350,8 +352,17 @@ function drawSpace() {
   kit.innerHTML = ribbonHtml(P.tool);
   if (on) kit.querySelector(`[data-tool=${P.tool}]`).focus({ preventScroll: true });
   drawRegions();
-  $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); }
-function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null); }
+  $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawMenu(); }
+function drawLines() { $('.pl-lines').innerHTML = linesHtml(P.d, P.drag && P.drag.kind === 'line' ? P.drag : null, P.menu); }
+/* Where the right click was, kept inside the space. */
+function drawMenu() {
+  $('.pl-at').innerHTML = menuHtml(P);
+  const m = $('.pl-menu');
+  if (!m) return;
+  const r = $('#plspace').getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(P.menu.x, r.width - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(P.menu.y, r.height - m.offsetHeight - 8)) + 'px';
+}
 
 function applyView() {
   const space = $('#plspace'), r = space.getBoundingClientRect();
@@ -383,8 +394,41 @@ function inSpace(e) {
 
 const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
 
+/* A right click on a line or a card opens its menu, whichever tool is taken; anywhere else the browser keeps its own. */
+document.addEventListener('contextmenu', (e) => {
+  const space = P.d && within(e, '#plspace');
+  if (!space || P.drag || within(e, 'input')) return;
+  if (within(e, '.pl-menu')) return e.preventDefault();
+  let el = e.target;
+  if (!within(e, '.pl-card, .hit')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
+  const card = el.closest('.pl-card'), line = card ? null : el.closest('.hit') && nearest(e);
+  if (!line && !card) return;
+  e.preventDefault();
+  const r = space.getBoundingClientRect(), { a, b, p, q } = line ? line.dataset : {};
+  P.menu = { x: e.clientX - r.left, y: e.clientY - r.top, ...(line ? { kind: 'line', a, b, p, q } : { kind: 'card' }) };
+  P.sel = card ? card.dataset.cid : null; P.port = P.region = P.hit = null;
+  draw();
+  $('.pl-menu button').focus({ preventScroll: true });
+});
+/* Of the lines under the pointer, the one it is closest to: zoomed out, several lie within reach. */
+function nearest(e) {
+  const far = (h) => {
+    const m = h.getScreenCTM(), all = h.getTotalLength();
+    return Math.min(...Array.from({ length: 101 }, (_, i) => { const p = h.getPointAtLength(all * i / 100).matrixTransform(m); return Math.hypot(p.x - e.clientX, p.y - e.clientY); }));
+  };
+  return [...document.querySelectorAll('.pl-lines .hit')].map((h) => ({ h, far: far(h) })).sort((a, b) => a.far - b.far)[0].h;
+}
+/* The cards are left as drawn, so a press that closes it still takes hold of the one under it. */
+function closeMenu(back) {
+  const face = back && P.menu.kind === 'card' && P.sel;
+  P.menu = null; drawMenu(); drawLines();
+  if (face) document.querySelector(`.pl-card[data-cid="${face}"] .pl-face`).focus({ preventScroll: true });
+}
+
 document.addEventListener('pointerdown', (e) => {
   if (e.target.classList && e.target.classList.contains('pl-back')) { e.preventDefault(); return closeDialog(); }   // a press beside the window
+  if (within(e, '.pl-menu')) return;
+  if (P.menu) closeMenu();
   if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
   if (within(e, '.pl-kit, .pl-zoom, [data-plr]')) return;
   const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e), corner = within(e, '[data-corner]'), tag = within(e, '[data-rid]');
@@ -411,7 +455,7 @@ document.addEventListener('pointerdown', (e) => {
   } else if (card) {
     const c = P.d.cards.find((x) => x.id === card.dataset.cid);
     P.drag = { kind: 'card', c, el: card, dx: p.x - c.x, dy: p.y - c.y, sx: e.clientX, sy: e.clientY };
-  } else if (!within(e, 'button, .hit')) P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty };
+  } else if (!within(e, 'button')) P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty };
 });
 document.addEventListener('pointermove', (e) => {
   const D = P.drag;
@@ -474,6 +518,7 @@ document.addEventListener('wheel', (e) => {
   const sp = within(e, '#plspace');
   if (!sp || !P.view) return;
   e.preventDefault();
+  if (P.menu) closeMenu();
   const r = sp.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, P.view.z * Math.exp(-e.deltaY * 0.0015));
 }, { passive: false });
@@ -506,6 +551,11 @@ document.addEventListener('drop', (e) => {
 
 /* One letter takes a tool, as in CanvasX, unless something is being typed. Enter on Card puts one in without the mouse. */
 document.addEventListener('keydown', (e) => {
+  if (P.menu) {
+    const all = [...document.querySelectorAll('.pl-menu button')], step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) { e.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); } else if (e.key === 'Tab') closeMenu(true);
+    return;
+  }
   if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
   if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;

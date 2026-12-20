@@ -1,8 +1,8 @@
 /* The Build Planner's cards, designs and drawing, with no page (box 45). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
-  linesHtml, looksSecret, matches, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
+import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, duplicate, findCards, fitTo, freeSpot, heightOf, join, libraryHtml, linePath,
+  linesHtml, looksSecret, matches, menuHtml, pathOf, place, protocolSaid, refOf, requestText, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
 const RULES = { id: 2, project: 'Asker', job: 'search', method: 'By rules', works_on: 'database tables', takes: ['question'], gives: ['rows'], finds: ['structured data retrieval'], boxes: [] };
@@ -223,4 +223,30 @@ test('the window gives an MCP its role first, and offers only ends that answer',
   assert.match(open(setProtocol(d, id[0], 'p1', { role: '' }), 0), /Not chosen/);
   assert.match(open(d, 0), /Tools it calls/);
   assert.match(libraryHtml({ d, cards: LIB, q: '' }), /data-kind="MCP" data-role="host"[^>]*><b>MCP host/);
+});
+
+test('a click on a line does nothing; its menu erases that line and marks it', () => {
+  const { d, id } = chain(), menu = { kind: 'line', a: id[0], b: id[1], p: 'p1', q: 'p1' };
+  const plain = linesHtml(d), open = linesHtml(d, null, menu);
+  assert.doesNotMatch(plain, /data-pl=|pl-line on/, 'nothing for a click to reach');
+  assert.equal(open.split('pl-line on').length, 2, 'one line is marked');
+  assert.match(open, /pl-line on.*?<title>client to host/);
+  assert.match(menuHtml({ d, menu }), new RegExp(`data-pl="cut" data-a="${id[0]}" data-b="${id[1]}" data-p="p1" data-q="p1">Erase<`));
+  assert.equal(menuHtml({ d, menu: null }), '');
+  assert.match(menuHtml({ d, menu: { kind: 'card' } }), /data-pl="twin">Duplicate<.*data-pl="drop"[^>]*>Remove</);
+  assert.doesNotMatch(menuHtml({ d, menu: { ...menu, p: '"><img>' } }), /<img/);
+});
+
+test('a duplicate is a card of its own, beside the first in its region, with none of its lines', () => {
+  const { d, id } = chain(), r = duplicate(d, id[1]), twin = r.d.cards.find((c) => c.id === r.id), was = d.cards[1];
+  assert.equal(r.d.cards.length, 4);
+  assert.deepEqual([twin.method, twin.protocols, r.d.lines], [was.method, was.protocols, d.lines]);
+  assert.deepEqual([twin.x, twin.y], [was.x, was.y + heightOf(was) + 36], 'under it');
+  twin.protocols[0].tools.push('ask');
+  assert.deepEqual(was.protocols[0].tools, [], 'changing one leaves the other');
+  const beside = duplicate({ ...d, regions: [{ id: 'r1', name: 'AutomatU', x: 380, y: -20, w: 600, h: 160 }], cards: [was] }, id[1]);
+  assert.deepEqual([beside.d.cards[1].x, beside.d.cards[1].y], [was.x + W + 72, was.y], 'under it is outside the region');
+  let tight = { ...d, lines: [], regions: [{ id: 'r1', name: 'AutomatU', x: 380, y: -20, w: 264, h: 160 }], cards: [was] };
+  for (let i = 0; i < 2; i++) tight = duplicate(tight, id[1]).d;
+  assert.deepEqual(tight.cards.map((c) => c.x - was.x), [0, 24, 48], 'no room: over its corner, and never exactly over another');
 });

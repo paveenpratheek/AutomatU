@@ -12,7 +12,7 @@
  * (t-1fe58d8ce1).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
-import { outlines, regionsOf, stretch, TOOLS } from './regions.js';
+import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
 import { foldRow } from './repotree.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -138,6 +138,15 @@ export function place(d, card, at) {
   const spot = at || freeSpot(d.cards, heightOf(card || {}), outlines(d)), id = newId(d.cards);
   return { d: { ...d, cards: d.cards.concat(card ? copyOf(card, id, spot) : ownCard(id, spot)) }, id };
 }
+/* A second card just like it, beside it and in the same region; its lines are the first one's alone (t-af21611212). */
+export function duplicate(d, id) {
+  const c = d.cards.find((x) => x.id === id), h = heightOf(c), home = regionOf(d, c);
+  const free = (at) => !d.cards.some((x) => Math.abs(x.x - at.x) < W && at.y < x.y + heightOf(x) && x.y < at.y + h) && regionOf(d, at) === home;
+  let at = [[0, h + GAP_Y], [W + GAP_X, 0], [-W - GAP_X, 0], [0, -h - GAP_Y]].map(([x, y]) => ({ x: c.x + x, y: c.y + y })).find(free);
+  for (let n = 1; !at; n++) if (!d.cards.some((x) => x.x === c.x + 24 * n && x.y === c.y + 24 * n)) at = { x: c.x + 24 * n, y: c.y + 24 * n };   // no room: over its corner
+  const twin = { ...JSON.parse(JSON.stringify(c)), id: newId(d.cards), ...at };
+  return { d: { ...d, cards: d.cards.concat(twin) }, id: twin.id };
+}
 /* The card swapped in keeps the lines. One at a protocol moves to the new card's own of that kind, or else to the card itself. */
 export function swapCard(d, id, card) {
   const was = d.cards.find((c) => c.id === id), next = { ...d, cards: d.cards.map((c) => (c.id === id ? copyOf(card, id, c) : c)), lines: [] };
@@ -240,7 +249,7 @@ export function libraryHtml(P) {
 export function cardsHtml(P) {
   return P.d.cards.map((c) =>
     `<div class="pl-card${P.sel === c.id ? ' on' : ''}${c.card == null ? ' own' : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
-    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open.">${names(c)}</button>` +
+    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate or remove.">${names(c)}</button>` +
     `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
@@ -256,21 +265,30 @@ function judge(a, b, l) {
   const why = over ? against(a, b, l) : matches(a, b) === false ? `gives ${a.gives.join(', ')}, takes ${b.takes.join(', ')}` : '';
   return { over, why, bad: !!why };
 }
-/* Every line, marked when its ends do not match, and the one being drawn. */
-export function linesHtml(d, drag) {
+/* Every line, marked when its ends do not match, the one a menu is open on, and the one being drawn. A click on a line does nothing (t-1151cb233d). */
+export function linesHtml(d, drag, menu) {
   const by = new Map(d.cards.map((c) => [c.id, c]));
   const drawn = d.lines.map((l) => {
     const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), p = linePath(a, b, l.p, l.q);
     const why = `${a.method} to ${b.method}` + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : '');
-    return `<g class="pl-line${bad ? ' bad' : ''}"><path d="${p}" marker-end="url(#pl-arr${bad ? '-bad' : ''})"/><path class="hit" d="${p}" data-pl="line" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
-      `<title>${esc(why.replace(/\.$/, ''))}. Click to remove.</title></path></g>`;
+    return `<g class="pl-line${bad ? ' bad' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q) ? ' on' : ''}"><path d="${p}" marker-end="url(#pl-arr${bad ? '-bad' : ''})"/><path class="hit" d="${p}" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}">` +
+      `<title>${esc(why.replace(/\.$/, ''))}. Right-click to erase.</title></path></g>`;
   }).join('');
   return `<defs>${ARROWS}</defs>` + drawn + (drag ? `<path class="pl-drag" d="${reach(exit(drag.a, drag.p), drag.x, drag.y)}"/>` : '');
 }
 
+/* What a right click offers: Erase on a line, Duplicate and Remove on a card. */
+export function menuHtml(P) {
+  const M = P.menu;
+  if (!M) return '';
+  const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
+  const items = M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"');
+  return `<div class="pl-menu" role="menu" aria-label="${M.kind === 'line' ? 'This line' : 'This card'}">${items}</div>`;
+}
+
 const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
-  return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it.';
+  return p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate or remove it.';
 };
 const now = (P) => (P.dialog === 'card' ? '' : (TOOLS[P.tool] || {}).tip || (P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
