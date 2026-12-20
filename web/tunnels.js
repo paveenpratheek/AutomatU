@@ -13,7 +13,7 @@
 import { CARD } from './regions.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const END = { size: 88, frame: 14, gap: 14, loose: 44 };   // gap: between two lines; loose: how far one not joined yet comes out
+export const END = { size: 72, frame: 12, gap: 12, loose: 40 };   // gap: between two lines; loose: how far one not joined yet comes out
 const APART = 520;   // cards and regions nearer to each other than this are one place
 
 export const tunnelsOf = (d) => (d && d.tunnels) || [];

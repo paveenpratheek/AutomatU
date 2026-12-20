@@ -1120,12 +1120,12 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .pl-flow > span { flex: 1 1 auto; }
 .pl-flow > i { flex: none; font-style: normal; font-weight: 400; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .pl-legend h2 ~ h2 { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
-.pl-end { position: absolute; box-sizing: border-box; border: 14px solid #757170; border-radius: 22px; background: #B4C7E7; pointer-events: auto; cursor: grab; }
+.pl-end { position: absolute; box-sizing: border-box; border: 12px solid #757170; border-radius: 18px; background: #B4C7E7; pointer-events: auto; cursor: grab; }
 .pl-space.locked .pl-end { cursor: pointer; }
 .pl-end.on { outline: 3px solid var(--hot); outline-offset: 2px; }
 .pl-end.off { opacity: 0.16; }
 .pl-end.dig { opacity: 0.55; pointer-events: none; }
-.pl-tname { position: absolute; left: -14px; bottom: calc(100% + 14px); display: flex; align-items: center; gap: 2px; padding-bottom: 3px; transform: scale(calc(1 / var(--z, 1))); transform-origin: left bottom; }
+.pl-tname { position: absolute; left: -12px; bottom: calc(100% + 12px); display: flex; align-items: center; gap: 2px; padding-bottom: 3px; transform: scale(calc(1 / var(--z, 1))); transform-origin: left bottom; }
 .pl-tname button { min-height: 26px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-3); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; user-select: none; }
 .pl-tname button:hover, .pl-end.on .pl-tname button { color: var(--ink); }
 .pl-tname button:hover { background: var(--paper-3); }
