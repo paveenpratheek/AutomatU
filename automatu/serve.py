@@ -24,7 +24,7 @@ from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
-                     DeskAgentSend, DeskAgentView, CiteChange, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
+                     DeskAgentSend, DeskAgentView, CiteChange, DesignCopy, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 _cloud_mcp = CloudMcpAsgi()
@@ -913,6 +913,11 @@ def planner_make(ask: DesignMake, request: Request) -> dict:
 @app.post("/api/planner/save")
 def planner_save(ask: DesignSave, request: Request) -> dict:
     return _planner_act(request, "change a design", lambda p: p.save(ask.id, ask.rev, ask.name, ask.cards, ask.lines, ask.regions, ask.kinds, ask.flows, ask.back))
+
+
+@app.post("/api/planner/copy")
+def planner_copy(ask: DesignCopy, request: Request) -> dict:
+    return _planner_act(request, "duplicate a design", lambda p: p.copy(ask.id, ask.name))
 
 
 @app.post("/api/planner/remove")

@@ -161,7 +161,7 @@ def test_the_page_changes_designs_and_no_other_page_does(lib, monkeypatch):
     from automatu.serve import app
     c, own = TestClient(app), {"origin": "http://testserver"}
     assert [x["path"] for x in c.get("/api/planner").json()["cards"]][0] == "Finder > Answer > Cited"
-    for path, body in (("make", {"name": "D"}), ("save", {"id": 1, "rev": 1, "name": "D"}), ("remove", {"id": 1})):
+    for path, body in (("make", {"name": "D"}), ("save", {"id": 1, "rev": 1, "name": "D"}), ("remove", {"id": 1}), ("copy", {"id": 1, "name": "E"})):
         assert c.post("/api/planner/" + path, json=body, headers={"origin": "http://evil.example"}).status_code == 403
         assert c.post("/api/planner/" + path, json=body).status_code == 403
     d = c.post("/api/planner/make", json={"name": "D"}, headers=own).json()["design"]

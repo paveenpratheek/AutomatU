@@ -315,17 +315,22 @@ export function menuHtml(P) {
   const item = (pl, text, more = '') => `<button type="button" role="menuitem" tabindex="-1" data-pl="${pl}"${more}>${text}</button>`;
   const items = M.kind === 'cite' ? peekHtml(M, P.d.cards.find((c) => c.id === P.sel)) + item('box', 'Open the box', ` data-ref="${esc(M.ref)}"`) + item('uncite', 'Remove', ` class="hot" data-ref="${esc(M.ref)}"`)
     : M.kind === 'line' ? item('cut', 'Erase', ` data-a="${esc(M.a)}" data-b="${esc(M.b)}" data-p="${esc(M.p)}" data-q="${esc(M.q)}"`) + kindItems(P.d, P.d.lines.find((l) => same(l, M.a, M.b, M.p, M.q)))
-    : M.kind === 'design' ? item('rename', 'Rename') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"') + shapeItems(P.d && P.d.cards.find((c) => c.id === P.sel));
+    : M.kind === 'design' ? item('rename', 'Rename') + item('copy', 'Duplicate') + item('delete', 'Delete', ' class="hot"') : item('twin', 'Duplicate') + item('drop', 'Remove', ' class="hot"') + shapeItems(P.d && P.d.cards.find((c) => c.id === P.sel));
   return `<div class="pl-menu" role="menu" aria-label="${MENUS[M.kind]}">${items}</div>`;
 }
 /* The dots beside the design's name: on the page, or in the bar of the full screen, where the page's name is covered. */
 export function moreHtml(P, bar) {
   if (!P.d) return '';
   const open = !!P.menu && P.menu.kind === 'design' && !!P.full === bar;
-  return `<button type="button" class="sidebtn" data-pl="more" aria-haspopup="menu" aria-expanded="${open}" aria-label="More for ${esc(P.d.name)}" title="Rename or delete">` +
+  return `<button type="button" class="sidebtn" data-pl="more" aria-haspopup="menu" aria-expanded="${open}" aria-label="More for ${esc(P.d.name)}" title="Rename, duplicate or delete">` +
     `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>${open ? menuHtml(P) : ''}`;
 }
 
+/* What a duplicate is called at first: the first such name no design has, short enough to be one. */
+export function copyName(name, all) {
+  const has = (n) => all.some((x) => x.toLowerCase() === n.toLowerCase()), base = name.replace(/ \(copy(?: \d+)?\)$/, '').slice(0, 108);
+  for (let n = 1; ; n++) { const x = `${base} (copy${n > 1 ? ' ' + n : ''})`; if (!has(x)) return x; }
+}
 const tip = (P) => {
   const p = protocolOf(P.d.cards.find((c) => c.id === P.sel) || {}, P.port);
   return p && p.role === 'agent' ? 'This ACP is an agent, which a client starts. Drag from the client to it.' : p && p.role === 'server' ? 'This MCP only answers. Double-click it to make it a host, which can connect on.' : 'Double-click the card to open it. Right-click it to duplicate it, remove it or change its shape.';

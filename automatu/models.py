@@ -875,6 +875,11 @@ class DesignSave(BaseModel):
     back: list[str] = []       # the cards undo brought back, by id: each has the plan boxes it cited (t-35a46c4980)
 
 
+class DesignCopy(BaseModel):
+    id: int
+    name: str
+
+
 class DesignRemove(BaseModel):
     id: int
 

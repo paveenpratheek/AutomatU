@@ -4,7 +4,7 @@
  * itself shortly after each change; a save made on an older copy than the
  * store's is refused and said, so two windows never write over each other.
  */
-import { H, W, addProtocol, cardsHtml, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
+import { H, W, addProtocol, cardsHtml, copyName, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
   requestText, roomFor, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
 import { addFlow, dropFlow, flowsHtml, flowsOf, flowsShown, linesIn, raise, setFlow, shownBy, step } from './flows.js';
@@ -86,7 +86,7 @@ export const planner = {
       drawMenu();
       return (P.menu ? $('.pl-menu button') : dots()).focus({ preventScroll: true });
     }
-    if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'delete') return showDialog(d.pl);
+    if (d.pl === 'new' || d.pl === 'rename' || d.pl === 'copy' || d.pl === 'delete') return showDialog(d.pl);
     if (d.pl === 'nodialog') return closeDialog();
     if (d.pl === 'ribbon') { P.ribbon = d.ribbon; if (d.ribbon === 'boxes') loadBoxes(); draw(); return $(`#plr-${d.ribbon}`).focus(); }
     if (d.pl === 'open') return flush().then(() => open(+d.id));
@@ -532,6 +532,7 @@ function dialogHtml() {
   const [title, inner, ok] = {
     new: () => ['New design', name('', 'My new RAG'), 'Create'],
     rename: () => ['Rename the design', name(P.d.name, ''), 'Rename'],
+    copy: () => ['Duplicate the design', name(copyName(P.d.name, P.designs.map((d) => d.name)), ''), 'Duplicate'],
     delete: () => ['Delete this design?', `<p>${esc(P.d.name)} leaves the list, with its cards and lines. The cards on the left stay.</p>`, 'Delete'],
   }[P.dialog]();
   return `<div class="ch-dlg pl-dlg" role="dialog" aria-modal="true" aria-label="${title}"><form class="ch-box" data-plform="${P.dialog}">` +
@@ -928,11 +929,11 @@ document.addEventListener('submit', async (e) => {
       return host.redraw();
     }
     await flush();
-    const j = kind === 'new' ? await ask('/make', { name }) : await ask('/remove', { id: P.d.id });
+    const j = kind === 'new' ? await ask('/make', { name }) : kind === 'copy' ? await ask('/copy', { id: P.d.id, name }) : await ask('/remove', { id: P.d.id });
     if (j.problem) return refused(j.problem);
     P.dialog = '';
     P.designs = (await ask('')).designs;
-    if (kind === 'new') return await open(j.design.id);
+    if (kind === 'new' || kind === 'copy') return await open(j.design.id);
     P.d = null; P.sel = null; keepOpen(0);
     if (P.designs.length) return await open(P.designs[0].id);
     fullScreen(false); host.redraw(); draw();

@@ -149,3 +149,22 @@ def test_a_card_undo_brings_back_has_the_boxes_it_cited_and_no_page_can_make_one
     assert held(d, "c1")[0] == [PAGE]
     d = planner.save(d["id"], d["rev"], "My design", was, [], back=["c1"])
     assert held(d, "c1") == ([MAP, BAR], {MAP: "haiku"}), "a swap taken back"
+
+
+def test_a_duplicate_has_all_of_the_design_and_goes_its_own_way(d):
+    from automatu.models import LineKind, PlanFlow, PlanLine, PlanRegion
+    cites.cite("My design", [CardCites(card="c1", boxes=[MAP])], "haiku")
+    cites.cite_one(d["id"], "c2", add=PAGE)
+    d = planner.save(d["id"], d["rev"], "My design", [PlacedCard(**c) for c in d["cards"]], [PlanLine(a="c1", b="c2", k="k1", f={"f1": 1})],
+                     [PlanRegion(id="r1", name="R", x=0, y=0, w=9, h=9)], [LineKind(id="k1", name="Words")], [PlanFlow(id="f1", name="Asks")])
+    two = planner.copy(d["id"], " My design  (copy) ")
+    same = ("cards", "lines", "regions", "kinds", "flows")
+    assert two["name"] == "My design (copy)" and two["id"] != d["id"] and [two[k] for k in same] == [d[k] for k in same]
+    assert held(two, "c1") == ([MAP], {MAP: "haiku"}) and held(two, "c2") == ([PAGE], {})
+    planner.save(two["id"], two["rev"], two["name"], [PlacedCard(**two["cards"][0])], [])
+    assert planner.design(d["id"])["cards"] == d["cards"]
+    with pytest.raises(ValueError, match="already"):
+        planner.copy(d["id"], "my design (copy)")
+    planner.remove(two["id"])
+    with pytest.raises(ValueError, match="no such design"):
+        planner.copy(two["id"], "Third")

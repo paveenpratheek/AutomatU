@@ -1,7 +1,7 @@
 /* The Build Planner's cards, designs and drawing, with no page (box 45). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, ROW, W, addProtocol, against, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, duplicate, findCards, fitTo, freeSpot, heightOf, join, libraryHtml,
+import { H, ROW, W, addProtocol, against, copyName, endsAt, spaceHint, byJob, cardsHtml, copyOf, cut, dropCard, dropProtocol, duplicate, findCards, fitTo, freeSpot, heightOf, join, libraryHtml,
   linesHtml, looksSecret, matches, menuHtml, moreHtml, pathOf, place, protocolSaid, refOf, requestText, roomFor, routesOf, setCard, setProtocol, sideHtml, windowHtml, swapCard, swaps, words } from './planner.js';
 
 const HYBRID = { id: 1, project: 'Finder', job: 'Search', method: 'Hybrid', tools: 'BM25 + vectors', works_on: 'documents', takes: ['question'], gives: ['passages'], finds: ['semantic search'], boxes: ['h:Finder/tm-1/3. Search'] };
@@ -294,4 +294,11 @@ test('an ACP client starts an agent: one point each, and a line the other way is
   assert.equal(addProtocol(d, 'gitx', 'ACP').d.cards[2].protocols[1].type, 'stdio');
   const blank = libraryHtml({ d, cards: [], q: '' });
   assert.match(blank, /data-kind="ACP" data-role="client"[^>]*><b>ACP client.*data-kind="ACP" data-role="agent"[^>]*><b>ACP agent/);
+});
+
+test('a duplicate gets the first name no design has', () => {
+  assert.equal(copyName('My RAG', ['My RAG']), 'My RAG (copy)');
+  assert.equal(copyName('My RAG', ['My RAG', 'my rag (COPY)']), 'My RAG (copy 2)');
+  assert.equal(copyName('My RAG (copy)', ['My RAG', 'My RAG (copy)', 'My RAG (copy 2)']), 'My RAG (copy 3)');
+  assert.ok(copyName('x'.repeat(120), []).length <= 120);
 });

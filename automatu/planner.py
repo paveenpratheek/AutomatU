@@ -186,6 +186,20 @@ def make(name: str) -> dict:
     return design(i)
 
 
+def copy(design_id: int, name: str) -> dict:
+    """The whole design again under another name, with the plan boxes its cards
+    cite and who cited each (t-e60be6a841). The two have nothing in common after."""
+    name = _design_name(name)
+    try:
+        row = db().execute("INSERT INTO plan_design (name, cards, lines, regions, kinds, flows, once) SELECT %s, cards, lines, regions, kinds, flows, once "
+                           "FROM plan_design WHERE id = %s AND removed_at IS NULL RETURNING id", (name, design_id)).fetchone()
+    except psycopg.errors.UniqueViolation:
+        raise ValueError(f"there is a design called {name!r} already") from None
+    if row is None:
+        raise ValueError("no such design: it was removed, or never made")
+    return design(row[0])
+
+
 def _regions(given: list[PlanRegion]) -> list[dict]:
     """A design's regions as they are stored."""
     if len(given) > MAX_REGIONS:
