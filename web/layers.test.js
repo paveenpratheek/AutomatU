@@ -1,8 +1,9 @@
-/* 3D Layers view: stack data (flows as planes, pins, vias, tunnel shafts),
-   HTML/SVG drawing, cap at 12, empty states, and escaping (box 45.21). */
+/* 3D Layers view: deterministic middle-out stack, single home per card,
+   signed vertical risers, tunnel shafts, HTML/SVG drawing, cap at 12,
+   empty states, and escaping (box 45.21, t-c1c1bdcfe0). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_LAYERS, MAX_LAYERS, clampLayers, fitStack, layersBarHtml, layersBtnHtml, layersHint, layersHtml, pickGroup, placeForGroup, stackOf } from './layers.js';
+import { DEFAULT_LAYERS, MAX_LAYERS, clampLayers, fitStack, layersBarHtml, layersBtnHtml, layersHint, layersHtml, middleOut, pickGroup, placeForGroup, stackOf } from './layers.js';
 import { addFlow, addGroup, step } from './flows.js';
 import { H, W, linePath, routesOf, same, windowHtml } from './planner.js';
 import { ribbonHtml } from './regions.js';
@@ -53,36 +54,169 @@ test('one layer per flow of the group in order; other groups and unassigned line
   assert.ok(!s.layers.flatMap((x) => x.lines).some((x) => x.line.b === 'idle'), 'line in no flow is left out');
 });
 
-test('a line in two flows of the group sits on both layers and gives each card a via between them', () => {
-  const { d, g1 } = multiFlowDesign();
-  const s = stackOf(d, g1, new Set(d.cards.map((c) => c.id)));
-  assert.equal(s.vias.length, 2, 'a->b is shared between layer 1 and layer 2, so both a and b get a via');
+test('middle-out order for 1, 2, 3, 4 and 5 layers places busiest in the middle and lists the bar top to bottom', () => {
+  /* Build a design with 5 flows having 5, 4, 3, 2, 1 distinct cards, added in scrambled flow order. */
+  const ids = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'];
+  const makeN = (specs) => {
+    let d = {
+      id: 10,
+      name: 'Middle-out',
+      cards: ids.map((id, i) => card(id, i * 300, 0)),
+      regions: [],
+      kinds: [],
+      lines: [
+        { a: 'c1', b: 'c2' },
+        { a: 'c2', b: 'c3' },
+        { a: 'c3', b: 'c4' },
+        { a: 'c4', b: 'c5' },
+        { a: 'c5', b: 'c6' },
+      ],
+      flows: [],
+      groups: [],
+      tunnels: [],
+    };
+    let r = addGroup(d, 'G'); d = r.d; const g = r.id;
+    for (const [name, edges] of specs) {
+      r = addFlow(d, name, g); d = r.d;
+      for (const [a, b] of edges) d = step(d, r.id, is(a, b));
+    }
+    return { d, g };
+  };
+  const A = ['A5', [['c1', 'c2'], ['c2', 'c3'], ['c3', 'c4'], ['c4', 'c5'], ['c5', 'c6']]]; // 6 cards
+  const B = ['B4', [['c1', 'c2'], ['c2', 'c3'], ['c3', 'c4'], ['c4', 'c5']]];              // 5 cards
+  const C = ['C3', [['c1', 'c2'], ['c2', 'c3'], ['c3', 'c4']]];                            // 4 cards
+  const D = ['D2', [['c1', 'c2'], ['c2', 'c3']]];                                          // 3 cards
+  const E = ['E1', [['c1', 'c2']]];                                                        // 2 cards
+  const place = new Set(ids);
+
+  assert.deepEqual(stackOf(...Object.values(makeN([A])), place).layers.map((x) => [x.name, x.level]), [['A5', 1]]);
+  assert.deepEqual(stackOf(...Object.values(makeN([B, A])), place).layers.map((x) => [x.name, x.level]), [['A5', 1], ['B4', 2]]);
+  assert.deepEqual(stackOf(...Object.values(makeN([C, A, B])), place).layers.map((x) => [x.name, x.level]), [['C3', 1], ['A5', 2], ['B4', 3]]);
+  assert.deepEqual(stackOf(...Object.values(makeN([D, B, A, C])), place).layers.map((x) => [x.name, x.level]), [['C3', 1], ['A5', 2], ['B4', 3], ['D2', 4]]);
+
+  const five = makeN([E, C, A, D, B]);
+  const s5 = stackOf(five.d, five.g, place);
+  assert.equal(s5.midLevel, 3);
+  assert.deepEqual(s5.layers.map((x) => [x.name, x.level]), [
+    ['E1', 1],
+    ['C3', 2],
+    ['A5', 3],
+    ['B4', 4],
+    ['D2', 5],
+  ]);
+  /* Right Layers bar lists top to bottom in the same order: D2, B4, A5, C3, E1. */
+  const bar = layersBarHtml({ d: five.d, gopen: new Map(), layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: five.g } }, s5);
+  const pos = ['D2', 'B4', 'A5', 'C3', 'E1'].map((n) => bar.indexOf(`>${n}<`));
+  assert.ok(pos.every((p) => p > 0) && pos.every((p, i) => i === 0 || pos[i - 1] < p), 'bar matches stack top to bottom');
+
+  /* Ties break by original group flow order. */
   assert.deepEqual(
-    s.vias.map((v) => ({ card: v.card, end: v.end, from: v.from, to: v.to, color: v.kind && v.kind.color })),
-    [
-      { card: 'a', end: 'a', from: 1, to: 2, color: 'blue' },
-      { card: 'b', end: 'b', from: 1, to: 2, color: 'blue' },
-    ],
+    middleOut([{ name: 'first', cardCount: 3 }, { name: 'second', cardCount: 3 }, { name: 'third', cardCount: 3 }]).map((x) => x.name),
+    ['third', 'first', 'second'],
   );
-  const html = layersHtml({ d, layers: DEFAULT_LAYERS }, s, routesOf(d));
-  assert.equal(html.split('class="pl-via').length - 1, 2);
-  assert.match(html, /class="pl-via[^"]*" data-cid="a" data-from="1" data-to="2"/);
-  assert.match(html, /class="pl-via[^"]*" data-cid="b" data-from="1" data-to="2"/);
 });
 
-test('a card pin reaches the highest layer its lines touch, and untouched cards have no pin', () => {
-  const { d, g1 } = multiFlowDesign();
-  const s = stackOf(d, g1, new Set(d.cards.map((c) => c.id)));
-  const pinBy = new Map(s.pins.map((p) => [p.card, p]));
-  assert.equal(pinBy.get('a').top, 2);
-  assert.equal(pinBy.get('b').top, 2);
-  assert.equal(pinBy.get('c').top, 1, 'c is only on layer 1');
-  assert.equal(pinBy.get('d').top, 2, 'd is on layer 2');
-  assert.equal(pinBy.has('idle'), false, 'a card with no line in the group gets no pin');
-  assert.deepEqual([pinBy.get('a').x, pinBy.get('a').y], [W / 2, H / 2]);
-  const html = layersHtml({ d, layers: DEFAULT_LAYERS }, s, routesOf(d));
-  assert.equal(html.split('class="pl-pin').length - 1, 4);
-  assert.doesNotMatch(html, /class="pl-pin[^"]*" data-cid="idle"/);
+test('every card appears once in the HTML, base holds only untouched cards, and each card homes nearest the middle', () => {
+  /* 3 layers: C (2 cards, lvl 1), A (4 cards, lvl 2 middle), B (3 cards, lvl 3).
+     - cMid: touched by A and B -> homes on A (dist 0 < dist 1)
+     - cTie: touched by C (lvl 1, dist 1, 2 cards) and B (lvl 3, dist 1, 3 cards) -> homes on B (tie: more cards)
+     - cLow: touched only by C -> homes on C (lvl 1)
+     - cIdle: touched by no layer -> stays on base (lvl 0) */
+  let d = {
+    id: 11,
+    name: 'Homes',
+    cards: [card('c1', 0), card('c2', 300), card('cMid', 600), card('cTie', 900), card('cLow', 1200), card('cHigh', 1500), card('cIdle', 0, 260)],
+    regions: [],
+    kinds: [{ id: 'k1', name: 'Vectors', color: 'blue', dash: 'dot' }],
+    lines: [
+      { a: 'c1', b: 'c2' },
+      { a: 'c2', b: 'cMid' },
+      { a: 'cMid', b: 'cHigh', k: 'k1' },
+      { a: 'cHigh', b: 'cTie', k: 'k1' },
+      { a: 'cLow', b: 'cTie' },
+    ],
+    flows: [],
+    groups: [],
+    tunnels: [],
+  };
+  let r = addGroup(d, 'G'); d = r.d; const g = r.id;
+  r = addFlow(d, 'Low', g); d = r.d; const fLow = r.id;      // cLow, cTie (2 cards) -> lvl 1
+  r = addFlow(d, 'Mid', g); d = r.d; const fMid = r.id;      // c1, c2, cMid, cHigh (4 cards) -> lvl 2
+  r = addFlow(d, 'High', g); d = r.d; const fHigh = r.id;    // cMid, cHigh, cTie (3 cards) -> lvl 3
+  d = step(d, fLow, is('cLow', 'cTie'));
+  d = step(step(step(d, fMid, is('c1', 'c2')), fMid, is('c2', 'cMid')), fMid, is('cMid', 'cHigh'));
+  d = step(step(d, fHigh, is('cMid', 'cHigh')), fHigh, is('cHigh', 'cTie'));
+
+  const allIds = d.cards.map((c) => c.id);
+  const s = stackOf(d, g, new Set(allIds));
+  assert.deepEqual(s.layers.map((x) => [x.id, x.level]), [[fLow, 1], [fMid, 2], [fHigh, 3]]);
+  assert.equal(s.midLevel, 2);
+  assert.equal(s.homeOf.get('cMid'), 2, 'nearest middle wins');
+  assert.equal(s.homeOf.get('cHigh'), 2, 'nearest middle wins');
+  assert.equal(s.homeOf.get('cTie'), 3, 'equidistant tie breaks toward the layer with more cards (High 3 > Low 2)');
+  assert.equal(s.homeOf.get('cLow'), 1);
+  assert.equal(s.homeOf.get('cIdle'), 0, 'untouched card stays on base');
+  assert.deepEqual(s.baseCards.map((c) => c.id), ['cIdle']);
+
+  const html = layersHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g } }, s, routesOf(d));
+  for (const cid of allIds) {
+    const hits = html.match(new RegExp(`class="pl-chip[^"]*"[^>]*data-cid="${cid}"`, 'g')) || [];
+    assert.equal(hits.length, 1, `card ${cid} must appear exactly once in the HTML`);
+  }
+  const baseSection = html.split('<div class="pl-plane flow')[0];
+  assert.match(baseSection, /data-cid="cIdle"/);
+  for (const cid of allIds.filter((x) => x !== 'cIdle')) {
+    assert.doesNotMatch(baseSection, new RegExp(`data-cid="${cid}"`), `touched card ${cid} must not duplicate on base`);
+  }
+});
+
+test('a riser runs from the trace layer to the card home level with the right sign, kind colour/dash, and arrowhead at the card', () => {
+  /* 3 layers: Low (lvl 1: cLow -> cTie[home 3]), Mid (lvl 2: c1 -> c2 -> cMid -> cHigh), High (lvl 3: cMid[home 2] -> cHigh[home 2] -> cTie[home 3]).
+     - Low has cLow -> cTie: end b (cTie, home 3) produces UP riser (from 1 to 3, delta +2) with arrowhead.
+     - High has cMid -> cHigh (kind k1 blue/dot): end a (cMid, home 2) produces DOWN riser (from 3 to 2, delta -1, no arrow),
+       end b (cHigh, home 2) produces DOWN riser (from 3 to 2, delta -1, WITH arrow, blue/dot),
+       and cHigh -> cTie produces DOWN riser at end a (cHigh, home 2, delta -1). */
+  let d = {
+    id: 12,
+    name: 'Risers',
+    cards: [card('c1', 0), card('c2', 300), card('cMid', 600), card('cHigh', 900), card('cTie', 1200), card('cLow', 1500)],
+    regions: [],
+    kinds: [{ id: 'k1', name: 'Vectors', color: 'blue', dash: 'dot' }],
+    lines: [
+      { a: 'c1', b: 'c2' },
+      { a: 'c2', b: 'cMid' },
+      { a: 'cMid', b: 'cHigh', k: 'k1' },
+      { a: 'cHigh', b: 'cTie', k: 'k1' },
+      { a: 'cLow', b: 'cTie' },
+    ],
+    flows: [],
+    groups: [],
+    tunnels: [],
+  };
+  let r = addGroup(d, 'G'); d = r.d; const g = r.id;
+  r = addFlow(d, 'Low', g); d = r.d; const fLow = r.id;
+  r = addFlow(d, 'Mid', g); d = r.d; const fMid = r.id;
+  r = addFlow(d, 'High', g); d = r.d; const fHigh = r.id;
+  d = step(d, fLow, is('cLow', 'cTie'));
+  d = step(step(step(d, fMid, is('c1', 'c2')), fMid, is('c2', 'cMid')), fMid, is('cMid', 'cHigh'));
+  d = step(step(d, fHigh, is('cMid', 'cHigh')), fHigh, is('cHigh', 'cTie'));
+
+  const s = stackOf(d, g, new Set(d.cards.map((c) => c.id)));
+  const upRiser = s.risers.find((x) => x.layer === fLow && x.card === 'cTie' && x.end === 'b');
+  assert.ok(upRiser, 'Low->cTie gets an upward riser');
+  assert.deepEqual([upRiser.from, upRiser.to, upRiser.delta], [1, 3, 2]);
+
+  const downA = s.risers.find((x) => x.layer === fHigh && x.card === 'cMid' && x.end === 'a');
+  const downB = s.risers.find((x) => x.layer === fHigh && x.card === 'cHigh' && x.end === 'b');
+  assert.ok(downA && downB);
+  assert.deepEqual([downA.from, downA.to, downA.delta], [3, 2, -1]);
+  assert.deepEqual([downB.from, downB.to, downB.delta, downB.kind && downB.kind.color, downB.kind && downB.kind.dash], [3, 2, -1, 'blue', 'dot']);
+
+  const html = layersHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g } }, s, routesOf(d));
+  assert.doesNotMatch(html, /class="pl-pin|class="pl-via/, 'pins and vias are replaced by risers');
+  assert.match(html, new RegExp(`class="pl-riser up to-card" data-layer="${fLow}" data-cid="cTie" data-end="b" data-from="1" data-to="3" data-delta="2"[^>]*><svg[^>]*><line x1="50%" y1="0%" x2="50%" y2="100%" marker-end="url\\(#pl3-arr\\)"`));
+  assert.match(html, new RegExp(`class="pl-riser down kind to-card" data-layer="${fHigh}" data-cid="cHigh" data-end="b" data-from="3" data-to="2" data-delta="-1"[^>]*--c:#2E6FB7;--d:[^>]*><svg[^>]*><line x1="50%" y1="100%" x2="50%" y2="0%" marker-end="url\\(#pl3-arr-blue\\)"`));
+  assert.match(html, new RegExp(`class="pl-riser down kind from-card" data-layer="${fHigh}" data-cid="cMid" data-end="a" data-from="3" data-to="2" data-delta="-1"`));
 });
 
 test('cards outside the place in view and their direct lines are left out, while tunnel lines end at the shaft', () => {
@@ -146,11 +280,13 @@ test('more than 12 flows keeps the first 12 and counts those left out in the bar
   const s = stackOf(d, g, new Set(['a', 'b']));
   assert.equal(s.layers.length, MAX_LAYERS);
   assert.equal(s.omitted, 3);
-  assert.equal(s.layers[0].name, 'Flow 1');
-  assert.equal(s.layers[11].name, 'Flow 12');
+  assert.equal(s.midLevel, 6);
+  assert.equal(s.layers[s.midLevel - 1].name, 'Flow 1', 'busiest / first tied flow sits in the middle');
+  assert.equal(s.layers[11].name, 'Flow 12', '12th tied flow lands at the top');
+  assert.equal(s.layers[0].name, 'Flow 11', '11th tied flow lands at the bottom');
   const bar = layersBarHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g } }, s);
   assert.match(bar, /3 more layers left out.*Split this group/i);
-  assert.ok(bar.indexOf('>Flow 12<') < bar.indexOf('>Flow 1<'), 'right bar lists layers top to bottom');
+  assert.ok(bar.indexOf('>Flow 12<') < bar.indexOf('>Flow 1<') && bar.indexOf('>Flow 1<') < bar.indexOf('>Flow 11<'), 'right bar lists layers top to bottom in middle-out order');
 });
 
 test('a flow with no lines is an empty layer with its name, and a group with no flows says so in plain words', () => {
@@ -160,7 +296,7 @@ test('a flow with no lines is an empty layer with its name, and a group with no 
   r = addFlow(d, 'No lines yet', g1); d = r.d;
   const s1 = stackOf(d, g1, new Set(['a', 'b']));
   assert.equal(s1.layers.length, 1);
-  assert.deepEqual([s1.layers[0].name, s1.layers[0].lines.length, s1.pins.length], ['No lines yet', 0, 0]);
+  assert.deepEqual([s1.layers[0].name, s1.layers[0].lines.length, s1.risers.length, s1.baseCards.length], ['No lines yet', 0, 0, 2]);
   const html1 = layersHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d' } }, s1, routesOf(d));
   assert.match(html1, /No lines yet/);
   assert.match(html1, /class="pl-plane flow/);
@@ -257,7 +393,7 @@ test('3D base card chips carry name and job for hover, trace hit paths stay clic
   const s = stackOf(d, g1, new Set(d.cards.map((c) => c.id)));
   const L3 = { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g1 };
   const html = layersHtml({ d, layers: L3 }, s, routesOf(d));
-  assert.match(html, /class="pl-chip" data-cid="a" tabindex="0" role="button"[^>]*title="Knowledge Desk — Answer questions\. Double-click to read\."/);
+  assert.match(html, /class="pl-chip on-layer" data-pl="chip" data-cid="a" data-layer="f1" tabindex="0" role="button"[^>]*title="Knowledge Desk — Answer questions\. Double-click to read\."/);
   assert.match(html, /<button type="button" class="pl-lname" data-pl="layer"/);
   assert.match(html, /<path class="hit" d="/);
 
@@ -277,16 +413,27 @@ test('3D base card chips carry name and job for hover, trace hit paths stay clic
   assert.doesNotMatch(infoWin, /data-pl="cut"|data-pl="swap"|data-pl="drop"|data-plf="connect"/);
 });
 
-test('each layer carries the cards its own lines join, so an isolated layer reads as a whole diagram', () => {
+test('isolating a layer keeps its own cards, the cards it reaches on other levels, and its risers visible while everything else fades', () => {
   const { d, g1, f1, f2 } = multiFlowDesign();
-  const stack = stackOf(d, g1, new Set(['a', 'b', 'c', 'd', 'idle']));
-  const html = layersHtml({ d, layers: { ...DEFAULT_LAYERS, only: f2 } }, stack, routesOf(d));
-  const plane = (f) => html.split('<div class="pl-plane flow').find((x) => x.includes(`data-f="${f}" data-lvl`)) || '';
-  const onLayer = (f) => [...plane(f).matchAll(/pl-chip on-layer[^"]*" data-cid="([^"]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(onLayer(f1), ['a', 'b', 'c'], 'First flow joins a, b and c');
-  assert.deepEqual(onLayer(f2), ['a', 'b', 'd'], 'Second flow joins a, b and d');
-  assert.ok(!/on-layer[^"]*" data-cid="idle"/.test(html), 'a card no flow of the group touches stays on the base only');
-  assert.equal((html.match(/pl-chip(?! on-layer)[^"]*" data-cid="idle"/g) || []).length, 1, 'the base still holds every card of the place');
+  const all = ['a', 'b', 'c', 'd', 'idle'];
+  const stack = stackOf(d, g1, new Set(all));
+  /* f1 is level 1 (middle of 2): owns a, b, c. f2 is level 2: owns d and reaches a, b via risers down to level 1. idle stays on base. */
+  const html = layersHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g1, only: f2 } }, stack, routesOf(d));
+  for (const cid of all) {
+    const hits = html.match(new RegExp(`class="pl-chip[^"]*"[^>]*data-cid="${cid}"`, 'g')) || [];
+    assert.equal(hits.length, 1, `card ${cid} appears once`);
+  }
+  const chipCls = (cid) => (html.match(new RegExp(`class="(pl-chip[^"]*)"[^>]*data-cid="${cid}"`)) || [])[1] || '';
+  assert.ok(!chipCls('d').includes('dim') && !chipCls('d').includes('reached'), 'own card d stays visible on the isolated layer');
+  assert.ok(chipCls('a').includes('reached') && !chipCls('a').includes('dim'), 'reached card a on layer 1 stays visible');
+  assert.ok(chipCls('b').includes('reached') && !chipCls('b').includes('dim'), 'reached card b on layer 1 stays visible');
+  assert.ok(chipCls('c').includes('dim'), 'unreached card c on layer 1 fades');
+  assert.ok(chipCls('idle').includes('dim'), 'untouched base card idle fades');
+
+  /* f2 risers stay visible (not dim). */
+  const f2Risers = html.match(new RegExp(`class="pl-riser[^"]*" data-layer="${f2}"`, 'g')) || [];
+  assert.ok(f2Risers.length >= 2);
+  assert.ok(f2Risers.every((x) => !x.includes(' dim')), 'isolated layer risers stay visible');
 });
 
 test('a group whose flow reaches this place through a tunnel still moves the stack to where most of its cards are', () => {

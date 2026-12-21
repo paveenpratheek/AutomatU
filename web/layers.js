@@ -1,11 +1,12 @@
 /*
- * The Build Planner's 3D Layers view (box 45.21, t-47373f3e39, t-5d81ad7411):
- * a design read like a multi-layer circuit, drawn as an exploded CSS 3D stack
- * for viewing only, one group of flows at a time in the place in view.
- * Each flow is a see-through plane above the base plane of cards and regions;
- * a card's pin rises to the highest layer its lines touch; a line shared by
- * several flows of the group ties those layers together with a via at each of
- * its cards; a tunnel opening is a vertical shaft through every layer.
+ * The Build Planner's 3D Layers view (box 45.21, t-47373f3e39, t-5d81ad7411,
+ * t-c1c1bdcfe0): a design read like a multi-layer circuit, drawn as an exploded
+ * CSS 3D stack for viewing only, one group of flows at a time in the place in
+ * view. Layers are ordered deterministically middle-out by distinct card count;
+ * every card stands once on its home layer nearest the middle (or on the base
+ * plane if no layer touches it); traces reaching a card on another level travel
+ * vertically along a coloured, dashed riser with the arrowhead at the card;
+ * tunnel openings rise as vertical shafts through every layer.
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { flowsHtml, flowsOf, groupAt, groupsOf, linesIn } from './flows.js';
@@ -140,10 +141,27 @@ function boundsOf(cards, regions, shafts) {
   return { x: Math.round(l), y: Math.round(t), w: Math.round(r - l), h: Math.round(b - t) };
 }
 
+/* Deterministic middle-out ordering (t-c1c1bdcfe0): busiest layer in the middle,
+   2nd-busiest just above, 3rd just below, 4th above 2nd, and so on outward.
+   Ties break by original group flow order. Returns bottom-to-top (level 1..n). */
+export function middleOut(items) {
+  const ranked = items
+    .map((item, idx) => ({ item, idx, count: item.cardCount ?? (item.touched ? item.touched.size : 0) }))
+    .sort((a, b) => b.count - a.count || a.idx - b.idx);
+  if (!ranked.length) return [];
+  const out = [ranked[0].item];
+  for (let i = 1; i < ranked.length; i++) {
+    if (i % 2 === 1) out.push(ranked[i].item);
+    else out.unshift(ranked[i].item);
+  }
+  return out;
+}
+
 /* Build the 3D stack data for one group of flows in the place in view:
-   layers (first flow lowest, capped at 12), pins per card (reaching the highest
-   layer one of its lines touches), vias per shared line at each of its cards in
-   view, tunnel shafts, and plane bounds. */
+   layers ordered middle-out by distinct cards (capped at 12), one home level
+   per card (nearest middle; ties: more cards; untouched cards stay on base 0),
+   signed vertical risers where a trace meets a card homed on another level,
+   tunnel shafts, and plane bounds (t-c1c1bdcfe0). */
 export function stackOf(d, group = '', cards) {
   const safe = d || { cards: [], lines: [], regions: [], flows: [], groups: [], tunnels: [], kinds: [] };
   const { inPlace, endIds, cards: placeCards, regions: placeRegions, shafts } = scopeOf(safe, cards);
@@ -156,50 +174,60 @@ export function stackOf(d, group = '', cards) {
   const omitted = Math.max(0, matching.length - MAX_LAYERS);
 
   const lineIndex = new Map((safe.lines || []).map((l, i) => [l, i]));
-  const cardLevels = new Map();
-  const lineLevels = new Map();
-  const touch = (cid, lvl) => {
-    if (!inPlace.has(cid)) return;
-    if (!cardLevels.has(cid)) cardLevels.set(cid, new Set());
-    cardLevels.get(cid).add(lvl);
-  };
-
-  const layers = kept.map((f, idx) => {
-    const level = idx + 1;
+  const raw = kept.map((f, flowIndex) => {
     const ordered = linesIn(safe, f.id);
     const lines = [];
+    const touched = new Set();
     ordered.forEach((l, stepIdx) => {
       const leg = legOf(l, inPlace, endIds);
       if (!leg) return;
       const index = lineIndex.get(l);
       lines.push({ line: l, index, step: stepIdx + 1, leg });
-      if (leg === 'both' || leg === 'near') touch(l.a, level);
-      if (l.b && (leg === 'both' || leg === 'far')) touch(l.b, level);
-      if (!lineLevels.has(index)) lineLevels.set(index, { line: l, leg, levels: [] });
-      lineLevels.get(index).levels.push(level);
+      if ((leg === 'both' || leg === 'near') && inPlace.has(l.a)) touched.add(l.a);
+      if (l.b && (leg === 'both' || leg === 'far') && inPlace.has(l.b)) touched.add(l.b);
     });
-    return { id: f.id, name: f.name, level, lines };
+    return { id: f.id, name: f.name, flowIndex, lines, touched, cardCount: touched.size };
   });
 
-  const pins = placeCards
-    .filter((c) => cardLevels.has(c.id))
-    .map((c) => {
-      const levels = [...cardLevels.get(c.id)].sort((a, b) => a - b);
-      return { card: c.id, top: levels[levels.length - 1], levels, x: c.x + W / 2, y: c.y + H / 2 };
-    });
+  const layers = middleOut(raw).map((entry, idx) => ({ ...entry, level: idx + 1, cards: [] }));
+  const midLevel = layers.length ? Math.ceil(layers.length / 2) : 0;
 
-  const vias = [];
-  for (const [index, entry] of lineLevels) {
-    const lvls = entry.levels;
-    if (lvls.length < 2) continue;
-    const l = entry.line, k = kindOf(safe, l);
-    for (let i = 0; i < lvls.length - 1; i++) {
-      const from = lvls[i], to = lvls[i + 1];
-      if (entry.leg === 'both' || entry.leg === 'near') {
-        vias.push({ card: l.a, end: 'a', from, to, line: l, index, kind: k || null });
+  /* One home per card: touching layer nearest midLevel (ties: more distinct cards, then flow order); untouched stay on base (0). */
+  const homeOf = new Map();
+  const baseCards = [];
+  for (const c of placeCards) {
+    const touching = layers.filter((L) => L.touched.has(c.id));
+    if (!touching.length) {
+      homeOf.set(c.id, 0);
+      baseCards.push(c);
+      continue;
+    }
+    touching.sort((a, b) =>
+      Math.abs(a.level - midLevel) - Math.abs(b.level - midLevel) ||
+      b.cardCount - a.cardCount ||
+      a.flowIndex - b.flowIndex,
+    );
+    const home = touching[0];
+    homeOf.set(c.id, home.level);
+    home.cards.push(c);
+  }
+
+  /* Vertical risers: whenever a trace's card end is homed on a different level from this plane. */
+  const risers = [];
+  for (const layer of layers) {
+    for (const { line: l, index, leg } of layer.lines) {
+      const k = kindOf(safe, l) || null;
+      if ((leg === 'both' || leg === 'near') && inPlace.has(l.a)) {
+        const to = homeOf.get(l.a);
+        if (to && to !== layer.level) {
+          risers.push({ layer: layer.id, card: l.a, end: 'a', from: layer.level, to, delta: to - layer.level, line: l, index, kind: k });
+        }
       }
-      if (l.b && (entry.leg === 'both' || entry.leg === 'far')) {
-        vias.push({ card: l.b, end: 'b', from, to, line: l, index, kind: k || null });
+      if (l.b && (leg === 'both' || leg === 'far') && inPlace.has(l.b)) {
+        const to = homeOf.get(l.b);
+        if (to && to !== layer.level) {
+          risers.push({ layer: layer.id, card: l.b, end: 'b', from: layer.level, to, delta: to - layer.level, line: l, index, kind: k });
+        }
       }
     }
   }
@@ -212,11 +240,13 @@ export function stackOf(d, group = '', cards) {
   return {
     group: groupInfo,
     layers,
+    midLevel,
     omitted,
     cards: placeCards,
+    baseCards,
+    homeOf,
     regions: placeRegions,
-    pins,
-    vias,
+    risers,
     shafts: fullShafts,
     bounds,
   };
@@ -261,27 +291,27 @@ export function layersBtnHtml(on = false) {
     `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${STACK_ICON}</svg>Layers</button>`;
 }
 
-/* Where a shared-line via meets its card: the trace's exact endpoint on that card,
-   falling back near the card's middle if no route is given. */
-function viaPoint(d, v, way, cardMap) {
-  const c = cardMap.get(v.card);
+/* Where a vertical riser meets its card: the trace's exact endpoint on that card's
+   edge, falling back near the card's middle if no route is given. */
+function endPoint(d, r, way, cardMap) {
+  const c = cardMap.get(r.card);
   if (!c) return [0, 0];
   if (way) {
-    const a = cardMap.get(v.line.a) || d.cards.find((x) => x.id === v.line.a);
-    const b = v.line.b ? (cardMap.get(v.line.b) || d.cards.find((x) => x.id === v.line.b)) : null;
-    if (v.end === 'a' && way.points && way.points.length >= 2) {
-      const pts = toEdges(way.points, a, v.line.t ? null : b, W, heightOf);
+    const a = cardMap.get(r.line.a) || d.cards.find((x) => x.id === r.line.a);
+    const b = r.line.b ? (cardMap.get(r.line.b) || d.cards.find((x) => x.id === r.line.b)) : null;
+    if (r.end === 'a' && way.points && way.points.length >= 2) {
+      const pts = toEdges(way.points, a, r.line.t ? null : b, W, heightOf);
       return pts[0];
     }
-    if (v.end === 'b') {
-      const src = v.line.t ? way.far && way.far.points : way.points;
+    if (r.end === 'b') {
+      const src = r.line.t ? way.far && way.far.points : way.points;
       if (src && src.length >= 2) {
-        const pts = toEdges(src, v.line.t ? null : a, b, W, heightOf);
+        const pts = toEdges(src, r.line.t ? null : a, b, W, heightOf);
         return pts[pts.length - 1];
       }
     }
   }
-  return [c.x + W / 2 + 10, c.y + H / 2];
+  return [c.x + W / 2, c.y + H / 2];
 }
 
 /* Step badge SVG for one line on a layer, on whichever leg(s) are drawn here. */
@@ -306,9 +336,10 @@ function stepBadgeHtml(d, l, way, leg, stepNo, k) {
   }).join('');
 }
 
-/* The 3D stack HTML and SVG: base plane of regions and flat white card chips,
-   vertical card pins, vertical shared-line vias, tunnel shafts, and one see-through
-   flow plane per flow with its flat-view traces and step numbers. */
+/* The 3D stack HTML and SVG (t-c1c1bdcfe0): base plane of regions and untouched
+   cards, one clear flow plane per flow holding its own homed cards and flat
+   traces, vertical coloured/dashed risers connecting traces to cards homed on
+   other levels (with arrowheads at the card), and tunnel shafts. */
 export function layersHtml(P, stack, ways = []) {
   const d = P.d || { cards: [], lines: [] };
   const L = clampLayers(P.layers || DEFAULT_LAYERS);
@@ -320,47 +351,87 @@ export function layersHtml(P, stack, ways = []) {
   const strokeS = Math.max(1, 0.85 / Math.max(0.15, view.z));
   const cardMap = new Map(stack.cards.map((c) => [c.id, c]));
 
-  /* Cards touched by the isolated layer (when one is isolated), so others softly dim. */
-  const onlyLayer = only ? stack.layers.find((x) => x.id === only) : null;
-  const activeCards = onlyLayer
-    ? new Set(onlyLayer.lines.flatMap(({ line: l, leg }) => [
-        ...(leg === 'both' || leg === 'near' ? [l.a] : []),
-        ...(l.b && (leg === 'both' || leg === 'far') ? [l.b] : []),
-      ]))
-    : null;
+  /* Active focus layer (isolated takes precedence over hover): its own cards,
+     the cards it reaches on other levels, and its risers stay visible while
+     everything else fades. */
+  const focusId = only || hover || '';
+  const focusLayer = focusId ? stack.layers.find((x) => x.id === focusId) : null;
+  const activeCards = focusLayer ? focusLayer.touched : null;
 
-  /* 1. Base plane: regions as soft outlines, cards as flat white chips, base tunnel pads. */
+  /* 1. Base plane: regions as soft outlines, plus only cards touched by no layer. */
   const regions = stack.regions.slice().sort((a, b) => b.w * b.h - a.w * a.h).map((r) =>
     `<div class="pl-r3" style="left:${r.x - ox}px;top:${r.y - oy}px;width:${r.w}px;height:${r.h}px"><span>${esc(r.name)}</span></div>`).join('');
 
-  const chipHtml = (c, dim, on) => {
+  const chipHtml = (c, ownerLayerId) => {
     const sh = shapeOf(c);
+    const dim = !!activeCards && !activeCards.has(c.id);
+    const reached = !!activeCards && activeCards.has(c.id) && ownerLayerId !== focusId;
     const tip = `${c.method}${c.job ? ` — ${c.job}` : ''}. Double-click to read.`;
-    return `<div class="pl-chip${on ? ' on-layer' : ''}${sh ? ` s-${sh}` : ''}${dim ? ' dim' : ''}" data-cid="${esc(c.id)}" tabindex="${on ? -1 : 0}" role="button" ` +
+    return `<div class="pl-chip${ownerLayerId ? ' on-layer' : ''}${sh ? ` s-${sh}` : ''}${dim ? ' dim' : ''}${reached ? ' reached' : ''}" ` +
+      `data-pl="chip" data-cid="${esc(c.id)}" data-layer="${esc(ownerLayerId)}" tabindex="0" role="button" ` +
       `style="left:${c.x - ox}px;top:${c.y - oy}px;width:${W}px;height:${H}px" title="${esc(tip)}">` +
       `<b>${esc(c.method)}</b>${c.job ? `<span>${esc(c.job)}</span>` : ''}</div>`;
   };
-  const chips = stack.cards.map((c) => chipHtml(c, activeCards && !activeCards.has(c.id), false)).join('');
+  const baseChips = (stack.baseCards || []).map((c) => chipHtml(c, '')).join('');
 
-  /* 2. Pins: thin near-black vertical rods rising from each touched card's middle. */
-  const pins = stack.pins.map((p) => {
-    const dim = activeCards && !activeCards.has(p.card);
-    const top = onlyLayer && activeCards.has(p.card) ? onlyLayer.level : p.top;
-    const c = cardMap.get(p.card);
-    const tip = c ? `${c.method}: layers ${p.levels.join(', ')}` : '';
-    return `<div class="pl-pin${dim ? ' dim' : ''}" data-cid="${esc(p.card)}" style="left:${p.x - ox}px;top:${p.y - oy}px;--top:${top}" title="${esc(tip)}"></div>`;
+  /* 2. Flow planes: clear layers ordered middle-out, each holding its flat traces
+     and only the cards homed on it. Traces ending at a card homed elsewhere drop
+     their flat arrowhead so the arrowhead sits on the vertical riser at the card. */
+  const planes = stack.layers.map((layer) => {
+    const isOnly = only === layer.id;
+    const isDim = (only && !isOnly) || (!only && hover && hover !== layer.id);
+    const isHover = !only && hover === layer.id;
+    const traces = layer.lines.map(({ line: l, index, step, leg }) => {
+      const way = ways[index];
+      if (!way) return '';
+      const k = kindOf(d, l);
+      const arr = k ? `pl3-arr-${k.color}` : 'pl3-arr';
+      const styleAttr = k ? ` style="${styleOf(k)}"` : '';
+      const bRemote = !!(l.b && (leg === 'both' || leg === 'far') && stack.homeOf && stack.homeOf.get(l.b) && stack.homeOf.get(l.b) !== layer.level);
+      let paths;
+      if (l.t && leg === 'both') {
+        const nearP = linePath(d, l, way, 'near');
+        const farP = linePath(d, l, way, 'far');
+        paths = `<path d="${nearP}" marker-end="url(#${arr})"/><path class="hit" d="${nearP}"/>` +
+          `<path d="${farP}"${bRemote ? '' : ` marker-end="url(#${arr})"`}/><path class="hit" d="${farP}"/>`;
+      } else {
+        const p = linePath(d, l, way, leg);
+        paths = `<path d="${p}"${bRemote ? '' : ` marker-end="url(#${arr})"`}/><path class="hit" d="${p}"/>`;
+      }
+      return `<g class="pl-line${k ? ' kind' : ''}"${styleAttr}>${paths}</g>` +
+        stepBadgeHtml(d, l, way, leg, step, k);
+    }).join('');
+    const emptyTag = !layer.lines.length ? '<span class="pl-lempty">No lines yet</span>' : '';
+    const layerChips = (layer.cards || []).map((c) => chipHtml(c, layer.id)).join('');
+    const tip = `${layer.name} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate this layer'}`;
+    return `<div class="pl-plane flow${isOnly ? ' on' : ''}${isDim ? ' dim' : ''}${isHover ? ' hover' : ''}" ` +
+      `data-pl="layer" data-f="${esc(layer.id)}" data-lvl="${layer.level}" style="--lvl:${layer.level}">` +
+      `<button type="button" class="pl-lname" data-pl="layer" data-f="${esc(layer.id)}" aria-pressed="${isOnly}" title="${esc(tip)}">` +
+      `<i>${layer.level}</i>${esc(layer.name)}</button>${emptyTag}` +
+      `<svg class="pl-trace" width="${bw}" height="${bh}" viewBox="${ox} ${oy} ${bw} ${bh}">${traces}</svg>${layerChips}` +
+      '</div>';
   }).join('');
 
-  /* 3. Vias: short vertical ties joining layers that share a line, at each of its cards. */
-  const vias = stack.vias.map((v) => {
-    const [vx, vy] = viaPoint(d, v, ways[v.index], cardMap);
-    const span = v.to - v.from;
-    const dim = !!onlyLayer;   // vias bridge two layers, so they step back when a single layer is isolated
-    const st = v.kind ? styleOf(v.kind) + ';' : '';
-    const c = cardMap.get(v.card);
-    return `<div class="pl-via${dim ? ' dim' : ''}" data-cid="${esc(v.card)}" data-from="${v.from}" data-to="${v.to}" ` +
-      `style="${st}left:${Math.round(vx - ox)}px;top:${Math.round(vy - oy)}px;--from:${v.from};--span:${span}" ` +
-      `title="${esc(`${c ? c.method : v.card}: via joining layer ${v.from} and layer ${v.to}`)}"></div>`;
+  /* 3. Vertical risers: travel in the line's kind colour and dash between this
+     plane and a card homed on another level, with the arrowhead at the card. */
+  const risers = (stack.risers || []).map((r) => {
+    const [rx, ry] = endPoint(d, r, ways[r.index], cardMap);
+    const low = Math.min(r.from, r.to), span = Math.abs(r.delta);
+    const dir = r.delta > 0 ? 'up' : 'down';
+    const y1 = dir === 'up' ? '0%' : '100%', y2 = dir === 'up' ? '100%' : '0%';
+    const dim = !!focusId && r.layer !== focusId;
+    const st = r.kind ? styleOf(r.kind) + ';' : '';
+    const arr = r.kind ? `pl3-arr-${r.kind.color}` : 'pl3-arr';
+    const c = cardMap.get(r.card);
+    const tip = `${c ? c.method : r.card}: layer ${r.from} ${dir} to layer ${r.to}`;
+    return `<div class="pl-riser ${dir}${r.kind ? ' kind' : ''}${r.end === 'b' ? ' to-card' : ' from-card'}${dim ? ' dim' : ''}" ` +
+      `data-layer="${esc(r.layer)}" data-cid="${esc(r.card)}" data-end="${r.end}" data-from="${r.from}" data-to="${r.to}" data-delta="${r.delta}" ` +
+      `style="${st}left:${Math.round(rx - ox)}px;top:${Math.round(ry - oy)}px;--low:${low};--span:${span}" title="${esc(tip)}">` +
+      `<svg width="100%" height="100%" aria-hidden="true">` +
+      `<line x1="50%" y1="${y1}" x2="50%" y2="${y2}"${r.end === 'b' ? ` marker-end="url(#${arr})"` : ''}/>` +
+      `<circle cx="50%" cy="${y1}" r="4"/>` +
+      (r.end === 'a' ? `<circle cx="50%" cy="${y2}" r="4"/>` : '') +
+      '</svg></div>';
   }).join('');
 
   /* 4. Tunnel shafts: translucent vertical openings piercing every layer; double-click or Enter crosses. */
@@ -379,41 +450,12 @@ export function layersHtml(P, stack, ways = []) {
       '</div>';
   }).join('');
 
-  /* 5. Flow planes: one see-through layer per flow, first flow lowest.
-     Plane interiors let pointer events pass through to base cards; the plane's
-     title tab and traces keep hovering and clicking a layer working (t-669ac96a9f). */
-  const planes = stack.layers.map((layer) => {
-    const isOnly = only === layer.id;
-    const isDim = (only && !isOnly) || (!only && hover && hover !== layer.id);
-    const isHover = !only && hover === layer.id;
-    const traces = layer.lines.map(({ line: l, index, step, leg }) => {
-      const way = ways[index];
-      if (!way) return '';
-      const k = kindOf(d, l);
-      const p = linePath(d, l, way, leg);
-      const arr = k ? `pl3-arr-${k.color}` : 'pl3-arr';
-      return `<g class="pl-line${k ? ' kind' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#${arr})"/><path class="hit" d="${p}"/></g>` +
-        stepBadgeHtml(d, l, way, leg, step, k);
-    }).join('');
-    const emptyTag = !layer.lines.length ? '<span class="pl-lempty">No lines yet</span>' : '';
-    /* The cards this layer's own lines join stand on it too, so a layer reads as a whole diagram (t-c5032f83a4). */
-    const own = [...new Set(layer.lines.flatMap(({ line: l, leg }) => [
-      ...(leg === 'both' || leg === 'near' ? [l.a] : []),
-      ...(l.b && (leg === 'both' || leg === 'far') ? [l.b] : []),
-    ]))].map((id) => cardMap.get(id)).filter(Boolean);
-    const layerChips = own.map((c) => chipHtml(c, false, true)).join('');
-    const tip = `${layer.name} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate this layer'}`;
-    return `<div class="pl-plane flow${isOnly ? ' on' : ''}${isDim ? ' dim' : ''}${isHover ? ' hover' : ''}" ` +
-      `data-pl="layer" data-f="${esc(layer.id)}" data-lvl="${layer.level}" style="--lvl:${layer.level}">` +
-      `<button type="button" class="pl-lname" data-pl="layer" data-f="${esc(layer.id)}" aria-pressed="${isOnly}" title="${esc(tip)}">` +
-      `<i>${layer.level}</i>${esc(layer.name)}</button>${emptyTag}` +
-      `<svg class="pl-trace" width="${bw}" height="${bh}" viewBox="${ox} ${oy} ${bw} ${bh}">${traces}</svg>${layerChips}` +
-      '</div>';
-  }).join('');
-
   const emptyStack = !stack.layers.length
     ? `<p class="pl-stack-empty">${esc(stack.group.name)} has no layers yet. Click + New layer at the right, or switch to 2D.</p>`
     : '';
+
+  const baseCount = (stack.baseCards || []).length;
+  const baseTag = baseCount ? `Base · ${baseCount} card${baseCount === 1 ? '' : 's'}` : 'Base';
 
   const stackStyle = `width:${bw}px;height:${bh}px;margin-left:${-bw / 2}px;margin-top:${-bh / 2}px;` +
     `--rx:${L.rx}deg;--rz:${L.rz}deg;--spread:${Math.round(L.spread * zScale)}px;--z:${view.z};--s:${strokeS};` +
@@ -422,8 +464,8 @@ export function layersHtml(P, stack, ways = []) {
   return `<div class="pl-stage3d" tabindex="0" aria-label="3D Layers view of ${esc(stack.group.name)}">` +
     `<svg class="pl-defs" width="0" height="0" aria-hidden="true"><defs>${arrowsHtml('pl3-arr')}</defs></svg>` +
     `<div class="pl-stack${only ? ' isolated' : ''}${hover && !only ? ' hovering' : ''}" style="${stackStyle}">` +
-    `<div class="pl-plane base"><span class="pl-lname base-tag">Base · ${stack.cards.length} card${stack.cards.length === 1 ? '' : 's'}</span>${regions}${chips}</div>` +
-    pins + vias + planes + shafts +
+    `<div class="pl-plane base"><span class="pl-lname base-tag">${baseTag}</span>${regions}${baseChips}</div>` +
+    planes + risers + shafts +
     `</div>${emptyStack}</div>`;
 }
 

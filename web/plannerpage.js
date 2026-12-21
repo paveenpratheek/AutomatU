@@ -145,6 +145,7 @@ export const planner = {
     if (d.pl === 'layers') return toggleLayers();
     if (d.pl === 'lmode') return setLayerMode(d.mode);
     if (d.pl === 'layer') return pickLayer(d.f);
+    if (d.pl === 'chip') return;   // double-click or Enter opens the card read-only without toggling layer isolation
     if (d.pl === 'lgroup') return switchLayerGroup(d.g);
     if (d.pl === 'shaft') return;   // double-click or Enter crosses the tunnel shaft
     if (d.pl === 'region') return pickRegion(d.id);
@@ -840,10 +841,20 @@ function hoverLayer(fid) {
   P.layers.hover = fid;
   const stack = $('.pl-stack');
   if (stack) stack.classList.toggle('hovering', !!fid);
+  const hovered = fid && P.layers.stack ? P.layers.stack.layers.find((x) => x.id === fid) : null;
+  const active = hovered ? hovered.touched : null;
   for (const el of document.querySelectorAll('.pl-plane.flow')) {
     const on = !!fid && el.dataset.f === fid;
     el.classList.toggle('hover', on);
     el.classList.toggle('dim', !!fid && !on);
+  }
+  for (const el of document.querySelectorAll('.pl-chip')) {
+    const hit = !active || active.has(el.dataset.cid);
+    el.classList.toggle('dim', !!active && !hit);
+    el.classList.toggle('reached', !!active && hit && el.dataset.layer !== fid);
+  }
+  for (const el of document.querySelectorAll('.pl-riser')) {
+    el.classList.toggle('dim', !!fid && el.dataset.layer !== fid);
   }
   for (const el of document.querySelectorAll('.pl-lrow')) el.classList.toggle('hover', !!fid && el.dataset.f === fid);
 }

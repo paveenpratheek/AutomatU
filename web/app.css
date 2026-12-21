@@ -1303,13 +1303,16 @@ li > .pl-kform { border-bottom: 1px solid var(--line); }
 .pl-stack { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; transform-origin: 50% 50%; }
 .pl-stack.smooth { transition: transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1); }
 
-/* Base and flow planes */
+/* Base and flow planes — dim border, fill, label and traces directly (not parent opacity) so cards reached on other levels stay 100% opaque and clickable (t-c1c1bdcfe0) */
 .pl-plane { position: absolute; inset: 0; box-sizing: border-box; border: calc(1.2px / var(--z, 1)) solid #DCDCD8; border-radius: 14px; background: rgba(255, 255, 255, 0.06); transform-style: preserve-3d; }
 .pl-plane.base { background: rgba(250, 250, 250, 0.96); border-color: #D2D2CE; box-shadow: 0 18px 40px rgba(31, 30, 29, 0.08); pointer-events: none; transform: translateZ(0); }
-.pl-plane.flow { pointer-events: none; transform: translateZ(calc(var(--lvl) * var(--spread, 90px) + var(--lift, 0px))); transition: transform 160ms ease, opacity 160ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease; }
-.pl-plane.flow.hover { --lift: 22px; border-color: #A8A7A2; background: rgba(255, 255, 255, 0.22); }
-.pl-plane.flow.dim { opacity: 0.14; }
-.pl-stack.isolated .pl-plane.flow.dim { opacity: 0.05; }
+.pl-plane.flow { pointer-events: none; transform: translateZ(calc(var(--lvl) * var(--spread, 90px))); transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease; }
+.pl-plane.flow > :is(.pl-lname, .pl-lempty, .pl-trace) { transition: opacity 160ms ease; }
+.pl-plane.flow.hover { border-color: #8A8983; background: rgba(255, 255, 255, 0.26); box-shadow: 0 0 0 calc(2px / var(--z, 1)) rgba(31, 30, 29, 0.08); }
+.pl-plane.flow.dim { border-color: rgba(220, 220, 216, 0.28); background: rgba(255, 255, 255, 0.01); }
+.pl-plane.flow.dim > :is(.pl-lname, .pl-lempty, .pl-trace) { opacity: 0.16; }
+.pl-stack.isolated .pl-plane.flow.dim { border-color: rgba(220, 220, 216, 0.12); background: transparent; }
+.pl-stack.isolated .pl-plane.flow.dim > :is(.pl-lname, .pl-lempty, .pl-trace) { opacity: 0.05; }
 .pl-stack.isolated .pl-plane.flow.dim :is(.pl-lname, .pl-trace path.hit) { pointer-events: none; }
 .pl-plane.flow.on { border: calc(2.5px / var(--z, 1)) solid var(--hot); background: rgba(255, 255, 255, 0.50); box-shadow: 0 0 0 calc(4px / var(--z, 1)) var(--hot-soft); }
 
@@ -1334,9 +1337,9 @@ button.pl-lname:focus-visible { outline: 2px solid var(--ink); outline-offset: 2
 .pl-chip.s-store { border-radius: 5px; border-color: #9A9891; padding-top: 13px; background: linear-gradient(#9A9891, #9A9891) 0 7px / 100% 1.5px no-repeat #FFFFFF; }
 .pl-chip.s-person { border-radius: 46px; border-color: #9A9891; padding: 6px 22px; }
 .pl-chip.s-files { border-color: #9A9891; }
-.pl-chip.dim { opacity: 0.28; }
-/* A layer's own cards stand on it; on a faded layer they fade with it and take no clicks. */
-.pl-stack.isolated .pl-plane.flow.dim .pl-chip, .pl-stack.hovering .pl-plane.flow.dim .pl-chip { pointer-events: none; }
+.pl-chip.dim { opacity: 0.22; pointer-events: none; }
+.pl-stack.isolated .pl-chip.dim { opacity: 0.08; pointer-events: none; }
+.pl-chip.reached { opacity: 1; border-color: #7D7C77; pointer-events: auto; }
 
 /* Layer SVG traces and step numbers */
 .pl-trace { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -1349,15 +1352,14 @@ button.pl-lname:focus-visible { outline: 2px solid var(--ink); outline-offset: 2
 .pl-trace .step circle { fill: var(--c, var(--ink-3)); stroke: #FFFFFF; stroke-width: 2; }
 .pl-trace .step text { fill: #FFFFFF; font-family: var(--mono); font-size: 11px; font-weight: 600; }
 
-/* Vertical card pins and shared-line vias (counter-rotated around Z so they stay crisp at any turn angle) */
-.pl-pin { position: absolute; width: max(2px, 1.8px / var(--z, 1)); height: calc(var(--top) * var(--spread, 90px)); background: rgba(31, 30, 29, 0.58); transform-origin: 50% 0; transform: translateX(-50%) rotateZ(calc(-1 * var(--rz, -38deg))) rotateX(90deg); pointer-events: none; transition: opacity 160ms ease; }
-.pl-pin::before { content: ""; position: absolute; left: 50%; top: -3px; width: max(6px, 4.5px / var(--z, 1)); height: max(6px, 4.5px / var(--z, 1)); border-radius: 50%; background: var(--ink); transform: translateX(-50%); }
-.pl-pin.dim { opacity: 0.1; }
-.pl-via { position: absolute; width: max(3px, 2.4px / var(--z, 1)); height: calc(var(--span) * var(--spread, 90px)); background: var(--c, #9A9993); transform-origin: 50% 0; transform: translate3d(-50%, 0, calc(var(--from) * var(--spread, 90px))) rotateZ(calc(-1 * var(--rz, -38deg))) rotateX(90deg); pointer-events: none; transition: opacity 160ms ease; }
-.pl-via::before, .pl-via::after { content: ""; position: absolute; left: 50%; width: max(7px, 5px / var(--z, 1)); height: max(7px, 5px / var(--z, 1)); border-radius: 50%; background: #FFFFFF; border: max(2px, 1.5px / var(--z, 1)) solid var(--c, #9A9993); transform: translateX(-50%); box-sizing: border-box; }
-.pl-via::before { top: -3.5px; }
-.pl-via::after { bottom: -3.5px; }
-.pl-via.dim { opacity: 0.08; }
+/* Vertical risers travelling between a trace's plane and a card homed on another level (t-c1c1bdcfe0) */
+.pl-riser { position: absolute; width: calc(22px * var(--s, 1)); height: calc(var(--span) * var(--spread, 90px)); transform-origin: 50% 0; transform: translate3d(-50%, 0, calc(var(--low) * var(--spread, 90px))) rotateZ(calc(-1 * var(--rz, -38deg))) rotateX(90deg); pointer-events: none; transition: opacity 160ms ease; }
+.pl-riser svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pl-riser line { fill: none; stroke: var(--c, #9A9993); stroke-width: max(2px, 1.6px / var(--z, 1)); stroke-dasharray: var(--d, none); }
+.pl-riser.kind line { stroke-width: max(2.4px, 2px / var(--z, 1)); }
+.pl-riser circle { fill: var(--c, #9A9993); r: max(3px, 2.3px / var(--z, 1)); }
+.pl-riser.dim { opacity: 0.14; }
+.pl-stack.isolated .pl-riser.dim { opacity: 0.05; }
 
 /* Vertical tunnel shafts piercing all layers */
 .pl-shaft { position: absolute; transform-style: preserve-3d; pointer-events: none; }
@@ -1394,6 +1396,5 @@ button.pl-lname:focus-visible { outline: 2px solid var(--ink); outline-offset: 2
 .pl-legend .pl-lhead ~ h2, .pl-legend .pl-lcap ~ h2 { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) {
-  .pl-stack.smooth, .pl-plane.flow, .pl-chip, .pl-pin, .pl-via { transition: none; }
-  .pl-plane.flow.hover { --lift: 0px; }
+  .pl-stack.smooth, .pl-plane.flow, .pl-plane.flow > :is(.pl-lname, .pl-lempty, .pl-trace), .pl-chip, .pl-riser { transition: none; }
 }
