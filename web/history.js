@@ -8,7 +8,7 @@
  */
 const MOST = 100, SAME = 1500;   // how many steps are kept, and how soon after the last letter typing is still one step
 
-const textOf = (d) => JSON.stringify({ name: d.name, cards: d.cards, lines: d.lines, regions: d.regions || [], kinds: d.kinds || [], flows: d.flows || [], tunnels: d.tunnels || [] });
+const textOf = (d) => JSON.stringify({ name: d.name, cards: d.cards, lines: d.lines, regions: d.regions || [], kinds: d.kinds || [], flows: d.flows || [], groups: d.groups || [], tunnels: d.tunnels || [] });
 export const history = (d) => ({ past: [], next: [], now: textOf(d), tag: '', at: 0 });
 
 /* A change was made. With a tag, such as the field typed in, it joins the step before it when that had the same one just now. */

@@ -38,11 +38,11 @@ import re
 import psycopg
 from psycopg.types.json import Jsonb
 
-from .models import DesignAnswer, DesignCard, DesignFlow, DesignLine, LibraryCard, LineKind, PlacedCard, PlanFlow, PlanLine, PlanRegion, PlanTunnel, Protocol
+from .models import DesignAnswer, DesignCard, DesignFlow, DesignLine, LibraryCard, LineKind, PlacedCard, PlanFlow, PlanGroup, PlanLine, PlanRegion, PlanTunnel, Protocol
 from .security_wall import REAL_PASS_RX
 from .store import db
 
-MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS, MAX_KINDS, MAX_FLOWS, MAX_TUNNELS = 200, 600, 120, 8, 200, 60, 24, 24, 24
+MAX_CARDS, MAX_LINES, MAX_NAME, MAX_PROTOCOLS, MAX_TOOLS, MAX_REGIONS, MAX_KINDS, MAX_FLOWS, MAX_TUNNELS, MAX_GROUPS = 200, 600, 120, 8, 200, 60, 24, 24, 24, 24
 FACE = (224, 92)   # a card's face on the page, as web/regions.js has it
 _FIELDS = "id, project, job, method, tools, works_on, takes, gives, finds, boxes, protocols"
 ROLES = {"MCP": {"client": "it only calls", "server": "it only answers",
@@ -161,11 +161,11 @@ def designs() -> list[dict]:
 
 
 def design(design_id: int) -> dict:
-    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions, kinds, flows, tunnels FROM plan_design WHERE id = %s AND removed_at IS NULL",
+    r = db().execute("SELECT id, name, cards, lines, rev, saved_at, regions, kinds, flows, tunnels, groups FROM plan_design WHERE id = %s AND removed_at IS NULL",
                      (design_id,)).fetchone()
     if r is None:
         raise ValueError("no such design: it was removed, or never made")
-    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6], "kinds": r[7], "flows": r[8], "tunnels": r[9]}
+    return {"id": r[0], "name": r[1], "cards": r[2], "lines": r[3], "rev": r[4], "saved_at": r[5].isoformat(), "regions": r[6], "kinds": r[7], "flows": r[8], "tunnels": r[9], "groups": r[10]}
 
 
 def _design_name(name: str) -> str:
@@ -191,7 +191,7 @@ def copy(design_id: int, name: str) -> dict:
     cite and who cited each (t-e60be6a841). The two have nothing in common after."""
     name = _design_name(name)
     try:
-        row = db().execute("INSERT INTO plan_design (name, cards, lines, regions, kinds, flows, tunnels, once) SELECT %s, cards, lines, regions, kinds, flows, tunnels, once "
+        row = db().execute("INSERT INTO plan_design (name, cards, lines, regions, kinds, flows, tunnels, groups, once) SELECT %s, cards, lines, regions, kinds, flows, tunnels, groups, once "
                            "FROM plan_design WHERE id = %s AND removed_at IS NULL RETURNING id", (name, design_id)).fetchone()
     except psycopg.errors.UniqueViolation:
         raise ValueError(f"there is a design called {name!r} already") from None
@@ -219,13 +219,25 @@ def _kinds(given: list[LineKind]) -> list[dict]:
     return out
 
 
-def _flows(given: list[PlanFlow]) -> list[dict]:
-    """A design's flows as they are stored."""
+def _flows(given: list[PlanFlow], groups: set[str] = frozenset()) -> list[dict]:
+    """A design's flows as they are stored, each with the group it is in, if any (t-97e9ccf5c9)."""
     if len(given) > MAX_FLOWS:
         raise ValueError(f"a design holds at most {MAX_FLOWS} flows")
-    out = [{"id": _short(f.id, "a flow's id"), "name": _short(f.name, "a flow's name") or "Flow"} for f in given]
+    out = [{"id": _short(f.id, "a flow's id"), "name": _short(f.name, "a flow's name") or "Flow", **({"g": f.g} if f.g else {})} for f in given]
     if "" in {f["id"] for f in out} or len({f["id"] for f in out}) != len(out):
         raise ValueError("each flow needs an id of its own")
+    if any(f.get("g", "") not in groups | {""} for f in out):
+        raise ValueError("a flow is in a group the design does not have")
+    return out
+
+
+def _groups(given: list[PlanGroup]) -> list[dict]:
+    """The groups a design's flows are kept in (t-244b4087f4)."""
+    if len(given) > MAX_GROUPS:
+        raise ValueError(f"a design holds at most {MAX_GROUPS} groups of flows")
+    out = [{"id": _short(g.id, "a group's id"), "name": _short(g.name, "a group's name") or "Group"} for g in given]
+    if "" in {g["id"] for g in out} or len({g["id"] for g in out}) != len(out):
+        raise ValueError("each group needs an id of its own")
     return out
 
 
@@ -248,7 +260,7 @@ def region_of(card: dict, regions: list[dict]) -> str:
 
 def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: list[PlanLine], regions: list[PlanRegion] | None = None,
          kinds: list[LineKind] | None = None, flows: list[PlanFlow] | None = None, back: list[str] | None = None,
-         tunnels: list[PlanTunnel] | None = None) -> dict:
+         tunnels: list[PlanTunnel] | None = None, groups: list[PlanGroup] | None = None) -> dict:
     """The design as it stands on the page. The library is only read."""
     if len(placed) > MAX_CARDS or len(lines) > MAX_LINES:
         raise ValueError(f"a design holds at most {MAX_CARDS} cards and {MAX_LINES} lines")
@@ -258,7 +270,7 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         raise ValueError("two cards in the design have the same id")
     conn = db()
     with conn.transaction():
-        row = conn.execute("SELECT rev, cards, lines, kinds, flows, once, tunnels FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
+        row = conn.execute("SELECT rev, cards, lines, kinds, flows, once, tunnels, groups FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
         if row is None:
             raise ValueError("no such design: it was removed, or never made")
         if row[0] != rev:
@@ -271,7 +283,9 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
         made = row[3] if kinds is None else _kinds(kinds)
         known = {k["id"] for k in made}
-        layers = row[4] if flows is None else _flows(flows)
+        sets = row[7] if groups is None else _groups(groups)
+        held = {g["id"] for g in sets}
+        layers = [f if f.get("g", "") in held else {k: v for k, v in f.items() if k != "g"} for f in row[4]] if flows is None else _flows(flows, held)
         named = {f["id"] for f in layers}
         dug = row[6] if tunnels is None else _tunnels(tunnels)
         ways = {t["id"] for t in dug}
@@ -299,8 +313,8 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                 wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {}), **({"k": kind} if kind else {}), **({"f": steps} if steps else {}),
                               **({"t": ln.t, "e": ln.e} if ln.t else {}), **({"n": ln.n or 1} if ln.t and not ln.b else {})})
         try:
-            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, flows = %s, once = %s, tunnels = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
-                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), Jsonb(layers), Jsonb(once), Jsonb(dug), design_id))
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, flows = %s, once = %s, tunnels = %s, groups = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), Jsonb(layers), Jsonb(once), Jsonb(dug), Jsonb(sets), design_id))
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"there is a design called {name!r} already") from None
     return design(design_id)
@@ -423,7 +437,8 @@ def for_agent(name: str = "") -> DesignAnswer:
         lines.append(DesignLine(source=say[ln["a"]], target=say[ln["b"]], **by, matches=ok,
                                 why="" if ok else "one of them does not say" if ok is None else
                                 f"gives {', '.join(a.gives)}; takes {', '.join(b.takes)}"))
-    flows = [DesignFlow(name=f["name"], steps=[_step(lines[x]) for _, x in sorted(((ln["f"][f["id"]], i) for i, ln in enumerate(d["lines"]) if f["id"] in ln.get("f", {})))])
+    sets = {g["id"]: g["name"] for g in d.get("groups", [])}
+    flows = [DesignFlow(name=f["name"], group=sets.get(f.get("g", ""), ""), steps=[_step(lines[x]) for _, x in sorted(((ln["f"][f["id"]], i) for i, ln in enumerate(d["lines"]) if f["id"] in ln.get("f", {})))])
              for f in d["flows"]]
     through = {t: [x for x in d["lines"] if x.get("t") == t] for t in dug}
     return DesignAnswer(

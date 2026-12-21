@@ -7,7 +7,7 @@
 import { H, LEAST_ZOOM, W, addProtocol, cardsHtml, copyName, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
   requestText, roomFor, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
-import { addFlow, dropFlow, flowsHtml, flowsOf, flowsShown, linesIn, raise, setFlow, shownBy, step } from './flows.js';
+import { addFlow, addGroup, dropFlow, dropGroup, flowsHtml, flowsOf, flowsShown, groupAt, groupsOf, isOpen, linesIn, putIn, raise, setFlow, setGroup, shownBy, step } from './flows.js';
 import { go, history, keyOf, recite, remember } from './history.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
@@ -26,7 +26,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set() };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), here: '*', locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set() };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
@@ -112,6 +112,8 @@ export const planner = {
     if (d.pl.startsWith('kind') || d.pl === 'unkind') return editKind(d);
     if (d.pl === 'flow') { P.flow = d.f; P.flowEdit = null; return draw(); }
     if (d.pl.startsWith('flow') || d.pl === 'unflow') return editFlow(d);
+    if (d.pl === 'fgroup') { const g = groupsOf(P.d).find((x) => x.id === d.g); P.gopen.set(d.g, !isOpen(P, g)); return drawLegend(); }
+    if (d.pl.startsWith('group') || d.pl === 'ungroup') return editGroup(d);
     if (d.pl === 'paint' && was) return change(paint(P.d, was.a, was.b, was.p, was.q, d.k, was.u));
     const itself = was && ((l) => same(l, was.a, was.b, was.p, was.q, was.u));
     if (d.pl === 'through' && was) return change(sendThrough(P.d, itself, d.id));
@@ -163,7 +165,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit || P.flowEdit) { P.kindEdit = P.flowEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.dig) { P.dig = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region || P.tunnel) { P.sel = P.region = P.tunnel = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit || P.flowEdit || P.groupEdit) { P.kindEdit = P.flowEdit = P.groupEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.dig) { P.dig = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region || P.tunnel) { P.sel = P.region = P.tunnel = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
     return true;
   },
 };
@@ -171,7 +173,7 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, tunnel: null, dig: null, place: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set() });
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), tunnel: null, dig: null, place: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set() });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -289,7 +291,8 @@ function editKind(d) {
 function editFlow(d) {
   const E = P.flowEdit, field = () => { const i = $('[data-plflow]'); i.focus({ preventScroll: true }); i.scrollIntoView({ block: 'nearest' }); return i; };
   if (d.pl === 'flownew' || d.pl === 'flowedit') {
-    P.flowEdit = d.pl === 'flownew' ? { id: '', name: '' } : { ...flowsOf(P.d).find((f) => f.id === d.f) };
+    P.flowEdit = d.pl === 'flownew' ? { id: '', name: '', g: P.here === '*' ? '' : P.here } : { ...flowsOf(P.d).find((f) => f.id === d.f) };
+    P.groupEdit = null;
     if (d.f) P.flow = d.f;
     draw();
     return field().select();
@@ -299,7 +302,7 @@ function editFlow(d) {
   if (d.pl === 'flowclose') { P.flowEdit = null; return drawLegend(); }
   if (d.pl === 'flowadd') {
     if (!E.name.trim()) { say('Name the flow first.', true); return field(); }
-    const r = addFlow(P.d, E.name);
+    const r = addFlow(P.d, E.name, E.g);
     P.flow = r.id; P.flowEdit = null;
     change(r.d);
     return $('.pl-flow[aria-pressed=true]').focus({ preventScroll: true });
@@ -311,6 +314,47 @@ function editFlow(d) {
     return $('.pl-legend button').focus({ preventScroll: true });
   }
 }
+/* Groups of flows (t-97e9ccf5c9): made, renamed and removed from the bar, as flows are. */
+function editGroup(d) {
+  const G = P.groupEdit, field = () => { const i = $('[data-plgroup]'); i.focus({ preventScroll: true }); i.scrollIntoView({ block: 'nearest' }); return i; };
+  if (d.pl === 'groupnew' || d.pl === 'groupedit') {
+    P.groupEdit = d.pl === 'groupnew' ? { id: '', name: '' } : { ...groupsOf(P.d).find((g) => g.id === d.g) };
+    P.flowEdit = null;
+    drawLegend();
+    return field().select();
+  }
+  if (!G) return;
+  if (d.pl === 'groupclose') { P.groupEdit = null; return drawLegend(); }
+  if (d.pl === 'groupadd') {
+    if (!G.name.trim()) { say('Name the group first.', true); return field(); }
+    const r = addGroup(P.d, G.name);
+    P.gopen.set(r.id, true); P.groupEdit = null;
+    change(r.d);
+    return $(`.pl-group[data-g="${r.id}"]`).focus({ preventScroll: true });
+  }
+  if (d.pl === 'ungroup') {
+    if (flowsOf(P.d).some((f) => f.g === G.id) && !G.sure) { G.sure = true; return drawLegend(); }
+    P.groupEdit = null;
+    change(dropGroup(P.d, G.id));
+    return $('.pl-legend button').focus({ preventScroll: true });
+  }
+}
+function typeGroup(text) {
+  const G = P.groupEdit;
+  G.name = text;
+  if (G.id && text.trim()) {
+    P.d = setGroup(P.d, G.id, { name: text.trim() });
+    $(`.pl-group[data-g="${G.id}"] span`).textContent = text.trim();
+    later('group ' + G.id);
+  }
+  $('.pl-legend').dataset.html = '';
+}
+/* The group of the place in view: its flows open in the bar, the others folded until the user opens them (t-0ea5091e00). */
+function hereGroup() {
+  if (!tunnelsOf(P.d).length || P.place === 'all' || !groupsOf(P.d).length) return '*';
+  const at = placeAt(places(P.d, heightOf, outlines(P.d)), P.place && P.place !== 'all' ? P.place : null);
+  return groupAt(P.d, new Set(at.filter((x) => x.card).map((x) => x.card.id)));
+}
 /* A line joined while a flow is chosen is its next step too. */
 const joined = (d, a, b, p, q, u) => (P.flow ? step(d, P.flow, (l) => same(l, a, b, p, q, u)) : d);
 /* With the Flow tool, a click on a line puts it into the chosen flow, or takes it out. */
@@ -321,13 +365,14 @@ function pickLine(e) {
 }
 /* Drawn again only when it changed, keeping the button the keyboard is on. */
 function drawLegend() {
+  P.here = P.d ? hereGroup() : '*';
   const el = $('.pl-legend'), html = flowsHtml(P) + legendHtml(P);
   if (!el || el.dataset.html === html) return;
   const on = el.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   const came = el.hidden !== !html;
   el.innerHTML = html; el.dataset.html = html; el.hidden = !html;
   if (came && P.view && P.view.fit) { P.view = null; applyView(); }   // a design shown whole makes room for the bar
-  const back = on && on.pl && [...el.querySelectorAll('button')].find((b) => ['pl', 'k', 'f', 'color', 'dash'].every((k) => b.dataset[k] === on[k]));
+  const back = on && on.pl && [...el.querySelectorAll('button')].find((b) => ['pl', 'k', 'f', 'g', 'color', 'dash'].every((k) => b.dataset[k] === on[k]));
   if (back) back.focus({ preventScroll: true });
 }
 function typeFlow(text) {
@@ -519,7 +564,7 @@ function stepBack(again) {
   if (!tunnelsOf(P.d).some((x) => x.id === P.tunnel)) P.tunnel = null;
   if (!flowsOf(P.d).some((x) => x.id === P.flow)) P.flow = '';
   if (!kindsOf(P.d).some((x) => x.id === P.kind)) P.kind = '';
-  Object.assign(P, { naming: null, menu: null, kindEdit: null, flowEdit: null });
+  Object.assign(P, { naming: null, menu: null, kindEdit: null, flowEdit: null, groupEdit: null });
   draw(); drawSteps(); saveSoon();
   host.redraw();   // the name may have changed
 }
@@ -532,7 +577,7 @@ function saveSoon() {
   clearTimeout(timer);
   timer = setTimeout(save, 500);
 }
-const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d), tunnels: tunnelsOf(P.d), back: [...P.back] });
+const asSaved = () => ({ id: P.d.id, rev: P.d.rev, name: P.d.name, cards: P.d.cards, lines: P.d.lines, regions: regionsOf(P.d), kinds: kindsOf(P.d), flows: flowsOf(P.d), groups: groupsOf(P.d), tunnels: tunnelsOf(P.d), back: [...P.back] });
 
 async function save() {
   clearTimeout(timer); timer = null;
@@ -945,6 +990,7 @@ document.addEventListener('keydown', (e) => {
   if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
   if (e.key === 'Enter' && P.flowEdit && within(e, '[data-plflow]')) { e.preventDefault(); return editFlow({ pl: P.flowEdit.id ? 'flowclose' : 'flowadd' }); }
+  if (e.key === 'Enter' && P.groupEdit && within(e, '[data-plgroup]')) { e.preventDefault(); return editGroup({ pl: P.groupEdit.id ? 'groupclose' : 'groupadd' }); }
   if (e.key === 'Enter' && P.kindEdit && within(e, '[data-plk]')) { e.preventDefault(); return editKind({ pl: P.kindEdit.id ? 'kindclose' : 'kindadd' }); }
   if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;
   if (e.key === 'Enter' && within(e, '[data-tool=card]')) { e.preventDefault(); return ownCard(); }
@@ -971,6 +1017,7 @@ document.addEventListener('input', (e) => {
   if (e.target.matches && e.target.matches('[data-plbox]')) { P.bq = e.target.value; return drawFound(); }
   if (P.flowEdit && e.target.matches && e.target.matches('[data-plflow]')) return typeFlow(e.target.value);
   if (P.kindEdit && e.target.matches && e.target.matches('[data-plk]')) return typeKind(e.target.value);
+  if (P.groupEdit && e.target.matches && e.target.matches('[data-plgroup]')) return typeGroup(e.target.value);
   const o = e.target.dataset && e.target.dataset.ptf;
   if (o && P.sel && P.port && (o === 'tools' || o === 'token')) {
     const secret = o === 'token' && looksSecret(e.target.value), hint = $('#pltoken');
@@ -988,6 +1035,11 @@ document.addEventListener('input', (e) => {
   later(`${P.sel} ${k}`);
 });
 document.addEventListener('change', (e) => {
+  if (P.flowEdit && e.target.matches && e.target.matches('[data-plfgroup]')) {   // a flow's group
+    const E = P.flowEdit; E.g = e.target.value;
+    if (E.id) { P.gopen.set(E.g, true); P.d = putIn(P.d, E.id, E.g); P.flowEdit = { ...E }; drawLegend(); later('flowgroup ' + E.id); $('[data-plfgroup]').focus({ preventScroll: true }); }
+    return;
+  }
   const k = e.target.dataset && e.target.dataset.plf;
   const [to, q] = k === 'connect' || (e.target.dataset && e.target.dataset.ptf === 'connect') ? e.target.value.split('|') : [];
   if (k === 'connect' && to) change(joined(join(P.d, P.sel, to, '', q, P.kind || undefined), P.sel, to, '', q));

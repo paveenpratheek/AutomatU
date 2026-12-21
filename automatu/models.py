@@ -854,6 +854,13 @@ class PlanFlow(BaseModel):
     """A flow of a design: a layer of some of its lines, in order (t-acf6c49c3e)."""
     id: str
     name: str
+    g: str = ""   # the group it is kept in, by id; none when empty (t-97e9ccf5c9)
+
+
+class PlanGroup(BaseModel):
+    """A group a design's flows are kept in, such as one system drawn through a tunnel (t-97e9ccf5c9)."""
+    id: str
+    name: str
 
 
 class LineKind(BaseModel):
@@ -887,6 +894,7 @@ class DesignSave(BaseModel):
     regions: list[PlanRegion] | None = None   # None: the page knows of none, so they stay as they are (t-5ba6e035fb)
     kinds: list[LineKind] | None = None       # None: a page from before lines had kinds; they and the lines' own stay
     flows: list[PlanFlow] | None = None       # None: as kinds
+    groups: list[PlanGroup] | None = None     # None: as kinds
     tunnels: list[PlanTunnel] | None = None   # None: as kinds
     back: list[str] = []       # the cards undo brought back, by id: each has the plan boxes it cited (t-35a46c4980)
 
@@ -935,6 +943,7 @@ class DesignLine(BaseModel):
 class DesignFlow(BaseModel):
     """One path the user drew through a design, its lines in order."""
     name: str
+    group: str = ""
     steps: list[str] = []
 
 

@@ -311,6 +311,27 @@ def test_a_design_keeps_its_flows_and_an_agent_reads_them_step_by_step(lib):
             planner.save(d["id"], d["rev"], "Flows", cards, [PlanLine(a="a", b="b", f=f)], [], kinds, bad_flows)
 
 
+def test_flows_are_kept_in_groups_and_a_group_can_be_empty(lib):
+    from automatu.models import PlanFlow, PlanGroup
+    cards = [PlacedCard(id=i, job="System", method=m) for i, m in (("a", "Map"), ("b", "Page"))]
+    groups = [PlanGroup(id="g1", name=" GitX "), PlanGroup(id="g2", name="CanvasX Studio")]
+    flows = [PlanFlow(id="f1", name="A commit", g="g1"), PlanFlow(id="f2", name="Loose")]
+    d = planner.make("Groups")
+    assert d["groups"] == []
+    d = planner.save(d["id"], d["rev"], "Groups", cards, [PlanLine(a="a", b="b", f={"f1": 1})], [], [], flows, groups=groups)
+    assert d["groups"] == [{"id": "g1", "name": "GitX"}, {"id": "g2", "name": "CanvasX Studio"}], "the second has no flow yet"
+    assert d["flows"] == [{"id": "f1", "name": "A commit", "g": "g1"}, {"id": "f2", "name": "Loose"}]
+    assert [(f.name, f.group) for f in planner.for_agent("Groups").flows] == [("A commit", "GitX"), ("Loose", "")]
+    d = planner.save(d["id"], d["rev"], "Groups", cards, [PlanLine(a="a", b="b", f={"f1": 1})], [], [], flows)
+    assert len(d["groups"]) == 2 and d["flows"][0]["g"] == "g1", "a page that sends no groups leaves them"
+    d = planner.save(d["id"], d["rev"], "Groups", cards, [PlanLine(a="a", b="b", f={"f1": 1})], [], [], None, groups=groups[1:])
+    assert d["flows"][0] == {"id": "f1", "name": "A commit"}, "a removed group leaves its flows in none"
+    assert planner.copy(d["id"], "Groups again")["groups"] == [{"id": "g2", "name": "CanvasX Studio"}]
+    for bad_flows, bad_groups in (([PlanFlow(id="f1", name="x", g="g9")], groups), ([], [groups[0], groups[0]]), ([], [PlanGroup(id="", name="x")]), ([], [PlanGroup(id=f"g{i}", name="x") for i in range(25)])):
+        with pytest.raises(ValueError):
+            planner.save(d["id"], d["rev"], "Groups", cards, [], [], [], bad_flows, groups=bad_groups)
+
+
 def test_a_line_goes_through_a_tunnel_and_an_agent_reads_what_it_joins(lib):
     from pydantic import ValidationError
 
