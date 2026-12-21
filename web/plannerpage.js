@@ -10,7 +10,7 @@ import { foundHtml } from './cites.js';
 import { addFlow, addGroup, dropFlow, dropGroup, flowsHtml, flowsOf, flowsShown, groupAt, groupsOf, isOpen, linesIn, putIn, raise, setFlow, setGroup, shownBy, step } from './flows.js';
 import { go, history, keyOf, recite, remember } from './history.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
-import { DEFAULT_LAYERS, LAYERS_KEY, LIMITS, clamp, clampLayers, fitStack, layersBarHtml, layersBtnHtml, layersHint, layersHtml, pickGroup, placeForGroup, stackOf } from './layers.js';
+import { DEFAULT_LAYERS, LAYERS_KEY, LIMITS, clamp, clampLayers, fitStack, flatMatch, layersBarHtml, layersBtnHtml, layersHint, layersHtml, pickGroup, placeForGroup, stackOf } from './layers.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 import { setShape } from './shapes.js';
@@ -29,7 +29,83 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
   tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), here: '*', locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set(),
   layers: { ...DEFAULT_LAYERS, hover: '', added: '', view: null, stack: null } };
-let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
+let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false, morphTimer = null, morphFade = null, morphRaf = 0;
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function stopMorph() {
+  clearTimeout(morphTimer); morphTimer = null;
+  clearTimeout(morphFade); morphFade = null;
+  cancelAnimationFrame(morphRaf); morphRaf = 0;
+  const layers = $('#pllayers'), world = $('#plworld'), el = $('.pl-stack');
+  if (layers) { layers.classList.remove('leaving'); layers.style.opacity = ''; }
+  if (world) world.style.opacity = '';
+  if (el) el.classList.remove('entering', 'morphing', 'leaving');
+}
+function setFlatPose(el, pose) {
+  const strokeS = Math.max(1, 0.85 / Math.max(0.15, pose.z));
+  el.style.setProperty('--rx', '0deg');
+  el.style.setProperty('--rz', '0deg');
+  el.style.setProperty('--spread', '0px');
+  el.style.setProperty('--z', pose.z);
+  el.style.setProperty('--s', strokeS);
+  el.style.transform = `translate(${pose.tx}px,${pose.ty}px) scale3d(${pose.z},${pose.z},${pose.z}) rotateX(0deg) rotateZ(0deg) translateZ(0px)`;
+}
+function animateTo3d(fromView) {
+  if (reducedMotion()) return;
+  const space = $('#plspace'), el = $('.pl-stack'), stack = P.layers.stack, V = P.layers.view;
+  if (!space || !el || !stack || !V) return;
+  const r = space.getBoundingClientRect();
+  const start = flatMatch(stack, fromView, r.width, r.height) || { z: V.z, tx: V.tx, ty: V.ty };
+  el.classList.add('entering');
+  setFlatPose(el, start);
+  void el.offsetWidth;
+  morphRaf = requestAnimationFrame(() => {
+    morphRaf = 0;
+    const cur = $('.pl-stack');
+    if (!cur) return;
+    cur.classList.add('morphing');
+    cur.classList.remove('entering');
+    applyStackView(false);
+    morphTimer = setTimeout(() => {
+      const done = $('.pl-stack');
+      if (done) done.classList.remove('morphing');
+      morphTimer = null;
+    }, 660);
+  });
+}
+function animateTo2d(oldStack, oldView) {
+  const space = $('#plspace'), layerBox = $('#pllayers'), world = $('#plworld'), el = $('.pl-stack');
+  if (reducedMotion() || !space || !layerBox || !el || !oldStack) return false;
+  const r = space.getBoundingClientRect();
+  const end = flatMatch(oldStack, P.view, r.width, r.height) || (oldView ? { z: oldView.z, tx: oldView.tx, ty: oldView.ty } : null);
+  if (!end) return false;
+  layerBox.hidden = false;
+  layerBox.classList.add('leaving');
+  layerBox.style.opacity = '1';
+  if (world) world.style.opacity = '0';
+  el.classList.remove('entering', 'morphing', 'smooth');
+  el.classList.add('leaving');
+  void el.offsetWidth;
+  morphRaf = requestAnimationFrame(() => {
+    morphRaf = 0;
+    const cur = $('.pl-stack');
+    if (!cur) return;
+    setFlatPose(cur, end);
+    morphFade = setTimeout(() => {
+      const box = $('#pllayers'), w = $('#plworld');
+      if (box) box.style.opacity = '0';
+      if (w) w.style.opacity = '1';
+      morphFade = null;
+    }, 260);
+    morphTimer = setTimeout(() => {
+      const box = $('#pllayers'), w = $('#plworld');
+      if (box && !is3d()) { box.hidden = true; box.innerHTML = ''; box.classList.remove('leaving'); box.style.opacity = ''; }
+      if (w) w.style.opacity = '';
+      morphTimer = null;
+    }, 480);
+  });
+  return true;
+}
 
 const DKEY = 'automatu.design';
 /* Locked designs are remembered here and not in the store: a lock guards the hand, not the design (t-149d59b8ab). */
@@ -50,23 +126,44 @@ function toggleLayers(next) {
   const on = next === undefined ? !P.layers.on : !!next;
   if (P.layers.on === on) return;
   const was3d = is3d();
+  const fromView = !was3d && P.view ? { ...P.view } : null;
+  const oldStack = was3d ? P.layers.stack : null, oldView = was3d && P.layers.view ? { ...P.layers.view } : null;
+  stopMorph();
   P.layers.on = on; P.layers.only = ''; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
   if (on && P.layers.mode === '3d') { P.menu = null; P.naming = null; P.dig = null; P.kindEdit = P.flowEdit = P.groupEdit = null; P.gopen = new Map(); }
   if (!on && P.tool !== 'flow') { P.flowEdit = P.groupEdit = null; }
   keepLayers();
+  if (was3d && !is3d()) {
+    drawSpace(true);
+    if (P.view && P.view.fit) P.view = null;
+    applyView();
+    if (!animateTo2d(oldStack, oldView)) drawSpace(false);
+    return;
+  }
   drawSpace();
-  if (!is3d() && (was3d || (P.view && P.view.fit))) { P.view = null; applyView(); }
+  if (is3d()) animateTo3d(fromView);
+  else if (P.view && P.view.fit) { P.view = null; applyView(); }
 }
 function setLayerMode(mode) {
   if (!P.d || !P.layers.on) return;
   const next = mode === '3d' ? '3d' : '2d';
   if (P.layers.mode === next) return;
+  const fromView = next === '3d' && P.view ? { ...P.view } : null;
+  const oldStack = next === '2d' ? P.layers.stack : null, oldView = next === '2d' && P.layers.view ? { ...P.layers.view } : null;
+  stopMorph();
   P.layers.mode = next; P.layers.only = ''; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
   P.flowEdit = P.groupEdit = null; P.gopen = new Map();
   if (next === '3d') { P.menu = null; P.naming = null; P.dig = null; P.kindEdit = null; }
   keepLayers();
+  if (next === '2d') {
+    drawSpace(true);
+    if (P.view && P.view.fit) P.view = null;
+    applyView();
+    if (!animateTo2d(oldStack, oldView)) drawSpace(false);
+    return;
+  }
   drawSpace();
-  if (next === '2d') { if (P.view && P.view.fit) P.view = null; applyView(); }
+  animateTo3d(fromView);
 }
 function lock() {
   P.locked = !P.locked;
@@ -225,6 +322,7 @@ export const planner = {
 };
 
 async function open(id) {
+  stopMorph();
   try {
     P.d = await ask('/design?id=' + id);
     const saved = clampLayers(layerPrefs()[id] || {});
@@ -862,6 +960,7 @@ function hoverLayer(fid) {
 }
 function switchLayerGroup(gid, only = '') {
   if (!P.d || !is3d()) return;
+  stopMorph();
   const prev = P.layers.group;
   if (prev !== gid) {
     if (prev !== undefined) P.gopen.set(prev, false);
@@ -870,11 +969,12 @@ function switchLayerGroup(gid, only = '') {
   P.layers.group = gid; P.layers.only = only; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
   /* The stack goes to the place most of the group's cards are in, even when a line of it reaches this place through a tunnel (t-3353033810). */
   const jump = placeForGroup(P.d, gid);
-  if (jump) P.place = jump;
+  if (jump) { P.place = jump; P.view = null; }
   keepLayers();
   drawSpace();
 }
 function crossShaft(id, end) {
+  stopMorph();
   const t = tunnelsOf(P.d).find((x) => x.id === id);
   if (!t) return;
   const r = endRect(P.d, t, end);
@@ -886,7 +986,7 @@ function crossShaft(id, end) {
 }
 
 function drawRegions() { const flow = shownBy(P.d, P.flow); $('.pl-regions').innerHTML = regionsHtml(P) + tunnelsHtml(P, flow && ((l) => flow.no.has(l))); }
-function drawSpace() {
+function drawSpace(keepLeaving = false) {
   const space = $('#plspace'), world = $('#plworld'), layerBox = $('#pllayers'), three = is3d();
   space.dataset.tool = three ? 'layers' : P.tool;
   space.classList.toggle('locked', P.locked && !three);
@@ -913,7 +1013,8 @@ function drawSpace() {
     drawLegend(); drawMenu();
     return;
   }
-  world.hidden = false; layerBox.hidden = true; layerBox.innerHTML = '';
+  world.hidden = false;
+  if (!keepLeaving) { stopMorph(); layerBox.hidden = true; layerBox.innerHTML = ''; }
   drawRegions();
   $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawLegend(); drawMenu(); }
 function drawLines() {
@@ -1029,6 +1130,7 @@ document.addEventListener('pointerdown', (e) => {
   if (within(e, '.pl-kit, .pl-zoom, .pl-legend, [data-plr]')) return;
   if (is3d()) {
     if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    stopMorph();
     if (document.activeElement && document.activeElement.matches && document.activeElement.matches('input, textarea, select')) document.activeElement.blur();
     const pan = e.shiftKey || e.button === 1 || e.button === 2;
     const keepFocus = !pan && within(e, '.pl-shaft-cap, .pl-chip, .pl-lname');

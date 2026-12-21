@@ -1296,12 +1296,28 @@ li > .pl-kform { border-bottom: 1px solid var(--line); }
 .pl-space.layers { background-image: none; background-color: var(--paper-2); }
 .pl-space.layers .pl-tip { max-width: calc(100% - 156px); }
 .pl-world[hidden], .pl-layers[hidden] { display: none; }
-.pl-layers { position: absolute; inset: 0; }
+.pl-world { transition: opacity 200ms ease; }
+.pl-layers { position: absolute; inset: 0; transition: opacity 200ms ease; }
+.pl-layers.leaving, .pl-layers.leaving * { pointer-events: none !important; }
 .pl-stage3d { position: relative; width: 100%; height: 100%; overflow: hidden; perspective: 1800px; perspective-origin: 50% 50%; outline: 0; }
 .pl-stage3d:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); }
 .pl-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 .pl-stack { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; transform-origin: 50% 50%; }
 .pl-stack.smooth { transition: transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1); }
+
+/* Smooth 2D <-> 3D unfold / collapse transition */
+.pl-stack.morphing { transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1); }
+.pl-stack.morphing .pl-plane.flow { transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1), background-color 420ms ease, border-color 420ms ease, box-shadow 420ms ease; }
+.pl-stack.morphing .pl-plane.flow > :is(.pl-lname, .pl-lempty, .pl-trace) { transition: opacity 420ms ease; }
+.pl-stack.morphing .pl-riser { transition: height 620ms cubic-bezier(0.22, 1, 0.36, 1), transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease 160ms; }
+.pl-stack.morphing .pl-shaft-wall { transition: height 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease; }
+.pl-stack.morphing .pl-shaft-cap { transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease; }
+.pl-stack.entering .pl-riser, .pl-stack.entering .pl-shaft-wall, .pl-stack.entering .pl-plane.flow > .pl-lname { opacity: 0; }
+.pl-stack.leaving { transition: transform 440ms cubic-bezier(0.32, 0, 0.2, 1); }
+.pl-stack.leaving .pl-plane.flow { transition: transform 440ms cubic-bezier(0.32, 0, 0.2, 1), background-color 260ms ease, border-color 260ms ease; }
+.pl-stack.leaving .pl-riser, .pl-stack.leaving .pl-shaft-wall { transition: height 400ms cubic-bezier(0.32, 0, 0.2, 1), transform 400ms cubic-bezier(0.32, 0, 0.2, 1), opacity 220ms ease; opacity: 0; }
+.pl-stack.leaving .pl-shaft-cap { transition: transform 400ms cubic-bezier(0.32, 0, 0.2, 1), opacity 220ms ease; opacity: 0; }
+.pl-stack.leaving .pl-plane.flow > .pl-lname { opacity: 0; }
 
 /* Base and flow planes — keep fills nearly clear (even when isolated/hovered) so reached cards on lower layers are never whitewashed, and dim border/fill/title/traces directly instead of parent opacity (t-c1c1bdcfe0) */
 .pl-plane { position: absolute; inset: 0; box-sizing: border-box; border: calc(1.2px / var(--z, 1)) solid #DCDCD8; border-radius: 14px; background: rgba(255, 255, 255, 0.04); transform-style: preserve-3d; }
@@ -1396,5 +1412,5 @@ button.pl-lname:focus-visible { outline: 2px solid var(--ink); outline-offset: 2
 .pl-legend .pl-lhead ~ h2, .pl-legend .pl-lcap ~ h2 { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: reduce) {
-  .pl-stack.smooth, .pl-plane.flow, .pl-plane.flow > :is(.pl-lname, .pl-lempty, .pl-trace), .pl-chip, .pl-riser { transition: none; }
+  .pl-stack.smooth, .pl-stack.morphing, .pl-stack.morphing *, .pl-stack.leaving, .pl-stack.leaving *, .pl-layers, .pl-plane.flow, .pl-plane.flow > :is(.pl-lname, .pl-lempty, .pl-trace), .pl-chip, .pl-riser { transition: none !important; }
 }

@@ -3,7 +3,7 @@
    empty states, and escaping (box 45.21, t-c1c1bdcfe0). */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_LAYERS, MAX_LAYERS, clampLayers, fitStack, layersBarHtml, layersBtnHtml, layersHint, layersHtml, middleOut, pickGroup, placeForGroup, stackOf } from './layers.js';
+import { DEFAULT_LAYERS, MAX_LAYERS, clampLayers, fitStack, flatMatch, layersBarHtml, layersBtnHtml, layersHint, layersHtml, middleOut, pickGroup, placeForGroup, stackOf } from './layers.js';
 import { addFlow, addGroup, step } from './flows.js';
 import { H, W, linePath, routesOf, same, windowHtml } from './planner.js';
 import { ribbonHtml } from './regions.js';
@@ -351,6 +351,10 @@ test('names with < and & are escaped, isolation rings one layer, and ribbon tool
   assert.match(ribbonHtml('select', false, true), /disabled[^>]*title="The stack is for viewing/);
   const fitted = fitStack(s, 1280, 800, P.layers, true);
   assert.ok(fitted.z > 0 && fitted.z <= 1 && fitted.zScale >= 1);
+  /* flatMatch aligns the collapsed 3D stack center over the exact 2D board screen pixels. */
+  const flat = flatMatch({ bounds: { x: 100, y: 200, w: 600, h: 400 } }, { tx: 300, ty: 200, z: 0.5 }, 1000, 800);
+  assert.deepEqual(flat, { z: 0.5, tx: 0, ty: 0 });
+  assert.equal(flatMatch(s, null, 1000, 800), null);
 });
 
 test('Layers bar opens in 2D first, reuses folding groups and + New layer / + New group in both 2D and 3D', () => {

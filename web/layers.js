@@ -279,6 +279,19 @@ export function fitStack(stack, w, h, L = DEFAULT_LAYERS, hasBar = true) {
   return { z, tx, ty, zScale, fit: true };
 }
 
+/* The flat (rx=0, rz=0, spread=0) 3D stack camera that places the stack's bounds
+   directly over the flat 2D view's pixels for a seamless 2D <-> 3D transition. */
+export function flatMatch(stack, view, w, h) {
+  if (!stack || !view || !w || !h) return null;
+  const { x: ox, y: oy, w: bw, h: bh } = stack.bounds;
+  const z = clamp(view.z, LIMITS.z[0], LIMITS.z[1]);
+  return {
+    z,
+    tx: Math.round(view.tx + (ox + bw / 2) * z - w / 2),
+    ty: Math.round(view.ty + (oy + bh / 2) * z - h / 2),
+  };
+}
+
 /* ------------------------------------------------------------ drawing */
 
 const STACK_ICON = '<path d="M12 3 3 8l9 5 9-5-9-5ZM3 12.5 12 17.5l9-5M3 17 12 22l9-5"/>';
