@@ -309,7 +309,8 @@ test('a flow with no lines is an empty layer with its name, and a group with no 
   assert.match(layersHtml({ d, layers: L3 }, s2, routesOf(d)), /EmptyGroup has no layers yet/);
   assert.match(layersHint({ d, layers: L3 }, s2), /EmptyGroup has no layers yet/);
   assert.equal(pickGroup(d, '', new Set(['a', 'b'])), g1);
-  assert.deepEqual(clampLayers({ rx: 99, rz: -99, spread: 10 }), { ...DEFAULT_LAYERS, mode: '2d', rx: 70, rz: -75, spread: 40 });
+  assert.deepEqual(clampLayers({ rx: 99, rz: -220, spread: 10 }), { ...DEFAULT_LAYERS, mode: '2d', rx: 85, rz: -180, spread: 40 });
+  assert.equal(clampLayers({ rx: -15 }).rx, 0, 'rx goes all the way down to 0 deg for a direct top-down view');
   assert.equal(clampLayers({ mode: '3d' }).mode, '3d');
   assert.equal(clampLayers({ mode: 'other' }).mode, '2d');
 });

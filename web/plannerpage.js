@@ -799,13 +799,15 @@ function applyStackView(animate = false) {
   const el = $('.pl-stack'), L = P.layers, V = L.view;
   if (!el || !V) return;
   const strokeS = Math.max(1, 0.85 / Math.max(0.15, V.z));
+  const spreadPx = Math.round(L.spread * (V.zScale || 1));
+  const halfZ = Math.round((((L.stack && L.stack.layers.length) || 0) * spreadPx) / 2);
   el.classList.toggle('smooth', !!animate);
   el.style.setProperty('--rx', `${L.rx}deg`);
   el.style.setProperty('--rz', `${L.rz}deg`);
-  el.style.setProperty('--spread', `${Math.round(L.spread * (V.zScale || 1))}px`);
+  el.style.setProperty('--spread', `${spreadPx}px`);
   el.style.setProperty('--z', V.z);
   el.style.setProperty('--s', strokeS);
-  el.style.transform = `translate(${V.tx}px,${V.ty}px) scale3d(${V.z},${V.z},${V.z}) rotateX(${L.rx}deg) rotateZ(${L.rz}deg)`;
+  el.style.transform = `translate(${V.tx}px,${V.ty}px) scale3d(${V.z},${V.z},${V.z}) rotateX(${L.rx}deg) rotateZ(${L.rz}deg) translateZ(${-halfZ}px)`;
 }
 function fitStackNow(animate = false) {
   const space = $('#plspace');
@@ -979,7 +981,9 @@ const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
 /* A right click on a line or a card opens its menu, whichever tool is taken; anywhere else the browser keeps its own. */
 document.addEventListener('contextmenu', (e) => {
   const space = P.d && within(e, '#plspace');
-  if (!space || P.drag || is3d() || within(e, 'input, .pl-legend')) return;
+  if (!space || within(e, 'input, .pl-legend')) return;
+  if (is3d()) return e.preventDefault();   // right-drag pans the 3D view without popping a context menu
+  if (P.drag) return;
   if (within(e, '.pl-menu')) return e.preventDefault();
   let el = e.target;
   if (!within(e, '.pl-card, .hit')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
@@ -1021,19 +1025,22 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target.classList && e.target.classList.contains('pl-back')) { e.preventDefault(); return closeDialog(); }   // a press beside the window
   if (within(e, '.pl-menu') || P.menu && P.menu.kind === 'design' && within(e, '[data-pl=more]')) return;
   if (P.menu) closeMenu();
-  if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
+  if (!P.d || !within(e, '#plspace')) return;
   if (within(e, '.pl-kit, .pl-zoom, .pl-legend, [data-plr]')) return;
   if (is3d()) {
+    if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
     if (document.activeElement && document.activeElement.matches && document.activeElement.matches('input, textarea, select')) document.activeElement.blur();
-    const keepFocus = within(e, '.pl-shaft-cap, .pl-chip, .pl-lname');
-    if (e.shiftKey || !keepFocus) e.preventDefault();   // stop Shift+drag from selecting page text while keeping chips, tabs and shafts focusable
+    const pan = e.shiftKey || e.button === 1 || e.button === 2;
+    const keepFocus = !pan && within(e, '.pl-shaft-cap, .pl-chip, .pl-lname');
+    if (pan || !keepFocus) e.preventDefault();   // stop drag from selecting text while keeping chips, tabs and shafts focusable
     const st = $('.pl-stage3d');
     if (st && !keepFocus) st.focus({ preventScroll: true });
     P.moved = false;
     const V = P.layers.view || { tx: 0, ty: 0, z: 1 };
-    P.drag = { kind: e.shiftKey ? 'pan3d' : 'turn3d', x: e.clientX, y: e.clientY, rx: P.layers.rx, rz: P.layers.rz, tx: V.tx, ty: V.ty, over: true };
+    P.drag = { kind: pan ? 'pan3d' : 'turn3d', x: e.clientX, y: e.clientY, rx: P.layers.rx, rz: P.layers.rz, tx: V.tx, ty: V.ty, over: true };
     return;
   }
+  if (e.button !== 0) return;
   const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e), corner = within(e, '[data-corner]'), tag = within(e, '[data-rid]');
   P.moved = false;
   if (P.tool === 'pan') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty }; P.moved = true; return; }
@@ -1082,8 +1089,9 @@ document.addEventListener('pointermove', (e) => {
   if (!$('#plspace')) return;
   if (D.over && !P.moved) { if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return; P.moved = true; }
   if (D.kind === 'turn3d') {
+    const rawZ = D.rz - (e.clientX - D.x) * 0.35;
     P.layers.rx = Math.round(clamp(D.rx - (e.clientY - D.y) * 0.25, LIMITS.rx[0], LIMITS.rx[1]) * 10) / 10;
-    P.layers.rz = Math.round(clamp(D.rz - (e.clientX - D.x) * 0.35, LIMITS.rz[0], LIMITS.rz[1]) * 10) / 10;
+    P.layers.rz = Math.round(((((rawZ + 180) % 360) + 360) % 360 - 180) * 10) / 10;
     if (P.layers.view) P.layers.view.fit = false;
     return applyStackView(false);
   }
@@ -1257,21 +1265,21 @@ document.addEventListener('keydown', (e) => {
     if (chip && e.key === 'Enter') { e.preventDefault(); return openCard(chip.dataset.cid); }
     const cap = within(e, '.pl-shaft-cap');
     if (cap && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return crossShaft(cap.dataset.id, +cap.dataset.end); }
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && (e.target === document.body || within(e, '.pl-stage3d'))) {
+    const k = e.key.toLowerCase();
+    const move = { arrowleft: [56, 0], arrowright: [-56, 0], arrowup: [0, 56], arrowdown: [0, -56], a: [56, 0], d: [-56, 0], w: [0, 56], s: [0, -56] }[k];
+    if (move) {
       e.preventDefault();
-      if (e.shiftKey && P.layers.view) {
-        if (e.key === 'ArrowLeft') P.layers.view.tx -= 32;
-        if (e.key === 'ArrowRight') P.layers.view.tx += 32;
-        if (e.key === 'ArrowUp') P.layers.view.ty -= 32;
-        if (e.key === 'ArrowDown') P.layers.view.ty += 32;
-        P.layers.view.fit = false;
-      } else {
-        if (e.key === 'ArrowUp') P.layers.rx = clamp(P.layers.rx + 4, LIMITS.rx[0], LIMITS.rx[1]);
-        if (e.key === 'ArrowDown') P.layers.rx = clamp(P.layers.rx - 4, LIMITS.rx[0], LIMITS.rx[1]);
-        if (e.key === 'ArrowLeft') P.layers.rz = clamp(P.layers.rz + 6, LIMITS.rz[0], LIMITS.rz[1]);
-        if (e.key === 'ArrowRight') P.layers.rz = clamp(P.layers.rz - 6, LIMITS.rz[0], LIMITS.rz[1]);
+      if (e.shiftKey && k.startsWith('arrow')) {
+        if (k === 'arrowup') P.layers.rx = clamp(P.layers.rx + 5, LIMITS.rx[0], LIMITS.rx[1]);
+        if (k === 'arrowdown') P.layers.rx = clamp(P.layers.rx - 5, LIMITS.rx[0], LIMITS.rx[1]);
+        if (k === 'arrowleft') P.layers.rz = clamp(P.layers.rz + 6, LIMITS.rz[0], LIMITS.rz[1]);
+        if (k === 'arrowright') P.layers.rz = clamp(P.layers.rz - 6, LIMITS.rz[0], LIMITS.rz[1]);
         if (P.layers.view) P.layers.view.fit = false;
         keepLayers();
+      } else if (P.layers.view) {
+        P.layers.view.tx += move[0];
+        P.layers.view.ty += move[1];
+        P.layers.view.fit = false;
       }
       return applyStackView(false);
     }

@@ -22,7 +22,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 export const LAYERS_KEY = '3';
 export const MAX_LAYERS = 12;
 export const DEFAULT_LAYERS = { on: false, mode: '2d', group: '', only: '', rx: 58, rz: -38, spread: 90 };
-export const LIMITS = { rx: [35, 70], rz: [-75, 75], spread: [40, 160], z: [0.08, 2.2] };
+export const LIMITS = { rx: [0, 85], rz: [-180, 180], spread: [40, 160], z: [0.08, 2.2] };
 const PAD = 40;
 const REGION_NAME = 34;
 const RIBBON = 56;
@@ -275,7 +275,7 @@ export function fitStack(stack, w, h, L = DEFAULT_LAYERS, hasBar = true) {
   const rise = Math.max(1, stack.layers.length) * spread * zScale * srx;
   const z = clamp(Math.min(1, availW / (projW * persp), availH / ((projBaseH + rise) * persp)), LIMITS.z[0], 1);
   const tx = Math.round(-bar / 2);
-  const ty = Math.round((rise * z) / 2 + RIBBON / 2 + 6);
+  const ty = Math.round(RIBBON / 2 + 6);
   return { z, tx, ty, zScale, fit: true };
 }
 
@@ -457,9 +457,11 @@ export function layersHtml(P, stack, ways = []) {
   const baseCount = (stack.baseCards || []).length;
   const baseTag = baseCount ? `Base · ${baseCount} card${baseCount === 1 ? '' : 's'}` : 'Base';
 
+  const spreadPx = Math.round(L.spread * zScale);
+  const halfZ = Math.round((stack.layers.length * spreadPx) / 2);
   const stackStyle = `width:${bw}px;height:${bh}px;margin-left:${-bw / 2}px;margin-top:${-bh / 2}px;` +
-    `--rx:${L.rx}deg;--rz:${L.rz}deg;--spread:${Math.round(L.spread * zScale)}px;--z:${view.z};--s:${strokeS};` +
-    `transform:translate(${view.tx}px,${view.ty}px) scale3d(${view.z},${view.z},${view.z}) rotateX(${L.rx}deg) rotateZ(${L.rz}deg)`;
+    `--rx:${L.rx}deg;--rz:${L.rz}deg;--spread:${spreadPx}px;--z:${view.z};--s:${strokeS};` +
+    `transform:translate(${view.tx}px,${view.ty}px) scale3d(${view.z},${view.z},${view.z}) rotateX(${L.rx}deg) rotateZ(${L.rz}deg) translateZ(${-halfZ}px)`;
 
   return `<div class="pl-stage3d" tabindex="0" aria-label="3D Layers view of ${esc(stack.group.name)}">` +
     `<svg class="pl-defs" width="0" height="0" aria-hidden="true"><defs>${arrowsHtml('pl3-arr')}</defs></svg>` +
@@ -498,9 +500,9 @@ export function layersHint(P, stack) {
   const text = L.added
     ? `Added "${L.added}". Switch to 2D and press F to click its lines.`
     : only
-      ? `Showing only ${only.name}. Click it again or press Escape for all layers. Double-click any card to read it.`
+      ? `Showing only ${only.name}. Drag to tilt/turn (down to top view), arrow keys or Shift/right-drag to move around. Click again or Escape for all layers.`
       : !stack.layers.length
         ? `${stack.group.name} has no layers yet. Click + New layer at the right, or switch to 2D to add lines.`
-        : 'Drag to turn, Shift+drag to move, scroll to zoom. Click a layer to isolate, double-click a card to read it, or switch to 2D to edit.';
+        : 'Drag to change perspective (down to top view), arrow keys or Shift/right-drag to move around, scroll to zoom. Click a layer to isolate, double-click a card to read it.';
   return `<p class="pl-tip">${esc(text)}</p>`;
 }
