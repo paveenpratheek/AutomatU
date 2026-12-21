@@ -333,14 +333,14 @@ export function layersHtml(P, stack, ways = []) {
   const regions = stack.regions.slice().sort((a, b) => b.w * b.h - a.w * a.h).map((r) =>
     `<div class="pl-r3" style="left:${r.x - ox}px;top:${r.y - oy}px;width:${r.w}px;height:${r.h}px"><span>${esc(r.name)}</span></div>`).join('');
 
-  const chips = stack.cards.map((c) => {
-    const dim = activeCards && !activeCards.has(c.id);
+  const chipHtml = (c, dim, on) => {
     const sh = shapeOf(c);
     const tip = `${c.method}${c.job ? ` — ${c.job}` : ''}. Double-click to read.`;
-    return `<div class="pl-chip${sh ? ` s-${sh}` : ''}${dim ? ' dim' : ''}" data-cid="${esc(c.id)}" tabindex="0" role="button" ` +
+    return `<div class="pl-chip${on ? ' on-layer' : ''}${sh ? ` s-${sh}` : ''}${dim ? ' dim' : ''}" data-cid="${esc(c.id)}" tabindex="${on ? -1 : 0}" role="button" ` +
       `style="left:${c.x - ox}px;top:${c.y - oy}px;width:${W}px;height:${H}px" title="${esc(tip)}">` +
       `<b>${esc(c.method)}</b>${c.job ? `<span>${esc(c.job)}</span>` : ''}</div>`;
-  }).join('');
+  };
+  const chips = stack.cards.map((c) => chipHtml(c, activeCards && !activeCards.has(c.id), false)).join('');
 
   /* 2. Pins: thin near-black vertical rods rising from each touched card's middle. */
   const pins = stack.pins.map((p) => {
@@ -396,12 +396,18 @@ export function layersHtml(P, stack, ways = []) {
         stepBadgeHtml(d, l, way, leg, step, k);
     }).join('');
     const emptyTag = !layer.lines.length ? '<span class="pl-lempty">No lines yet</span>' : '';
+    /* The cards this layer's own lines join stand on it too, so a layer reads as a whole diagram (t-c5032f83a4). */
+    const own = [...new Set(layer.lines.flatMap(({ line: l, leg }) => [
+      ...(leg === 'both' || leg === 'near' ? [l.a] : []),
+      ...(l.b && (leg === 'both' || leg === 'far') ? [l.b] : []),
+    ]))].map((id) => cardMap.get(id)).filter(Boolean);
+    const layerChips = own.map((c) => chipHtml(c, false, true)).join('');
     const tip = `${layer.name} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate this layer'}`;
     return `<div class="pl-plane flow${isOnly ? ' on' : ''}${isDim ? ' dim' : ''}${isHover ? ' hover' : ''}" ` +
       `data-pl="layer" data-f="${esc(layer.id)}" data-lvl="${layer.level}" style="--lvl:${layer.level}">` +
       `<button type="button" class="pl-lname" data-pl="layer" data-f="${esc(layer.id)}" aria-pressed="${isOnly}" title="${esc(tip)}">` +
       `<i>${layer.level}</i>${esc(layer.name)}</button>${emptyTag}` +
-      `<svg class="pl-trace" width="${bw}" height="${bh}" viewBox="${ox} ${oy} ${bw} ${bh}">${traces}</svg>` +
+      `<svg class="pl-trace" width="${bw}" height="${bh}" viewBox="${ox} ${oy} ${bw} ${bh}">${traces}</svg>${layerChips}` +
       '</div>';
   }).join('');
 

@@ -1335,6 +1335,8 @@ button.pl-lname:focus-visible { outline: 2px solid var(--ink); outline-offset: 2
 .pl-chip.s-person { border-radius: 46px; border-color: #9A9891; padding: 6px 22px; }
 .pl-chip.s-files { border-color: #9A9891; }
 .pl-chip.dim { opacity: 0.28; }
+/* A layer's own cards stand on it; on a faded layer they fade with it and take no clicks. */
+.pl-stack.isolated .pl-plane.flow.dim .pl-chip, .pl-stack.hovering .pl-plane.flow.dim .pl-chip { pointer-events: none; }
 
 /* Layer SVG traces and step numbers */
 .pl-trace { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }

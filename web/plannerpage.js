@@ -855,12 +855,9 @@ function switchLayerGroup(gid, only = '') {
     P.gopen.set(gid, true);
   }
   P.layers.group = gid; P.layers.only = only; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
-  const hereIds = placeCards();
-  const inHere = stackOf(P.d, gid, hereIds).layers.some((x) => x.lines.length);
-  if (!inHere) {
-    const jump = placeForGroup(P.d, gid);
-    if (jump) P.place = jump;
-  }
+  /* The stack goes to the place most of the group's cards are in, even when a line of it reaches this place through a tunnel (t-3353033810). */
+  const jump = placeForGroup(P.d, gid);
+  if (jump) P.place = jump;
   keepLayers();
   drawSpace();
 }

@@ -276,3 +276,32 @@ test('3D base card chips carry name and job for hover, trace hit paths stay clic
   assert.match(infoWin, /<input data-plf="method"[^>]*readonly/);
   assert.doesNotMatch(infoWin, /data-pl="cut"|data-pl="swap"|data-pl="drop"|data-plf="connect"/);
 });
+
+test('each layer carries the cards its own lines join, so an isolated layer reads as a whole diagram', () => {
+  const { d, g1, f1, f2 } = multiFlowDesign();
+  const stack = stackOf(d, g1, new Set(['a', 'b', 'c', 'd', 'idle']));
+  const html = layersHtml({ d, layers: { ...DEFAULT_LAYERS, only: f2 } }, stack, routesOf(d));
+  const plane = (f) => html.split('<div class="pl-plane flow').find((x) => x.includes(`data-f="${f}" data-lvl`)) || '';
+  const onLayer = (f) => [...plane(f).matchAll(/pl-chip on-layer[^"]*" data-cid="([^"]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(onLayer(f1), ['a', 'b', 'c'], 'First flow joins a, b and c');
+  assert.deepEqual(onLayer(f2), ['a', 'b', 'd'], 'Second flow joins a, b and d');
+  assert.ok(!/on-layer[^"]*" data-cid="idle"/.test(html), 'a card no flow of the group touches stays on the base only');
+  assert.equal((html.match(/pl-chip(?! on-layer)[^"]*" data-cid="idle"/g) || []).length, 1, 'the base still holds every card of the place');
+});
+
+test('a group whose flow reaches this place through a tunnel still moves the stack to where most of its cards are', () => {
+  let d = {
+    id: 3, name: 'Jump', regions: [], kinds: [], flows: [], groups: [], tunnels: [],
+    cards: [card('gitx', 0, 0), card('main', 400, 0), card('in1', 5400, 0), card('in2', 5800, 0), card('in3', 6200, 0)],
+    lines: [{ a: 'main', b: 'gitx' }, { a: 'in1', b: 'in2' }, { a: 'in2', b: 'in3' }],
+  };
+  d = addTunnel(d, { x: 800, y: 40 }, { x: 5000, y: 40 }).d;
+  const entered = enter(d, 'gitx', '', 't1', 0);
+  d = joinFar(entered.d, (l) => same(l, entered.l.a, entered.l.b, '', '', unitOf(entered.l)), 'in1');
+  const r = addGroup(d, 'GitX'); d = r.d;
+  const f = addFlow(d, 'Asks why', r.id); d = f.d;
+  d = step(step(step(d, f.id, is('gitx', 'in1', 't1')), f.id, is('in1', 'in2')), f.id, is('in2', 'in3'));
+  assert.ok(stackOf(d, r.id, new Set(['gitx', 'main'])).layers[0].lines.length, 'the group has a line in the main place, through the tunnel');
+  const pt = placeForGroup(d, r.id);
+  assert.ok(pt && pt.x > 5000, 'yet its place is the far one');
+});
