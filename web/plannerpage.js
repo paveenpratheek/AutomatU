@@ -893,6 +893,51 @@ function placeCards() {
   const near = far ? placeAt(places(P.d, heightOf, outlines(P.d)), P.place) : null;
   return new Set((near ? near.filter((x) => x.card).map((x) => x.card) : P.d.cards).map((c) => c.id));
 }
+/* Keys move and turn the stack smoothly while they are held, easing in and out, instead of a jump at each
+   key repeat: arrows and WASD move it, Shift+arrows turn and tilt it. A tap is a short glide (t-7568eede54). */
+const GLIDE_KEYS = { arrowleft: [1, 0], arrowright: [-1, 0], arrowup: [0, 1], arrowdown: [0, -1], a: [1, 0], d: [-1, 0], w: [0, 1], s: [0, -1] };
+const PAN_SPEED = 900, TURN_SPEED = 80, TILT_SPEED = 50, TAP = 90;   // px a second, degrees a second; a tap counts as held this many ms
+const glide = { keys: new Map(), vx: 0, vy: 0, vr: 0, vt: 0, raf: 0, at: 0, turned: false };
+function startGlide() {
+  if (!glide.raf) { glide.at = 0; glide.raf = requestAnimationFrame(glideTick); }
+}
+function stopGlide() {
+  if (glide.raf) cancelAnimationFrame(glide.raf);
+  Object.assign(glide, { raf: 0, at: 0, vx: 0, vy: 0, vr: 0, vt: 0 });
+  glide.keys.clear();
+  if (glide.turned) { glide.turned = false; keepLayers(); }
+}
+function glideTick(now) {
+  const L = P.layers, V = L && L.view;
+  if (!is3d() || !V || P.drag) return stopGlide();
+  const dt = glide.at ? Math.min(0.05, (now - glide.at) / 1000) : 1 / 60;
+  glide.at = now;
+  let mx = 0, my = 0, tr = 0, tt = 0;
+  for (const [k, h] of glide.keys) if (h.up && now >= h.until) glide.keys.delete(k);   // let go: a tap still glides for TAP ms
+  for (const [k, { turn }] of glide.keys) {
+    const [x, y] = GLIDE_KEYS[k];
+    if (turn) { tr += x; tt += y; } else { mx += x; my += y; }
+  }
+  const ease = reducedMotion() ? 1 : 1 - Math.exp(-dt * 9);   // about a ninth of a second to reach full speed, and to stop
+  glide.vx += (mx * PAN_SPEED - glide.vx) * ease;
+  glide.vy += (my * PAN_SPEED - glide.vy) * ease;
+  glide.vr += (tr * TURN_SPEED - glide.vr) * ease;
+  glide.vt += (tt * TILT_SPEED - glide.vt) * ease;
+  V.tx += glide.vx * dt;
+  V.ty += glide.vy * dt;
+  if (glide.vr || glide.vt) {
+    L.rz = clamp(L.rz + glide.vr * dt, LIMITS.rz[0], LIMITS.rz[1]);
+    L.rx = clamp(L.rx + glide.vt * dt, LIMITS.rx[0], LIMITS.rx[1]);
+    glide.turned = true;
+  }
+  V.fit = false;
+  applyStackView(false);
+  const still = !glide.keys.size && Math.abs(glide.vx) < 4 && Math.abs(glide.vy) < 4 && Math.abs(glide.vr) < 0.5 && Math.abs(glide.vt) < 0.5;
+  if (still) return stopGlide();
+  glide.raf = requestAnimationFrame(glideTick);
+}
+document.addEventListener('keyup', (e) => { const h = glide.keys.get(String(e.key).toLowerCase()); if (h) h.up = true; });
+window.addEventListener('blur', () => glide.keys.clear());   // a key let go in another window still stops the glide
 function applyStackView(animate = false) {
   const el = $('.pl-stack'), L = P.layers, V = L.view;
   if (!el || !V) return;
@@ -1368,22 +1413,10 @@ document.addEventListener('keydown', (e) => {
     const cap = within(e, '.pl-shaft-cap');
     if (cap && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return crossShaft(cap.dataset.id, +cap.dataset.end); }
     const k = e.key.toLowerCase();
-    const move = { arrowleft: [56, 0], arrowright: [-56, 0], arrowup: [0, 56], arrowdown: [0, -56], a: [56, 0], d: [-56, 0], w: [0, 56], s: [0, -56] }[k];
-    if (move) {
+    if (GLIDE_KEYS[k]) {
       e.preventDefault();
-      if (e.shiftKey && k.startsWith('arrow')) {
-        if (k === 'arrowup') P.layers.rx = clamp(P.layers.rx + 5, LIMITS.rx[0], LIMITS.rx[1]);
-        if (k === 'arrowdown') P.layers.rx = clamp(P.layers.rx - 5, LIMITS.rx[0], LIMITS.rx[1]);
-        if (k === 'arrowleft') P.layers.rz = clamp(P.layers.rz + 6, LIMITS.rz[0], LIMITS.rz[1]);
-        if (k === 'arrowright') P.layers.rz = clamp(P.layers.rz - 6, LIMITS.rz[0], LIMITS.rz[1]);
-        if (P.layers.view) P.layers.view.fit = false;
-        keepLayers();
-      } else if (P.layers.view) {
-        P.layers.view.tx += move[0];
-        P.layers.view.ty += move[1];
-        P.layers.view.fit = false;
-      }
-      return applyStackView(false);
+      if (!glide.keys.has(k)) glide.keys.set(k, { turn: e.shiftKey && k.startsWith('arrow'), until: performance.now() + TAP, up: false });   // key repeat changes nothing: the glide runs while it is held
+      startGlide();
     }
     return;
   }
