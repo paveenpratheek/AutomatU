@@ -89,9 +89,10 @@ export const TOOLS = {
 export const toolFor = (key) => Object.keys(TOOLS).find((t) => TOOLS[t].key === String(key).toLowerCase()) || '';
 /* The lock is no tool: it stays on whichever is taken, so cards and regions are not moved by a slip (t-9a66529fea). */
 export const LOCK = 'k';
-const lockHtml = (on) => `<span class="sep" aria-hidden="true"></span><button type="button" class="pl-lock" data-pl="lock" aria-pressed="${on}" aria-label="Lock the design" title="${on ? 'Locked: cards and regions stay where they are. Press to unlock (K)' : 'Lock cards and regions where they are (K)'}">` +
+const VIEW_TIP = 'The stack is for viewing. Press 3 for the flat view to edit.';
+const lockHtml = (on, viewing = false) => `<span class="sep" aria-hidden="true"></span><button type="button" class="pl-lock" data-pl="lock" aria-pressed="${on}"${viewing ? ' disabled' : ''} aria-label="Lock the design" title="${viewing ? VIEW_TIP : on ? 'Locked: cards and regions stay where they are. Press to unlock (K)' : 'Lock cards and regions where they are (K)'}">` +
   `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="${on ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.6-1.7'}"/></svg>${on ? 'Locked' : 'Lock'}</button>`;
-export function ribbonHtml(tool, locked = false) {
-  return Object.entries(TOOLS).map(([k, t]) => `${k === 'card' ? '<span class="sep" aria-hidden="true"></span>' : ''}<button type="button" data-pl="tool" data-tool="${k}" aria-pressed="${k === tool}" ` +
-    `title="${t.name} (${t.key.toUpperCase()})" aria-label="${t.name}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>${t.label ? t.name : ''}</button>`).join('') + lockHtml(locked);
+export function ribbonHtml(tool, locked = false, viewing = false) {
+  return Object.entries(TOOLS).map(([k, t]) => `${k === 'card' ? '<span class="sep" aria-hidden="true"></span>' : ''}<button type="button" data-pl="tool" data-tool="${k}" aria-pressed="${!viewing && k === tool}"${viewing ? ' disabled' : ''} ` +
+    `title="${viewing ? VIEW_TIP : `${t.name} (${t.key.toUpperCase()})`}" aria-label="${t.name}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>${t.label ? t.name : ''}</button>`).join('') + lockHtml(locked, viewing);
 }

@@ -5,11 +5,12 @@
  * store's is refused and said, so two windows never write over each other.
  */
 import { H, LEAST_ZOOM, W, addProtocol, cardsHtml, copyName, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
-  requestText, roomFor, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
+  requestText, roomFor, routesOf, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
 import { addFlow, addGroup, dropFlow, dropGroup, flowsHtml, flowsOf, flowsShown, groupAt, groupsOf, isOpen, linesIn, putIn, raise, setFlow, setGroup, shownBy, step } from './flows.js';
 import { go, history, keyOf, recite, remember } from './history.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
+import { DEFAULT_LAYERS, LAYERS_KEY, LIMITS, clamp, clampLayers, fitStack, layersBarHtml, layersBtnHtml, layersHint, layersHtml, pickGroup, placeForGroup, stackOf } from './layers.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
 import { protocolFrom, reposHtml } from './repotree.js';
 import { setShape } from './shapes.js';
@@ -26,13 +27,33 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), here: '*', locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set() };
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), here: '*', locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set(),
+  layers: { ...DEFAULT_LAYERS, hover: '', view: null, stack: null } };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false;
 
 const DKEY = 'automatu.design';
 /* Locked designs are remembered here and not in the store: a lock guards the hand, not the design (t-149d59b8ab). */
 const LKEY = 'automatu.planner.locked';
 const locks = () => { try { const was = JSON.parse(localStorage.getItem(LKEY)); return Array.isArray(was) ? was : []; } catch (_) { return []; } };
+/* The 3D Layers view is remembered per design in this browser beside the lock (box 45.21). */
+const YKEY = 'automatu.planner.layers';
+const layerPrefs = () => { try { const was = JSON.parse(localStorage.getItem(YKEY)); return was && typeof was === 'object' ? was : {}; } catch (_) { return {}; } };
+function keepLayers() {
+  if (!P.d) return;
+  const all = layerPrefs(), L = P.layers;
+  all[P.d.id] = { on: !!L.on, group: L.group || '', rx: L.rx, rz: L.rz, spread: L.spread };
+  try { localStorage.setItem(YKEY, JSON.stringify(all)); } catch (_) { /* a private window keeps none */ }
+}
+function toggleLayers(next) {
+  if (!P.d) return;
+  const on = next === undefined ? !P.layers.on : !!next;
+  if (P.layers.on === on) return;
+  P.layers.on = on; P.layers.only = ''; P.layers.hover = ''; P.layers.view = null;
+  if (on) { P.menu = null; P.naming = null; P.dig = null; P.kindEdit = P.flowEdit = P.groupEdit = null; }
+  keepLayers();
+  drawSpace();
+  if (!on) applyView();
+}
 function lock() {
   P.locked = !P.locked;
   try { localStorage.setItem(LKEY, JSON.stringify(locks().filter((id) => id !== P.d.id).concat(P.locked ? P.d.id : []))); } catch (_) { /* a private window keeps none */ }
@@ -107,6 +128,10 @@ export const planner = {
     if (d.pl === 'undo' || d.pl === 'redo') return stepBack(d.pl === 'redo');
     if (d.pl === 'tool') return take(d.tool);
     if (d.pl === 'lock') return lock();
+    if (d.pl === 'layers') return toggleLayers();
+    if (d.pl === 'layer') return pickLayer(d.f);
+    if (d.pl === 'lgroup') return switchLayerGroup(d.g);
+    if (d.pl === 'shaft') return;   // double-click or Enter crosses the tunnel shaft
     if (d.pl === 'region') return pickRegion(d.id);
     if (d.pl === 'kind') { P.kind = d.k; P.kindEdit = null; return P.tool === 'connect' ? drawLegend() : take('connect'); }
     if (d.pl.startsWith('kind') || d.pl === 'unkind') return editKind(d);
@@ -145,8 +170,12 @@ export const planner = {
     if (d.pl === 'drop') { P.dialog = ''; return change(dropCard(P.d, P.sel), null); }
     if (d.pl === 'shape') return change(setShape(P.d, P.sel, d.shape));
     if (d.pl === 'twin') { const r = duplicate(P.d, P.sel); change(r.d, r.id); return show(r.id); }
-    if (d.pl === 'zoom') { const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8)); }
+    if (d.pl === 'zoom') {
+      if (P.layers.on) return zoomStack(d.by === '1' ? 1.2 : 0.84);
+      const r = $('#plspace').getBoundingClientRect(); return zoomAt(r.width / 2, r.height / 2, P.view.z * (d.by === '1' ? 1.25 : 0.8));
+    }
     if (d.pl === 'fit') {   // the place one is in, once that is shown the whole design, and then back to the same place
+      if (P.layers.on) return fitStackNow(true);
       if (P.view.fit && P.view.place) { P.from = P.place || placeMiddle(); P.place = 'all'; } else P.place = P.view.fit && P.place === 'all' ? P.from : here();
       P.view = null; return applyView();
     }
@@ -165,7 +194,7 @@ export const planner = {
   },
 
   escape() {
-    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.kindEdit || P.flowEdit || P.groupEdit) { P.kindEdit = P.flowEdit = P.groupEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.dig) { P.dig = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region || P.tunnel) { P.sel = P.region = P.tunnel = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
+    if (P.menu) closeMenu(true); else if (P.dialog) closeDialog(); else if (P.layers.on && P.layers.only) { P.layers.only = ''; P.layers.hover = ''; drawSpace(); } else if (P.layers.on) toggleLayers(false); else if (P.kindEdit || P.flowEdit || P.groupEdit) { P.kindEdit = P.flowEdit = P.groupEdit = null; drawLegend(); } else if (P.naming) { P.naming = null; draw(); } else if (P.dig) { P.dig = null; draw(); } else if (P.tool !== 'select') take('select'); else if (P.sel || P.region || P.tunnel) { P.sel = P.region = P.tunnel = null; draw(); } else if (P.flow) { P.flow = ''; draw(); } else if (P.full) fullScreen(false); else return false;
     return true;
   },
 };
@@ -173,7 +202,10 @@ export const planner = {
 async function open(id) {
   try {
     P.d = await ask('/design?id=' + id);
-    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), tunnel: null, dig: null, place: null, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set() });
+    const saved = clampLayers(layerPrefs()[id] || {});
+    const jump = saved.on && saved.group ? placeForGroup(P.d, saved.group) : null;
+    Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), tunnel: null, dig: null, place: jump, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set(),
+      layers: { ...saved, only: '', hover: '', view: null, stack: null } });
     keepOpen(id);
   } catch (e) { P.failed = 'That design could not be opened: ' + e.message; }
   host.redraw(); draw();
@@ -366,12 +398,13 @@ function pickLine(e) {
 /* Drawn again only when it changed, keeping the button the keyboard is on. */
 function drawLegend() {
   P.here = P.d ? hereGroup() : '*';
-  const el = $('.pl-legend'), html = flowsHtml(P) + legendHtml(P);
+  const el = $('.pl-legend');
+  const html = P.d && P.layers.on && P.layers.stack ? layersBarHtml(P, P.layers.stack) : flowsHtml(P) + legendHtml(P);
   if (!el || el.dataset.html === html) return;
   const on = el.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   const came = el.hidden !== !html;
   el.innerHTML = html; el.dataset.html = html; el.hidden = !html;
-  if (came && P.view && P.view.fit) { P.view = null; applyView(); }   // a design shown whole makes room for the bar
+  if (came && !P.layers.on && P.view && P.view.fit) { P.view = null; applyView(); }   // a design shown whole makes room for the bar
   const back = on && on.pl && [...el.querySelectorAll('button')].find((b) => ['pl', 'k', 'f', 'g', 'color', 'dash'].every((k) => b.dataset[k] === on[k]));
   if (back) back.focus({ preventScroll: true });
 }
@@ -502,7 +535,10 @@ function drawFrame() {
 const sized = new ResizeObserver(([e]) => {
   const now = { w: e.contentRect.width, h: e.contentRect.height };
   if (!now.w || !P.d || e.target !== $('#plspace')) return;
-  if (P.room && P.view && (P.room.w !== now.w || P.room.h !== now.h)) { P.view = roomFor(P.view, P.room, now); applyView(); }
+  if (P.layers.on && P.layers.stack && (!P.layers.view || P.layers.view.fit)) {
+    P.layers.view = fitStack(P.layers.stack, now.w, now.h, P.layers, true);
+    applyStackView(false);
+  } else if (P.room && P.view && (P.room.w !== now.w || P.room.h !== now.h)) { P.view = roomFor(P.view, P.room, now); applyView(); }
   P.room = now;
 });
 
@@ -690,9 +726,9 @@ function drawMid() {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
     mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span><button type="button" class="sidebtn pl-step" data-pl="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${TURN}</button><button type="button" class="sidebtn pl-step again" data-pl="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${TURN}</button>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('full', `${CORNERS}<span></span>`)}</div>` +
-      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div><svg class="pl-nums" width="1" height="1" aria-hidden="true"></svg></div>' +
-      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Flows, and lines with what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out">−</button>' +
-      '<button type="button" data-pl="fit">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in">+</button></div></div>';
+      '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div><svg class="pl-nums" width="1" height="1" aria-hidden="true"></svg></div><div id="pllayers" class="pl-layers" hidden></div>' +
+      '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Flows, and lines with what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out" title="Zoom out">−</button>' +
+      '<button type="button" data-pl="fit" title="Fit to view">Fit</button><button type="button" data-pl="zoom" data-by="1" aria-label="Zoom in" title="Zoom in">+</button></div></div>';
   }
   if (P.space !== $('#plspace')) { sized.disconnect(); P.space = $('#plspace'); P.room = null; sized.observe(P.space); }
   drawFrame();
@@ -702,13 +738,113 @@ function drawMid() {
   drawSpace();
   applyView();
 }
+/* ------------------------------------------------------------ 3D layers */
+
+function placeCards() {
+  const far = tunnelsOf(P.d).length > 0 && P.place !== 'all';
+  const near = far ? placeAt(places(P.d, heightOf, outlines(P.d)), P.place) : null;
+  return new Set((near ? near.filter((x) => x.card).map((x) => x.card) : P.d.cards).map((c) => c.id));
+}
+function applyStackView(animate = false) {
+  const el = $('.pl-stack'), L = P.layers, V = L.view;
+  if (!el || !V) return;
+  const strokeS = Math.max(1, 0.85 / Math.max(0.15, V.z));
+  el.classList.toggle('smooth', !!animate);
+  el.style.setProperty('--rx', `${L.rx}deg`);
+  el.style.setProperty('--rz', `${L.rz}deg`);
+  el.style.setProperty('--spread', `${Math.round(L.spread * (V.zScale || 1))}px`);
+  el.style.setProperty('--z', V.z);
+  el.style.setProperty('--s', strokeS);
+  el.style.transform = `translate(${V.tx}px,${V.ty}px) scale3d(${V.z},${V.z},${V.z}) rotateX(${L.rx}deg) rotateZ(${L.rz}deg)`;
+}
+function fitStackNow(animate = false) {
+  const space = $('#plspace');
+  if (!space || !P.layers.stack) return;
+  const r = space.getBoundingClientRect();
+  P.layers.rx = DEFAULT_LAYERS.rx; P.layers.rz = DEFAULT_LAYERS.rz;
+  P.layers.view = fitStack(P.layers.stack, r.width, r.height, P.layers, true);
+  keepLayers();
+  applyStackView(animate);
+}
+function zoomStack(factor) {
+  const V = P.layers.view;
+  if (!V) return;
+  V.z = clamp(V.z * factor, LIMITS.z[0], LIMITS.z[1]);
+  V.fit = false;
+  applyStackView(false);
+}
+function pickLayer(fid) {
+  if (P.moved) { P.moved = false; return; }
+  if (!P.layers.on) return;
+  P.layers.only = P.layers.only === fid ? '' : fid;
+  P.layers.hover = '';
+  drawSpace();
+}
+function hoverLayer(fid) {
+  if (!P.layers.on || P.layers.only || P.drag) return;
+  if (P.layers.hover === fid) return;
+  P.layers.hover = fid;
+  const stack = $('.pl-stack');
+  if (stack) stack.classList.toggle('hovering', !!fid);
+  for (const el of document.querySelectorAll('.pl-plane.flow')) {
+    const on = !!fid && el.dataset.f === fid;
+    el.classList.toggle('hover', on);
+    el.classList.toggle('dim', !!fid && !on);
+  }
+  for (const el of document.querySelectorAll('.pl-lrow')) el.classList.toggle('hover', !!fid && el.dataset.f === fid);
+}
+function switchLayerGroup(gid) {
+  if (!P.d || !P.layers.on) return;
+  P.layers.group = gid; P.layers.only = ''; P.layers.hover = ''; P.layers.view = null;
+  const hereIds = placeCards();
+  const inHere = stackOf(P.d, gid, hereIds).layers.some((x) => x.lines.length);
+  if (!inHere) {
+    const jump = placeForGroup(P.d, gid);
+    if (jump) P.place = jump;
+  }
+  keepLayers();
+  drawSpace();
+}
+function crossShaft(id, end) {
+  const t = tunnelsOf(P.d).find((x) => x.id === id);
+  if (!t) return;
+  const r = endRect(P.d, t, end);
+  P.place = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  P.layers.group = ''; P.layers.only = ''; P.layers.hover = ''; P.layers.view = null;
+  P.view = null;
+  keepLayers();
+  drawSpace();
+}
+
 function drawRegions() { const flow = shownBy(P.d, P.flow); $('.pl-regions').innerHTML = regionsHtml(P) + tunnelsHtml(P, flow && ((l) => flow.no.has(l))); }
 function drawSpace() {
-  $('#plspace').dataset.tool = P.tool;
-  $('#plspace').classList.toggle('locked', P.locked);
-  const kit = $('.pl-kit'), on = kit.contains(document.activeElement), lockOn = on && document.activeElement.dataset.pl === 'lock';
-  kit.innerHTML = ribbonHtml(P.tool, P.locked);
-  if (on) kit.querySelector(lockOn ? '.pl-lock' : `[data-tool=${P.tool}]`).focus({ preventScroll: true });
+  const space = $('#plspace'), world = $('#plworld'), layerBox = $('#pllayers');
+  space.dataset.tool = P.layers.on ? 'layers' : P.tool;
+  space.classList.toggle('locked', P.locked && !P.layers.on);
+  space.classList.toggle('layers', P.layers.on);
+  const kit = $('.pl-kit'), on = kit.contains(document.activeElement), activePl = on && document.activeElement.dataset.pl;
+  kit.innerHTML = ribbonHtml(P.tool, P.locked, P.layers.on) + layersBtnHtml(P.layers.on);
+  if (on) {
+    const sel = activePl === 'layers' ? '.pl-layers-btn' : activePl === 'lock' ? '.pl-lock' : `[data-tool=${P.tool}]`;
+    const btn = kit.querySelector(sel);
+    if (btn && !btn.disabled) btn.focus({ preventScroll: true });
+  }
+  if (P.layers.on) {
+    world.hidden = true; layerBox.hidden = false;
+    const cardIds = placeCards();
+    const gid = pickGroup(P.d, P.layers.group, cardIds);
+    P.layers.group = gid;
+    const stack = stackOf(P.d, gid, cardIds);
+    if (P.layers.only && !stack.layers.some((x) => x.id === P.layers.only)) P.layers.only = '';
+    P.layers.stack = stack;
+    const r = space.getBoundingClientRect();
+    if (!P.layers.view) P.layers.view = fitStack(stack, r.width || 960, r.height || 640, P.layers, true);
+    layerBox.innerHTML = layersHtml(P, stack, routesOf(P.d));
+    $('.pl-hint').innerHTML = layersHint(P, stack);
+    drawLegend(); drawMenu();
+    return;
+  }
+  world.hidden = false; layerBox.hidden = true; layerBox.innerHTML = '';
   drawRegions();
   $('.pl-set').innerHTML = cardsHtml(P); $('.pl-hint').innerHTML = spaceHint(P); drawLines(); drawLegend(); drawMenu(); }
 function drawLines() {
@@ -737,6 +873,7 @@ function drawMenu() {
 
 const LEGEND = 314;   // what the bar at the right covers, left free when a design is shown whole and there is room
 function applyView() {
+  if (P.layers.on) return applyStackView(false);
   const space = $('#plspace'), r = space.getBoundingClientRect();
   if (!P.view) {
     const flow = shownBy(P.d, P.flow), far = tunnelsOf(P.d).length > 0 && P.place !== 'all';   // Fit shows the chosen flow's cards, and with tunnels one place at a time
@@ -775,7 +912,7 @@ const within = (e, sel) => (e.target.closest ? e.target.closest(sel) : null);
 /* A right click on a line or a card opens its menu, whichever tool is taken; anywhere else the browser keeps its own. */
 document.addEventListener('contextmenu', (e) => {
   const space = P.d && within(e, '#plspace');
-  if (!space || P.drag || within(e, 'input, .pl-legend')) return;
+  if (!space || P.drag || P.layers.on || within(e, 'input, .pl-legend')) return;
   if (within(e, '.pl-menu')) return e.preventDefault();
   let el = e.target;
   if (!within(e, '.pl-card, .hit')) { space.dataset.tool = 'select'; el = document.elementFromPoint(e.clientX, e.clientY) || el; space.dataset.tool = P.tool; }   // a tool that draws looks past them
@@ -819,6 +956,14 @@ document.addEventListener('pointerdown', (e) => {
   if (P.menu) closeMenu();
   if (e.button !== 0 || !P.d || !within(e, '#plspace')) return;
   if (within(e, '.pl-kit, .pl-zoom, .pl-legend, [data-plr]')) return;
+  if (P.layers.on) {
+    if (document.activeElement && document.activeElement.matches && document.activeElement.matches('input, textarea, select')) document.activeElement.blur();
+    if (!within(e, '.pl-shaft-cap')) e.preventDefault();   // stop Shift+drag from selecting page text while keeping shaft clicks focusable
+    P.moved = false;
+    const V = P.layers.view || { tx: 0, ty: 0, z: 1 };
+    P.drag = { kind: e.shiftKey ? 'pan3d' : 'turn3d', x: e.clientX, y: e.clientY, rx: P.layers.rx, rz: P.layers.rz, tx: V.tx, ty: V.ty, over: true };
+    return;
+  }
   const out = within(e, '[data-out]'), card = within(e, '.pl-card'), p = inSpace(e), corner = within(e, '[data-corner]'), tag = within(e, '[data-rid]');
   P.moved = false;
   if (P.tool === 'pan') { P.drag = { kind: 'space', x: e.clientX, y: e.clientY, tx: P.view.tx, ty: P.view.ty }; P.moved = true; return; }
@@ -866,6 +1011,16 @@ document.addEventListener('pointermove', (e) => {
   if (!D) return showNear(e);
   if (!$('#plspace')) return;
   if (D.over && !P.moved) { if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 4) return; P.moved = true; }
+  if (D.kind === 'turn3d') {
+    P.layers.rx = Math.round(clamp(D.rx - (e.clientY - D.y) * 0.25, LIMITS.rx[0], LIMITS.rx[1]) * 10) / 10;
+    P.layers.rz = Math.round(clamp(D.rz + (e.clientX - D.x) * 0.35, LIMITS.rz[0], LIMITS.rz[1]) * 10) / 10;
+    if (P.layers.view) P.layers.view.fit = false;
+    return applyStackView(false);
+  }
+  if (D.kind === 'pan3d') {
+    if (P.layers.view) { P.layers.view.tx = D.tx + e.clientX - D.x; P.layers.view.ty = D.ty + e.clientY - D.y; P.layers.view.fit = false; }
+    return applyStackView(false);
+  }
   if (D.kind === 'space') { P.view.tx = D.tx + e.clientX - D.x; P.view.ty = D.ty + e.clientY - D.y; P.view.fit = false; return applyView(); }
   const p = inSpace(e);
   if (D.kind === 'line') { D.x = p.x; D.y = p.y; if (D.loose) D.from.right = p.x >= D.at.from; return drawLines(); }
@@ -900,6 +1055,7 @@ document.addEventListener('pointerup', (e) => {
   const D = P.drag;
   P.drag = null;
   if (!D || !$('#plspace')) return;
+  if (D.kind === 'turn3d' || D.kind === 'pan3d') { if (P.moved) { keepLayers(); setTimeout(() => { P.moved = false; }); } return; }
   if (D.kind === 'new') { const p = inSpace(e); return ownCard({ x: Math.round(p.x - W / 2), y: Math.round(p.y - H / 2) }); }
   if (D.kind === 'region') {
     if (!D.box || Math.hypot(inSpace(e).x - D.x, inSpace(e).y - D.y) < 12) return drawRegions();   // a click draws nothing
@@ -945,12 +1101,37 @@ function endOf(e) {
 document.addEventListener('pointercancel', () => { if (P.drag) { P.drag = null; if ($('#plspace')) drawSpace(); } });
 document.addEventListener('wheel', (e) => {
   const sp = within(e, '#plspace');
-  if (!sp || !P.view || within(e, '.pl-legend')) return;
+  if (!sp || within(e, '.pl-legend')) return;
+  if (P.layers.on) {
+    if (!P.layers.view) return;
+    e.preventDefault();
+    return zoomStack(Math.exp(-e.deltaY * 0.0014));
+  }
+  if (!P.view) return;
   e.preventDefault();
   if (P.menu) closeMenu();
   const r = sp.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, P.view.z * Math.exp(-e.deltaY * 0.0015));
 }, { passive: false });
+
+document.addEventListener('pointerover', (e) => {
+  if (!P.layers.on) return;
+  const hit = within(e, '.pl-plane.flow, .pl-lrow');
+  if (hit && hit.dataset.f) hoverLayer(hit.dataset.f);
+});
+document.addEventListener('pointerout', (e) => {
+  if (!P.layers.on || !P.layers.hover) return;
+  const hit = within(e, '.pl-plane.flow, .pl-lrow');
+  const next = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('.pl-plane.flow, .pl-lrow') : null;
+  if (hit && (!next || next.dataset.f !== hit.dataset.f)) hoverLayer(next && next.dataset.f ? next.dataset.f : '');
+});
+document.addEventListener('dblclick', (e) => {
+  if (!P.layers.on) return;
+  const sh = within(e, '.pl-shaft');
+  if (!sh) return;
+  e.preventDefault();
+  crossShaft(sh.dataset.shaft, +sh.dataset.other);
+});
 
 /* A library card dragged onto the space lands where it is let go; a protocol, on the card it is let go over. */
 const CARD = 'text/x-plan-card', KIND = 'text/x-plan-protocol';
@@ -961,10 +1142,12 @@ document.addEventListener('dragstart', (e) => {
   else if (s) e.dataTransfer.setData(KIND, JSON.stringify({ repo: s.dataset.repo, file: s.dataset.file, kind: s.dataset.kind, role: s.dataset.role }));
 });
 document.addEventListener('dragover', (e) => {
+  if (P.layers.on) return;
   const types = e.dataTransfer.types;
   if (within(e, '#plspace') && types.includes(CARD) || within(e, '.pl-card') && types.includes(KIND)) e.preventDefault();
 });
 document.addEventListener('drop', (e) => {
+  if (P.layers.on) return;
   const kind = P.d && e.dataTransfer.getData(KIND), onto = kind && within(e, '.pl-card');
   if (onto) {
     e.preventDefault();
@@ -986,13 +1169,41 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const way = keyOf(e);
-  if (way && P.d && !P.dialog && $('#plspace') && !(e.target.matches && e.target.matches('input, textarea, [contenteditable]'))) { e.preventDefault(); return stepBack(way === 'redo'); }   // in a field the browser undoes the typing
-  if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  if (way && P.d && !P.dialog && !P.layers.on && $('#plspace') && !(e.target.matches && e.target.matches('input, textarea, [contenteditable]'))) { e.preventDefault(); return stepBack(way === 'redo'); }   // in a field the browser undoes the typing
+  if (!P.d || P.dialog || !$('#plspace') || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.target.matches && e.target.matches('[data-plr]')) { if (e.key === 'Enter') { e.preventDefault(); named(e.target.value); } return; }
   if (e.key === 'Enter' && P.flowEdit && within(e, '[data-plflow]')) { e.preventDefault(); return editFlow({ pl: P.flowEdit.id ? 'flowclose' : 'flowadd' }); }
   if (e.key === 'Enter' && P.groupEdit && within(e, '[data-plgroup]')) { e.preventDefault(); return editGroup({ pl: P.groupEdit.id ? 'groupclose' : 'groupadd' }); }
   if (e.key === 'Enter' && P.kindEdit && within(e, '[data-plk]')) { e.preventDefault(); return editKind({ pl: P.kindEdit.id ? 'kindclose' : 'kindadd' }); }
   if (e.target.matches && e.target.matches('input, textarea, select, [contenteditable]')) return;
+  if (P.layers.on) {
+    if (!e.shiftKey && e.key === LAYERS_KEY) { e.preventDefault(); return toggleLayers(false); }
+    const plane = within(e, '.pl-plane.flow');
+    if (plane && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return pickLayer(plane.dataset.f); }
+    const cap = within(e, '.pl-shaft-cap');
+    if (cap && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return crossShaft(cap.dataset.id, +cap.dataset.end); }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && (e.target === document.body || within(e, '.pl-stage3d'))) {
+      e.preventDefault();
+      if (e.shiftKey && P.layers.view) {
+        if (e.key === 'ArrowLeft') P.layers.view.tx -= 32;
+        if (e.key === 'ArrowRight') P.layers.view.tx += 32;
+        if (e.key === 'ArrowUp') P.layers.view.ty -= 32;
+        if (e.key === 'ArrowDown') P.layers.view.ty += 32;
+        P.layers.view.fit = false;
+      } else {
+        if (e.key === 'ArrowUp') P.layers.rx = clamp(P.layers.rx + 4, LIMITS.rx[0], LIMITS.rx[1]);
+        if (e.key === 'ArrowDown') P.layers.rx = clamp(P.layers.rx - 4, LIMITS.rx[0], LIMITS.rx[1]);
+        if (e.key === 'ArrowLeft') P.layers.rz = clamp(P.layers.rz - 6, LIMITS.rz[0], LIMITS.rz[1]);
+        if (e.key === 'ArrowRight') P.layers.rz = clamp(P.layers.rz + 6, LIMITS.rz[0], LIMITS.rz[1]);
+        if (P.layers.view) P.layers.view.fit = false;
+        keepLayers();
+      }
+      return applyStackView(false);
+    }
+    return;
+  }
+  if (e.shiftKey) return;
+  if (e.key === LAYERS_KEY) { e.preventDefault(); return toggleLayers(true); }
   if (e.key === 'Enter' && within(e, '[data-tool=card]')) { e.preventDefault(); return ownCard(); }
   if (e.key.toLowerCase() === LOCK) { e.preventDefault(); return lock(); }
   const tool = toolFor(e.key);
@@ -1013,6 +1224,16 @@ document.addEventListener('keydown', (e) => {
 const HINT = 'Write its name or place, never the token. Agents can read this.';
 
 document.addEventListener('input', (e) => {
+  if (e.target.matches && e.target.matches('[data-plspread]')) {
+    P.layers.spread = clamp(+e.target.value, LIMITS.spread[0], LIMITS.spread[1]);
+    const out = $('.pl-spread i');
+    if (out) out.textContent = `${P.layers.spread} px`;
+    if (P.layers.view && P.layers.view.fit && P.layers.stack) {
+      const r = $('#plspace').getBoundingClientRect();
+      P.layers.view = fitStack(P.layers.stack, r.width, r.height, P.layers, true);
+    }
+    return applyStackView(false);
+  }
   if (e.target.id === 'plq') { P.q = e.target.value; return drawLeft(); }
   if (e.target.matches && e.target.matches('[data-plbox]')) { P.bq = e.target.value; return drawFound(); }
   if (P.flowEdit && e.target.matches && e.target.matches('[data-plflow]')) return typeFlow(e.target.value);
@@ -1035,6 +1256,11 @@ document.addEventListener('input', (e) => {
   later(`${P.sel} ${k}`);
 });
 document.addEventListener('change', (e) => {
+  if (e.target.matches && e.target.matches('[data-plspread]')) {
+    P.layers.spread = clamp(+e.target.value, LIMITS.spread[0], LIMITS.spread[1]);
+    keepLayers();
+    return applyStackView(false);
+  }
   if (P.flowEdit && e.target.matches && e.target.matches('[data-plfgroup]')) {   // a flow's group
     const E = P.flowEdit; E.g = e.target.value;
     if (E.id) { P.gopen.set(E.g, true); P.d = putIn(P.d, E.id, E.g); P.flowEdit = { ...E }; drawLegend(); later('flowgroup ' + E.id); $('[data-plfgroup]').focus({ preventScroll: true }); }

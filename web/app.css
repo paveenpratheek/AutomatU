@@ -1287,3 +1287,100 @@ li > .pl-kform { border-bottom: 1px solid var(--line); }
 .pl-left :focus-visible, .pl-mid button:focus-visible, .pl-win :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 @media (max-width: 1180px) { .pl-left { width: 240px; } }
 @media (prefers-reduced-motion: reduce) { .pl-chev { transition: none; } }
+
+/* ---------- Build Planner 3D Layers view (box 45.21, t-47373f3e39, t-5d81ad7411) */
+.pl-kit button:disabled { opacity: 0.38; cursor: default; background: transparent; color: var(--ink-3); }
+.pl-kit button:disabled:hover { background: transparent; color: var(--ink-3); }
+.pl-space.layers { background-image: none; background-color: var(--paper-2); }
+.pl-space.layers .pl-tip { max-width: calc(100% - 156px); }
+.pl-world[hidden], .pl-layers[hidden] { display: none; }
+.pl-layers { position: absolute; inset: 0; }
+.pl-stage3d { position: relative; width: 100%; height: 100%; overflow: hidden; perspective: 1800px; perspective-origin: 50% 50%; outline: 0; }
+.pl-stage3d:focus-visible { box-shadow: inset 0 0 0 2px var(--ink); }
+.pl-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+.pl-stack { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; transform-origin: 50% 50%; }
+.pl-stack.smooth { transition: transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1); }
+
+/* Base and flow planes */
+.pl-plane { position: absolute; inset: 0; box-sizing: border-box; border: calc(1.2px / var(--z, 1)) solid #DCDCD8; border-radius: 14px; background: rgba(255, 255, 255, 0.82); transform-style: preserve-3d; }
+.pl-plane.base { background: rgba(250, 250, 250, 0.96); border-color: #D2D2CE; box-shadow: 0 18px 40px rgba(31, 30, 29, 0.08); pointer-events: none; transform: translateZ(0); }
+.pl-plane.flow { transform: translateZ(calc(var(--lvl) * var(--spread, 90px) + var(--lift, 0px))); transition: transform 160ms ease, opacity 160ms ease, border-color 140ms ease, box-shadow 140ms ease; cursor: pointer; }
+.pl-plane.flow.hover { --lift: 22px; border-color: #A8A7A2; background: rgba(255, 255, 255, 0.92); }
+.pl-plane.flow.dim { opacity: 0.14; }
+.pl-stack.isolated .pl-plane.flow.dim { opacity: 0.05; pointer-events: none; }
+.pl-plane.flow.on { border: calc(2.5px / var(--z, 1)) solid var(--hot); background: rgba(255, 255, 255, 0.94); box-shadow: 0 0 0 calc(4px / var(--z, 1)) var(--hot-soft); }
+.pl-plane.flow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Layer title along the plane's left edge (Geist 12px --ink-3, scaled for readability when zoomed out) */
+.pl-lname { position: absolute; left: 16px; top: 14px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid #DFDFDC; border-radius: 8px; background: rgba(255, 255, 255, 0.95); font-family: var(--sans); font-size: 12px; font-weight: 500; color: var(--ink-3); white-space: nowrap; pointer-events: none; transform: scale(var(--s, 1)); transform-origin: left top; }
+.pl-lname i { font-family: var(--mono); font-style: normal; font-size: 11px; color: var(--ink-4); }
+.pl-plane.flow.on .pl-lname { border-color: var(--hot); background: var(--hot-soft); color: var(--hot-ink); }
+.pl-plane.flow.on .pl-lname i { color: var(--hot-ink); }
+.pl-plane.base .pl-lname.base-tag { color: var(--ink-4); }
+.pl-lempty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(var(--s, 1)); font-size: 13px; color: var(--ink-4); pointer-events: none; }
+
+/* Soft region outlines and flat white card chips on the base plane */
+.pl-r3 { position: absolute; box-sizing: border-box; border: 1px solid #DEDCD6; border-radius: 14px; background: rgba(120, 116, 104, 0.06); pointer-events: none; }
+.pl-r3 span { position: absolute; left: 8px; bottom: calc(100% + 4px); font-size: 13px; font-weight: 500; color: var(--ink-4); white-space: nowrap; transform: scale(var(--s, 1)); transform-origin: left bottom; }
+.pl-chip { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 8px 14px; border: 1px solid #DADADA; border-radius: 14px; background: #FFFFFF; color: var(--ink); overflow: hidden; pointer-events: none; transition: opacity 160ms ease; }
+.pl-chip b { font-size: 13px; font-weight: 500; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pl-chip span { font-size: 11px; color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-chip.s-store { border-radius: 5px; border-color: #ABA9A2; padding-top: 13px; background: linear-gradient(#ABA9A2, #ABA9A2) 0 7px / 100% 1.5px no-repeat #FFFFFF; }
+.pl-chip.s-person { border-radius: 46px; border-color: #ABA9A2; padding: 8px 24px; }
+.pl-chip.s-files { border-color: #ABA9A2; }
+.pl-chip.dim { opacity: 0.28; }
+
+/* Layer SVG traces and step numbers */
+.pl-trace { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.pl-trace path { fill: none; stroke: var(--c, #9A9993); stroke-width: max(2px, 1.6px / var(--z, 1)); stroke-dasharray: var(--d, none); }
+.pl-trace .pl-line.kind > path { stroke-width: max(2.4px, 2px / var(--z, 1)); }
+.pl-trace .step > g { transform: scale(var(--s, 1)); }
+.pl-trace .step.beside > g { transform: scale(var(--s, 1)) translateX(15px); }
+.pl-trace .step.above > g { transform: scale(var(--s, 1)) translateY(-15px); }
+.pl-trace .step circle { fill: var(--c, var(--ink-3)); stroke: #FFFFFF; stroke-width: 2; }
+.pl-trace .step text { fill: #FFFFFF; font-family: var(--mono); font-size: 11px; font-weight: 600; }
+
+/* Vertical card pins and shared-line vias (counter-rotated around Z so they stay crisp at any turn angle) */
+.pl-pin { position: absolute; width: max(2px, 1.8px / var(--z, 1)); height: calc(var(--top) * var(--spread, 90px)); background: rgba(31, 30, 29, 0.58); transform-origin: 50% 0; transform: translateX(-50%) rotateZ(calc(-1 * var(--rz, -38deg))) rotateX(90deg); pointer-events: none; transition: opacity 160ms ease; }
+.pl-pin::before { content: ""; position: absolute; left: 50%; top: -3px; width: max(6px, 4.5px / var(--z, 1)); height: max(6px, 4.5px / var(--z, 1)); border-radius: 50%; background: var(--ink); transform: translateX(-50%); }
+.pl-pin.dim { opacity: 0.1; }
+.pl-via { position: absolute; width: max(3px, 2.4px / var(--z, 1)); height: calc(var(--span) * var(--spread, 90px)); background: var(--c, #9A9993); transform-origin: 50% 0; transform: translate3d(-50%, 0, calc(var(--from) * var(--spread, 90px))) rotateZ(calc(-1 * var(--rz, -38deg))) rotateX(90deg); pointer-events: none; transition: opacity 160ms ease; }
+.pl-via::before, .pl-via::after { content: ""; position: absolute; left: 50%; width: max(7px, 5px / var(--z, 1)); height: max(7px, 5px / var(--z, 1)); border-radius: 50%; background: #FFFFFF; border: max(2px, 1.5px / var(--z, 1)) solid var(--c, #9A9993); transform: translateX(-50%); box-sizing: border-box; }
+.pl-via::before { top: -3.5px; }
+.pl-via::after { bottom: -3.5px; }
+.pl-via.dim { opacity: 0.08; }
+
+/* Vertical tunnel shafts piercing all layers */
+.pl-shaft { position: absolute; transform-style: preserve-3d; pointer-events: none; }
+.pl-shaft-base { position: absolute; inset: 0; box-sizing: border-box; border: 12px solid #757170; border-radius: 18px; background: rgba(180, 199, 231, 0.72); pointer-events: auto; cursor: pointer; }
+.pl-shaft-wall { position: absolute; left: 0; top: 0; height: calc(var(--top) * var(--spread, 90px)); box-sizing: border-box; border-left: 2px solid #757170; border-right: 2px solid #757170; background: rgba(180, 199, 231, 0.24); pointer-events: none; }
+.pl-shaft-wall.north { transform-origin: 50% 0; transform: rotateX(90deg); }
+.pl-shaft-wall.south { top: 100%; transform-origin: 50% 0; transform: rotateX(90deg); }
+.pl-shaft-wall.west { transform-origin: 0 0; transform: rotateZ(90deg) rotateX(90deg); }
+.pl-shaft-wall.east { left: 100%; transform-origin: 0 0; transform: rotateZ(90deg) rotateX(90deg); }
+.pl-shaft-cap { position: absolute; inset: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 0; border: 10px solid #757170; border-radius: 16px; background: rgba(180, 199, 231, 0.78); color: var(--ink); transform: translateZ(calc(var(--top) * var(--spread, 90px) + 2px)); pointer-events: auto; cursor: pointer; }
+.pl-shaft-cap:hover, .pl-shaft-cap:focus-visible { border-color: var(--ink); background: #B4C7E7; }
+.pl-shaft-name { position: absolute; left: 50%; bottom: calc(100% + 14px); display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid #E4E4E4; border-radius: 8px; background: #FFFFFF; color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: 0 4px 12px rgba(31, 30, 29, 0.10); transform: translateX(-50%) scale(var(--s, 1)); transform-origin: center bottom; }
+.pl-stack-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: 12px 18px; border: 1px solid #E4E4E4; border-radius: 12px; background: #FFFFFF; font-size: 13px; color: var(--ink-3); box-shadow: 0 6px 20px rgba(31, 30, 29, 0.10); pointer-events: none; }
+
+/* Right bar while in 3D Layers mode */
+.pl-lhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 8px 6px; }
+.pl-lhead h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.pl-lhead i { font-family: var(--mono); font-style: normal; font-size: 11px; color: var(--ink-4); }
+.pl-spread { display: flex; flex-direction: column; gap: 4px; margin: 4px 8px 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.pl-spread span { display: flex; justify-content: space-between; align-items: baseline; }
+.pl-spread i { font-family: var(--mono); font-style: normal; font-size: 11px; color: var(--ink-4); }
+.pl-spread input[type=range] { width: 100%; accent-color: var(--ink); cursor: pointer; }
+.pl-lnum { flex: none; min-width: 18px; font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--ink-4); text-align: right; }
+.pl-lrow > span { flex: 1 1 auto; }
+.pl-lrow > i { flex: none; font-family: var(--mono); font-style: normal; font-size: 12px; color: var(--ink-4); }
+.pl-lrow.hover { background: var(--paper-3); }
+.pl-lrow.on, .pl-lrow[aria-pressed=true] { background: var(--hot-soft); color: var(--hot-ink); box-shadow: inset 0 0 0 1.5px var(--hot); }
+.pl-lrow.on .pl-lnum, .pl-lrow.on > i { color: var(--hot-ink); }
+.pl-lcap { margin: 8px 8px 4px; padding: 8px 10px; border-radius: 10px; background: var(--paper-3); font-size: 12px; color: var(--ink-3); line-height: 1.4; }
+.pl-legend .pl-lhead ~ h2, .pl-legend .pl-llist ~ h2, .pl-legend .pl-lcap ~ h2 { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-stack.smooth, .pl-plane.flow, .pl-chip, .pl-pin, .pl-via { transition: none; }
+  .pl-plane.flow.hover { --lift: 0px; }
+}

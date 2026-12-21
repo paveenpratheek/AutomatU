@@ -215,7 +215,8 @@ export function routesOf(d, held = []) {
   return last.out;
 }
 const arrow = (id, color) => `<marker id="${id}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.6" markerHeight="4.6" orient="auto"><path d="M0.5 0.5 7.5 4 0.5 7.5Z" style="fill:${color}"/></marker>`;
-const ARROWS = arrow('pl-arr', PLAIN) + arrow('pl-arr-bad', 'var(--hot)') + Object.entries(COLORS).map(([k, v]) => arrow('pl-arr-' + k, v)).join('');
+export const arrowsHtml = (pre = 'pl-arr') => arrow(pre, PLAIN) + arrow(pre + '-bad', 'var(--hot)') + Object.entries(COLORS).map(([k, v]) => arrow(`${pre}-${k}`, v)).join('');
+const ARROWS = arrowsHtml();
 /* The view that shows every card and region below the tool ribbon, never larger than life. */
 const RIBBON = 56;
 export const LEAST_ZOOM = 0.05;   // far enough out to see both sides of a long tunnel
@@ -288,6 +289,19 @@ function judge(a, b, l) {
   const why = over ? against(a, b, l) : matches(a, b) === false ? `gives ${a.gives.join(', ')}, takes ${b.takes.join(', ')}` : '';
   return { over, why, bad: !!why };
 }
+/* The SVG path of one line from the flat view's routes, shared with the 3D layers
+   view (t-5d81ad7411). For a tunnel line, leg may be 'near' (into the tunnel),
+   'far' (out of the other side), or 'both'. */
+export function linePath(d, l, way, leg = 'both') {
+  const a = d.cards.find((c) => c.id === l.a), b = l.b ? d.cards.find((c) => c.id === l.b) : null;
+  const { points, dot, far } = way;
+  if (!l.t) return pathOfPoints(toEdges(points, a, b, W, heightOf), dot ? 7 : 1);
+  const near = pathOfPoints(toMiddle(toEdges(points, a, null, W, heightOf), d, l, l.e), 0);
+  if (leg === 'near') return near;
+  const out = !l.b ? looseAt(d, l) : null;
+  const other = far ? pathOfPoints(toMiddle(toEdges(far.points, null, b, W, heightOf), d, l, 1 - l.e, true), far.dot ? 7 : 1) : `M${out.from} ${out.y}H${out.to}`;
+  return leg === 'far' ? other : near + other;
+}
 /* Every line in its kind's colour and dash, with a small mark when its ends do
    not match (t-d32066435a), the one a menu is open on, and the one being drawn.
    A click on a line does nothing (t-1151cb233d), but with the Flow tool it goes
@@ -298,11 +312,9 @@ export function linesHtml(d, { drag, menu, held, kind, flow, picking } = {}) {
   const drawn = d.lines.map((l, i) => {
     const no = only ? only.no.get(l) : 0;
     if (only && !no && !picking) return '';
-    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points, dot, far } = ways[i], tunnel = l.t && tunnelsOf(d).find((t) => t.id === l.t);
+    const a = by.get(l.a), b = by.get(l.b), { over, bad, why: wrong } = judge(a, b, l), k = kindOf(d, l), { points } = ways[i], tunnel = l.t && tunnelsOf(d).find((t) => t.id === l.t);
     /* Into a tunnel it stops in the middle of the opening, and out of the other it starts there. */
-    const out = l.t && !l.b ? looseAt(d, l) : null;
-    const p = !l.t ? pathOfPoints(toEdges(points, a, b, W, heightOf), dot ? 7 : 1) : pathOfPoints(toMiddle(toEdges(points, a, null, W, heightOf), d, l, l.e), 0) +
-      (far ? pathOfPoints(toMiddle(toEdges(far.points, null, b, W, heightOf), d, l, 1 - l.e, true), far.dot ? 7 : 1) : `M${out.from} ${out.y}H${out.to}`);
+    const out = l.t && !l.b ? looseAt(d, l) : null, p = linePath(d, l, ways[i]);
     const why = (k ? k.name + ': ' : '') + `${a.method} to ${b ? b.method : 'nothing yet'}` + (tunnel ? ` through the tunnel ${tunnel.name}` : '') + (over ? ` ${over}` : '') + (bad ? `: ${wrong}` : ''), { x, y } = bad ? longest(points) : {};
     return `<g class="pl-line${bad ? ' bad' : ''}${k ? ' kind' : ''}${picking && flow && !no ? ' faint' : ''}${menu && menu.kind === 'line' && same(l, menu.a, menu.b, menu.p, menu.q, menu.u) ? ' on' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#pl-arr${k ? '-' + k.color : bad ? '-bad' : ''})"/>` +
       (bad ? `<g class="mark" transform="translate(${x} ${y})"><circle r="8"/><path d="M0 -4V1M0 3.6V4"/></g>` : '') +
