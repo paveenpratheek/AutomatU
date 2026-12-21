@@ -63,10 +63,10 @@ export function foundHtml(P, c) {
   return (hits.slice(0, SHOWN).map((b) => `<button type="button" class="pl-open" data-pl="addcite" data-ref="${esc(b.ref)}"><b>${esc(b.name)}</b><span>${esc(`${b.canvas} > ${b.totem}`)}</span></button>`).join('') ||
     '<p class="pl-none">No plan box holds all of that.</p>') + (hits.length > SHOWN ? `<p class="pl-none">${hits.length - SHOWN} more. Type more of the name.</p>` : '');
 }
-export function boxesHtml(P, c) {
+export function boxesHtml(P, c, ro = false) {
   const rows = (c.boxes || []).map((ref) => ({ ref, r: refOf(ref), by: (c.cited || {})[ref] })).filter((x) => x.r).map(({ ref, r, by }) =>
     `<li><span><b>${esc(r.box)}</b><i>${esc(r.canvas)}${by ? ` · cited by ${esc(by)}` : ''}</i></span><button type="button" data-pl="box" data-ref="${esc(ref)}">Open</button>` +
-    `<button type="button" data-pl="uncite" data-ref="${esc(ref)}" aria-label="Stop citing ${esc(r.box)}">Remove</button></li>`).join('');
-  return (rows ? `<ul class="pl-wires pl-cited">${rows}</ul>` : '<p class="pl-none">This card cites no plan box yet.</p>') +
-    `<div class="pl-form"><label>Cite a plan box<input data-plbox type="search" autocomplete="off" maxlength="120" placeholder="Its number, or words of its name" value="${esc(P.bq || '')}"></label></div><div class="pl-hits">${foundHtml(P, c)}</div>`;
+    (ro ? '' : `<button type="button" data-pl="uncite" data-ref="${esc(ref)}" aria-label="Stop citing ${esc(r.box)}">Remove</button>`) + '</li>').join('');
+  return (rows ? `<ul class="pl-wires pl-cited">${rows}</ul>` : `<p class="pl-none">${ro ? 'This card cites no plan box.' : 'This card cites no plan box yet.'}</p>`) +
+    (ro ? '' : `<div class="pl-form"><label>Cite a plan box<input data-plbox type="search" autocomplete="off" maxlength="120" placeholder="Its number, or words of its name" value="${esc(P.bq || '')}"></label></div><div class="pl-hits">${foundHtml(P, c)}</div>`);
 }

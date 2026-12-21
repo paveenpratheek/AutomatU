@@ -376,34 +376,39 @@ export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).
   '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
 /* One protocol's options: an MCP's or ACP's role and type, what it lists, and where its token is kept. */
-function protocolHtml(c, p, free) {
-  const K = KINDS[p.kind], [named, such] = K.list(p), role = !Object.keys(K.roles).length ? '' : `<label>Role<select data-ptf="role" aria-describedby="plrole">${p.role ? '' : '<option value="" selected>Not chosen</option>'}${Object.entries(K.roles).map(([k, v]) =>
+function protocolHtml(c, p, free, ro = false) {
+  const K = KINDS[p.kind], [named, such] = K.list(p), dis = ro ? ' disabled' : '', read = ro ? ' readonly' : '';
+  const role = !Object.keys(K.roles).length ? '' : `<label>Role<select data-ptf="role" aria-describedby="plrole"${dis}>${p.role ? '' : '<option value="" selected>Not chosen</option>'}${Object.entries(K.roles).map(([k, v]) =>
     `<option value="${k}"${p.role === k ? ' selected' : ''}>${v.name}</option>`).join('')}</select></label>` +
     `<p class="pl-none" id="plrole">${p.role ? K.roles[p.role].says : K.unsaid}</p>`;
-  const type = !K.types.length ? '' : `<label>Type<select data-ptf="type">${K.types.map((k) =>
+  const type = !K.types.length ? '' : `<label>Type<select data-ptf="type"${dis}>${K.types.map((k) =>
     `<option value="${k}"${p.type === k ? ' selected' : ''}>${TYPES[k]}${k === 'sse' ? ' (older)' : p.kind === 'ACP' && k === 'http' ? ' (draft)' : ''}</option>`).join('')}</select></label>`;
   const token = p.type === 'stdio' ? '<p class="pl-none">It runs on your PC, so it needs no bearer token.</p>'
-    : `<label class="pl-check"><input type="checkbox" data-ptf="bearer"${p.bearer ? ' checked' : ''}>Needs a bearer token</label>` +
-      (p.bearer ? `<label>Token is kept in<input data-ptf="token" value="${esc(p.token)}" maxlength="120" autocomplete="off" placeholder="AUTOMATU_TOKEN" aria-describedby="pltoken"></label>` +
+    : `<label class="pl-check"><input type="checkbox" data-ptf="bearer"${p.bearer ? ' checked' : ''}${dis}>Needs a bearer token</label>` +
+      (p.bearer ? `<label>Token is kept in<input data-ptf="token" value="${esc(p.token)}" maxlength="120" autocomplete="off" placeholder="AUTOMATU_TOKEN" aria-describedby="pltoken"${read}></label>` +
         '<p class="pl-none" id="pltoken">Write its name or place, never the token. Agents can read this.</p>' : '');
   return `<div class="pl-form pl-proto">${role}${type}<label>${named}<textarea data-ptf="tools" rows="3" maxlength="6000" ` +
-    `placeholder="${such}">${esc(p.tools.join(', '))}</textarea></label>${token}` +
-    (sends(p) && free.length ? `<label>Connect through ${p.kind} to<select data-ptf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
-    `<button type="button" class="kbtn quiet" data-pl="unprotocol" data-p="${esc(p.id)}">Remove ${p.kind}</button></div>`;
+    `placeholder="${such}"${read}>${esc(p.tools.join(', '))}</textarea></label>${token}` +
+    (!ro && sends(p) && free.length ? `<label>Connect through ${p.kind} to<select data-ptf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
+    (ro ? '' : `<button type="button" class="kbtn quiet" data-pl="unprotocol" data-p="${esc(p.id)}">Remove ${p.kind}</button>`) + '</div>';
 }
 
 /* A card opened by a double click, in a window with three ribbons: its
    protocols, the plan boxes it cites, and Info, which is all the rest - its names, what it joins, where
-   it came from, and what it can be swapped for. */
+   it came from, and what it can be swapped for. In 3D Layers mode it is viewing-only (t-669ac96a9f). */
 const RIBBONS = { protocols: 'Protocols', boxes: 'Plan boxes', info: 'Info' };
 export function windowHtml(P) {
   const c = P.d && P.d.cards.find((x) => x.id === P.sel), on = RIBBONS[P.ribbon] ? P.ribbon : 'protocols';
   if (!c) return '';
-  return `<header class="pl-wh"><div><h2>${esc(c.method)}</h2><p class="pl-from">${c.was ? `From <span>${esc(c.was)}</span>. Changes stay in this design.` : 'Your own card.'}</p></div>` +
+  const ro = !!(P.layers && P.layers.on && P.layers.mode === '3d');
+  const from = ro
+    ? `${c.was ? `From <span>${esc(c.was)}</span>. ` : ''}Viewing only in 3D. Switch to 2D to edit.`
+    : c.was ? `From <span>${esc(c.was)}</span>. Changes stay in this design.` : 'Your own card.';
+  return `<header class="pl-wh"><div><h2>${esc(c.method)}</h2><p class="pl-from">${from}</p></div>` +
     '<span class="pl-said" role="status"></span><button type="button" class="ch-x" data-pl="nodialog" aria-label="Close">×</button></header>' +
-    `<div class="pl-ribbon" role="tablist" aria-label="What to change">${Object.entries(RIBBONS).map(([k, v]) =>
+    `<div class="pl-ribbon" role="tablist" aria-label="${ro ? 'Card details' : 'What to change'}">${Object.entries(RIBBONS).map(([k, v]) =>
       `<button type="button" role="tab" id="plr-${k}" data-pl="ribbon" data-ribbon="${k}" aria-selected="${k === on}" aria-controls="plbody">${v}</button>`).join('')}</div>` +
-    `<div class="pl-wb ${on}" id="plbody" role="tabpanel" aria-labelledby="plr-${on}">${on === 'info' ? infoHtml(P, c) : on === 'boxes' ? boxesHtml(P, c) : protocolsHtml(P, c)}</div>`;
+    `<div class="pl-wb ${on}" id="plbody" role="tabpanel" aria-labelledby="plr-${on}">${on === 'info' ? infoHtml(P, c, ro) : on === 'boxes' ? boxesHtml(P, c, ro) : protocolsHtml(P, c, ro)}</div>`;
 }
 const linesOf = (P, c) => ({ from: P.d.lines.filter((l) => l.b === c.id), to: P.d.lines.filter((l) => l.a === c.id) });
 /* What a new line from here can end at: every other card, and each protocol of it that answers and speaks the same. */
@@ -414,21 +419,21 @@ function freeBy(P, c, p) {
 }
 const targets = (free) => free.map((t) => `<option value="${esc(`${t.c.id}|${t.q}`)}">${esc(t.c.method)}${t.y ? `, its ${esc([label(t.y), t.y.name].filter(Boolean).join(' '))}` : ''}</option>`).join('');
 
-function protocolsHtml(P, c) {
+function protocolsHtml(P, c, ro = false) {
   const all = protocols(c), p = protocolOf(c, P.port) || all[0];
   const list = all.map((x) => `<button type="button" class="pl-open" data-pl="port" data-id="${c.id}" data-p="${esc(x.id)}" aria-pressed="${x === p}"><b>${label(x)}</b><span>${esc(protocolSaid(x))}</span></button>`).join('');
-  const add = Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" aria-label="Add ${k}" title="Add ${k}. ${KINDS[k].says}">+ ${k}</button>`).join('');
-  return `<div class="pl-plist">${list}<div class="pl-kinds">${add}</div></div>` +
-    (p ? protocolHtml(c, p, freeBy(P, c, p.id)) : '<p class="pl-none">This card has no protocol yet. Add MCP, A2A or ACP to say how other systems reach it.</p>');
+  const add = ro ? '' : `<div class="pl-kinds">${Object.keys(KINDS).map((k) => `<button type="button" class="kbtn quiet" data-pl="protocol" data-kind="${k}" aria-label="Add ${k}" title="Add ${k}. ${KINDS[k].says}">+ ${k}</button>`).join('')}</div>`;
+  return `<div class="pl-plist">${list}${add}</div>` +
+    (p ? protocolHtml(c, p, freeBy(P, c, p.id), ro) : `<p class="pl-none">${ro ? 'This card has no protocol.' : 'This card has no protocol yet. Add MCP, A2A or ACP to say how other systems reach it.'}</p>`);
 }
 
-function infoHtml(P, c) {
+function infoHtml(P, c, ro = false) {
   const other = (id) => P.d.cards.find((x) => x.id === id);
   const field = (k, label, v, hint = '') =>
-    `<label>${label}<input data-plf="${k}" value="${esc(v)}" maxlength="120" autocomplete="off"${hint ? ` placeholder="${hint}"` : ''}></label>`;
+    `<label>${label}<input data-plf="${k}" value="${esc(v)}" maxlength="120" autocomplete="off"${hint ? ` placeholder="${hint}"` : ''}${ro ? ' readonly' : ''}></label>`;
   const wire = (l, way, x) => { const { over, bad, why } = judge(other(l.a), other(l.b), l); const k = kindOf(P.d, l); return `<li><i>${way}</i><span>${x ? esc(x.method) : 'loose in a tunnel'}</span>${k ? `<i class="pl-means">${sample(k, 26)}${esc(k.name)}</i>` : ''}${over ? `<i>${over}</i>` : ''}${bad ? `<em>${over ? esc(why) : 'does not match'}</em>` : ''}` +
-    `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" data-u="${esc(unitOf(l))}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc((other(l.b) || { method: 'nothing' }).method)}">Remove</button></li>`; };
-  const { from, to } = linesOf(P, c), free = freeBy(P, c, ''), alt = swaps(P.cards, c);
+    (ro ? '' : `<button type="button" data-pl="cut" data-a="${l.a}" data-b="${l.b}" data-p="${esc(l.p || '')}" data-q="${esc(l.q || '')}" data-u="${esc(unitOf(l))}" aria-label="Remove the line from ${esc(other(l.a).method)} to ${esc((other(l.b) || { method: 'nothing' }).method)}">Remove</button>`) + '</li>'; };
+  const { from, to } = linesOf(P, c), free = ro ? [] : freeBy(P, c, ''), alt = ro ? [] : swaps(P.cards, c);
   return `<div class="pl-form">${field('method', 'Method', c.method)}${field('job', 'Job', c.job)}${field('tools', 'Tools', c.tools)}` +
     `${field('works_on', 'Works on', c.works_on, 'documents')}${field('takes', 'Takes', (c.takes || []).join(', '), 'question, passages')}` +
     `${field('gives', 'Gives', (c.gives || []).join(', '), 'answer')}</div>` +
@@ -437,7 +442,7 @@ function infoHtml(P, c) {
       : '<p class="pl-none">Not connected yet.</p>') +
     (free.length ? `<label class="pl-sel">Connect to<select data-plf="connect"><option value="">Pick a card</option>${targets(free)}</select></label>` : '') +
     (alt.length ? `<h3>Swap for</h3><div class="pl-swaps">${alt.map((x) => `<button type="button" class="pl-lib" data-pl="swap" data-id="${x.id}">${names(x)}</button>`).join('')}</div>` : '') +
-    '<button type="button" class="kbtn quiet pl-rm" data-pl="drop">Remove from the design</button>';
+    (ro ? '' : '<button type="button" class="kbtn quiet pl-rm" data-pl="drop">Remove from the design</button>');
 }
 
 export { refOf };

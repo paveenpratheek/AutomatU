@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_LAYERS, MAX_LAYERS, clampLayers, fitStack, layersBarHtml, layersBtnHtml, layersHint, layersHtml, pickGroup, placeForGroup, stackOf } from './layers.js';
 import { addFlow, addGroup, step } from './flows.js';
-import { H, W, linePath, routesOf, same } from './planner.js';
+import { H, W, linePath, routesOf, same, windowHtml } from './planner.js';
 import { ribbonHtml } from './regions.js';
 import { addTunnel, enter, joinFar, unitOf } from './tunnels.js';
 
@@ -148,8 +148,8 @@ test('more than 12 flows keeps the first 12 and counts those left out in the bar
   assert.equal(s.omitted, 3);
   assert.equal(s.layers[0].name, 'Flow 1');
   assert.equal(s.layers[11].name, 'Flow 12');
-  const bar = layersBarHtml({ d, layers: DEFAULT_LAYERS }, s);
-  assert.match(bar, /3 more flows left out.*Split this group/i);
+  const bar = layersBarHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g } }, s);
+  assert.match(bar, /3 more layers left out.*Split this group/i);
   assert.ok(bar.indexOf('>Flow 12<') < bar.indexOf('>Flow 1<'), 'right bar lists layers top to bottom');
 });
 
@@ -161,18 +161,21 @@ test('a flow with no lines is an empty layer with its name, and a group with no 
   const s1 = stackOf(d, g1, new Set(['a', 'b']));
   assert.equal(s1.layers.length, 1);
   assert.deepEqual([s1.layers[0].name, s1.layers[0].lines.length, s1.pins.length], ['No lines yet', 0, 0]);
-  const html1 = layersHtml({ d, layers: DEFAULT_LAYERS }, s1, routesOf(d));
+  const html1 = layersHtml({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d' } }, s1, routesOf(d));
   assert.match(html1, /No lines yet/);
   assert.match(html1, /class="pl-plane flow/);
 
   const s2 = stackOf(d, g2, new Set(['a', 'b']));
   assert.equal(s2.layers.length, 0);
-  const bar2 = layersBarHtml({ d, layers: DEFAULT_LAYERS }, s2);
-  assert.match(bar2, /EmptyGroup has no flows yet/);
-  assert.match(layersHtml({ d, layers: DEFAULT_LAYERS }, s2, routesOf(d)), /EmptyGroup has no flows yet/);
-  assert.match(layersHint({ d, layers: DEFAULT_LAYERS }, s2), /EmptyGroup has no flows yet/);
+  const L3 = { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g2 };
+  const bar2 = layersBarHtml({ d, layers: L3 }, s2);
+  assert.match(bar2, /EmptyGroup has no layers yet/);
+  assert.match(layersHtml({ d, layers: L3 }, s2, routesOf(d)), /EmptyGroup has no layers yet/);
+  assert.match(layersHint({ d, layers: L3 }, s2), /EmptyGroup has no layers yet/);
   assert.equal(pickGroup(d, '', new Set(['a', 'b'])), g1);
-  assert.deepEqual(clampLayers({ rx: 99, rz: -99, spread: 10 }), { ...DEFAULT_LAYERS, rx: 70, rz: -75, spread: 40 });
+  assert.deepEqual(clampLayers({ rx: 99, rz: -99, spread: 10 }), { ...DEFAULT_LAYERS, mode: '2d', rx: 70, rz: -75, spread: 40 });
+  assert.equal(clampLayers({ mode: '3d' }).mode, '3d');
+  assert.equal(clampLayers({ mode: 'other' }).mode, '2d');
 });
 
 test('names with < and & are escaped, isolation rings one layer, and ribbon tools disable while viewing', () => {
@@ -196,7 +199,7 @@ test('names with < and & are escaped, isolation rings one layer, and ribbon tool
   d = step(d, f1, is('a', 'b'));
   d = step(d, f2, is('a', 'b'));
   const s = stackOf(d, g1, new Set(['a', 'b']));
-  const P = { d, layers: { ...DEFAULT_LAYERS, on: true, group: g1, only: f1 } };
+  const P = { d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g1, only: f1 } };
   const html = layersHtml(P, s, routesOf(d));
   const bar = layersBarHtml(P, s);
   const hint = layersHint(P, s);
@@ -211,4 +214,65 @@ test('names with < and & are escaped, isolation rings one layer, and ribbon tool
   assert.match(ribbonHtml('select', false, true), /disabled[^>]*title="The stack is for viewing/);
   const fitted = fitStack(s, 1280, 800, P.layers, true);
   assert.ok(fitted.z > 0 && fitted.z <= 1 && fitted.zScale >= 1);
+});
+
+test('Layers bar opens in 2D first, reuses folding groups and + New layer / + New group in both 2D and 3D', () => {
+  const { d, g1, g2, f1, f2 } = multiFlowDesign();
+  assert.equal(DEFAULT_LAYERS.mode, '2d');
+  const bar2d = layersBarHtml({ d, here: g1, flow: '', gopen: new Map(), layers: { ...DEFAULT_LAYERS, on: true, mode: '2d' } }, null);
+  assert.match(bar2d, /data-pl="lmode" data-mode="2d" aria-pressed="true"/);
+  assert.match(bar2d, /data-pl="lmode" data-mode="3d" aria-pressed="false"/);
+  assert.doesNotMatch(bar2d, /data-plspread/, '2D mode does not show the 3D Spread slider');
+  assert.match(bar2d, /data-pl="flow" data-f=""[^>]*><span>Everything/);
+  assert.match(bar2d, new RegExp(`data-pl="fgroup" data-g="${g1}" aria-expanded="true"`));
+  assert.match(bar2d, new RegExp(`data-pl="fgroup" data-g="${g2}" aria-expanded="false"`));
+  assert.match(bar2d, /data-pl="flownew">\+ New layer/);
+  assert.match(bar2d, /data-pl="groupnew">\+ New group/);
+
+  const s = stackOf(d, g1, new Set(d.cards.map((c) => c.id)));
+  const bar3d = layersBarHtml({ d, gopen: new Map(), layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g1, only: f1 } }, s);
+  assert.match(bar3d, /data-pl="lmode" data-mode="2d" aria-pressed="false"/);
+  assert.match(bar3d, /data-pl="lmode" data-mode="3d" aria-pressed="true"/);
+  assert.match(bar3d, /data-plspread/, '3D mode shows the Spread slider');
+  assert.doesNotMatch(bar3d, />Everything</, '3D mode omits the flat Everything row');
+  assert.match(bar3d, new RegExp(`data-pl="fgroup" data-g="${g1}" aria-expanded="true"`));
+  assert.match(bar3d, new RegExp(`data-pl="fgroup" data-g="${g2}" aria-expanded="false"`));
+  assert.ok(bar3d.indexOf(`data-f="${f2}"`) < bar3d.indexOf(`data-f="${f1}"`), '3D active group lists top layer first');
+  assert.match(bar3d, /data-pl="flownew">\+ New layer/);
+  assert.match(bar3d, /data-pl="groupnew">\+ New group/);
+  assert.match(layersHint({ d, layers: { ...DEFAULT_LAYERS, on: true, mode: '3d', added: 'Review pass' } }, s), /Added &quot;Review pass&quot;\. Switch to 2D and press F to click its lines\./);
+});
+
+test('3D base card chips carry name and job for hover, trace hit paths stay clickable, and 3D card window is read-only', () => {
+  const { d, g1 } = multiFlowDesign();
+  d.cards[0] = {
+    ...d.cards[0],
+    method: 'Knowledge Desk',
+    job: 'Answer questions',
+    was: 'AutomatU > Answer questions > Knowledge Desk',
+    boxes: ['h:AutomatU/1/45.21 Build Planner'],
+    cited: { 'h:AutomatU/1/45.21 Build Planner': 'claude' },
+    protocols: [{ id: 'p1', kind: 'MCP', role: 'server', name: 'kdesk', tools: ['ask'], type: 'stdio', bearer: false, token: '' }],
+  };
+  const s = stackOf(d, g1, new Set(d.cards.map((c) => c.id)));
+  const L3 = { ...DEFAULT_LAYERS, on: true, mode: '3d', group: g1 };
+  const html = layersHtml({ d, layers: L3 }, s, routesOf(d));
+  assert.match(html, /class="pl-chip" data-cid="a" tabindex="0" role="button"[^>]*title="Knowledge Desk — Answer questions\. Double-click to read\."/);
+  assert.match(html, /<button type="button" class="pl-lname" data-pl="layer"/);
+  assert.match(html, /<path class="hit" d="/);
+
+  const P = { d, cards: [], sel: 'a', port: 'p1', layers: L3 };
+  const protoWin = windowHtml({ ...P, ribbon: 'protocols' });
+  assert.match(protoWin, /Viewing only in 3D\. Switch to 2D to edit\./);
+  assert.doesNotMatch(protoWin, /data-pl="protocol"|data-pl="unprotocol"|data-ptf="connect"/);
+  assert.match(protoWin, /<select data-ptf="role"[^>]*disabled/);
+  assert.match(protoWin, /<textarea data-ptf="tools"[^>]*readonly/);
+
+  const boxWin = windowHtml({ ...P, ribbon: 'boxes' });
+  assert.match(boxWin, /data-pl="box"[^>]*>Open</, 'cited boxes can still be opened in read-only mode');
+  assert.doesNotMatch(boxWin, /data-pl="uncite"|data-plbox/, 'cannot cite or remove boxes in 3D');
+
+  const infoWin = windowHtml({ ...P, ribbon: 'info' });
+  assert.match(infoWin, /<input data-plf="method"[^>]*readonly/);
+  assert.doesNotMatch(infoWin, /data-pl="cut"|data-pl="swap"|data-pl="drop"|data-plf="connect"/);
 });

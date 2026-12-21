@@ -8,9 +8,9 @@
  * its cards; a tunnel opening is a vertical shaft through every layer.
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
-import { flowsOf, groupAt, groupsOf, linesIn } from './flows.js';
+import { flowsHtml, flowsOf, groupAt, groupsOf, linesIn } from './flows.js';
 import { kindOf, styleOf } from './kinds.js';
-import { H, W, arrowsHtml, heightOf, linePath, pathOf } from './planner.js';
+import { H, W, arrowsHtml, heightOf, linePath } from './planner.js';
 import { outlines, regionsOf } from './regions.js';
 import { longest } from './routes.js';
 import { shapeOf, toEdges } from './shapes.js';
@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 export const LAYERS_KEY = '3';
 export const MAX_LAYERS = 12;
-export const DEFAULT_LAYERS = { on: false, group: '', only: '', rx: 58, rz: -38, spread: 90 };
+export const DEFAULT_LAYERS = { on: false, mode: '2d', group: '', only: '', rx: 58, rz: -38, spread: 90 };
 export const LIMITS = { rx: [35, 70], rz: [-75, 75], spread: [40, 160], z: [0.08, 2.2] };
 const PAD = 40;
 const REGION_NAME = 34;
@@ -31,6 +31,7 @@ export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const clampLayers = (L) => ({
   ...DEFAULT_LAYERS,
   ...L,
+  mode: L && L.mode === '3d' ? '3d' : '2d',
   rx: clamp(Number.isFinite(L && L.rx) ? L.rx : DEFAULT_LAYERS.rx, ...LIMITS.rx),
   rz: clamp(Number.isFinite(L && L.rz) ? L.rz : DEFAULT_LAYERS.rz, ...LIMITS.rz),
   spread: clamp(Number.isFinite(L && L.spread) ? L.spread : DEFAULT_LAYERS.spread, ...LIMITS.spread),
@@ -235,15 +236,15 @@ export function fitStack(stack, w, h, L = DEFAULT_LAYERS, hasBar = true) {
   const crx = Math.cos(rx), srx = Math.sin(rx);
   const projW = Math.max(1, bw * crz + bh * srz);
   const projBaseH = Math.max(1, (bw * srz + bh * crz) * crx);
-  const bar = hasBar && w > 640 ? BAR_W : 0;
-  const availW = Math.max(220, w - bar - 116);
+  const bar = hasBar && w > 520 ? BAR_W : 0;
+  const availW = Math.max(220, w - bar - 84);
   const availH = Math.max(200, h - RIBBON - 104);
   const persp = 1.14;   // perspective enlarges the closer front and upper layers
   const flatZ = Math.min(1, availW / (projW * persp), availH / (projBaseH * persp));
   const zScale = clamp(0.55 / Math.max(0.08, flatZ), 1, 3.2);
   const rise = Math.max(1, stack.layers.length) * spread * zScale * srx;
   const z = clamp(Math.min(1, availW / (projW * persp), availH / ((projBaseH + rise) * persp)), LIMITS.z[0], 1);
-  const tx = Math.round(-bar / 2 + 10);
+  const tx = Math.round(-bar / 2);
   const ty = Math.round((rise * z) / 2 + RIBBON / 2 + 6);
   return { z, tx, ty, zScale, fit: true };
 }
@@ -253,10 +254,10 @@ export function fitStack(stack, w, h, L = DEFAULT_LAYERS, hasBar = true) {
 const STACK_ICON = '<path d="M12 3 3 8l9 5 9-5-9-5ZM3 12.5 12 17.5l9-5M3 17 12 22l9-5"/>';
 const GO_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5"/></svg>';
 
-/* The Layers switch beside Lock in the tool ribbon, key 3 (box 45.21). */
+/* The Layers switch beside Lock in the tool ribbon, key 3 (box 45.21, t-05eaee7e54). */
 export function layersBtnHtml(on = false) {
-  return `<button type="button" class="pl-layers-btn" data-pl="layers" aria-pressed="${!!on}" aria-label="3D Layers view" ` +
-    `title="${on ? 'Back to the flat view to edit (3)' : 'See flows stacked as 3D layers (3)'}">` +
+  return `<button type="button" class="pl-layers-btn" data-pl="layers" aria-pressed="${!!on}" aria-label="Layers" ` +
+    `title="${on ? 'Close the Layers bar (3)' : 'Open the Layers bar, 2D or 3D (3)'}">` +
     `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${STACK_ICON}</svg>Layers</button>`;
 }
 
@@ -335,7 +336,9 @@ export function layersHtml(P, stack, ways = []) {
   const chips = stack.cards.map((c) => {
     const dim = activeCards && !activeCards.has(c.id);
     const sh = shapeOf(c);
-    return `<div class="pl-chip${sh ? ` s-${sh}` : ''}${dim ? ' dim' : ''}" data-cid="${esc(c.id)}" style="left:${c.x - ox}px;top:${c.y - oy}px;width:${W}px;height:${H}px" title="${esc(pathOf(c))}">` +
+    const tip = `${c.method}${c.job ? ` — ${c.job}` : ''}. Double-click to read.`;
+    return `<div class="pl-chip${sh ? ` s-${sh}` : ''}${dim ? ' dim' : ''}" data-cid="${esc(c.id)}" tabindex="0" role="button" ` +
+      `style="left:${c.x - ox}px;top:${c.y - oy}px;width:${W}px;height:${H}px" title="${esc(tip)}">` +
       `<b>${esc(c.method)}</b>${c.job ? `<span>${esc(c.job)}</span>` : ''}</div>`;
   }).join('');
 
@@ -376,7 +379,9 @@ export function layersHtml(P, stack, ways = []) {
       '</div>';
   }).join('');
 
-  /* 5. Flow planes: one see-through layer per flow, first flow lowest. */
+  /* 5. Flow planes: one see-through layer per flow, first flow lowest.
+     Plane interiors let pointer events pass through to base cards; the plane's
+     title tab and traces keep hovering and clicking a layer working (t-669ac96a9f). */
   const planes = stack.layers.map((layer) => {
     const isOnly = only === layer.id;
     const isDim = (only && !isOnly) || (!only && hover && hover !== layer.id);
@@ -387,21 +392,21 @@ export function layersHtml(P, stack, ways = []) {
       const k = kindOf(d, l);
       const p = linePath(d, l, way, leg);
       const arr = k ? `pl3-arr-${k.color}` : 'pl3-arr';
-      return `<g class="pl-line${k ? ' kind' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#${arr})"/></g>` +
+      return `<g class="pl-line${k ? ' kind' : ''}"${k ? ` style="${styleOf(k)}"` : ''}><path d="${p}" marker-end="url(#${arr})"/><path class="hit" d="${p}"/></g>` +
         stepBadgeHtml(d, l, way, leg, step, k);
     }).join('');
     const emptyTag = !layer.lines.length ? '<span class="pl-lempty">No lines yet</span>' : '';
+    const tip = `${layer.name} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate this layer'}`;
     return `<div class="pl-plane flow${isOnly ? ' on' : ''}${isDim ? ' dim' : ''}${isHover ? ' hover' : ''}" ` +
-      `data-pl="layer" data-f="${esc(layer.id)}" data-lvl="${layer.level}" style="--lvl:${layer.level}" ` +
-      `role="button" tabindex="0" aria-pressed="${isOnly}" ` +
-      `title="${esc(layer.name)} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate this layer'}">` +
-      `<span class="pl-lname"><i>${layer.level}</i>${esc(layer.name)}</span>${emptyTag}` +
+      `data-pl="layer" data-f="${esc(layer.id)}" data-lvl="${layer.level}" style="--lvl:${layer.level}">` +
+      `<button type="button" class="pl-lname" data-pl="layer" data-f="${esc(layer.id)}" aria-pressed="${isOnly}" title="${esc(tip)}">` +
+      `<i>${layer.level}</i>${esc(layer.name)}</button>${emptyTag}` +
       `<svg class="pl-trace" width="${bw}" height="${bh}" viewBox="${ox} ${oy} ${bw} ${bh}">${traces}</svg>` +
       '</div>';
   }).join('');
 
   const emptyStack = !stack.layers.length
-    ? `<p class="pl-stack-empty">${esc(stack.group.name)} has no flows yet. Press 3 for the flat view and F to make one.</p>`
+    ? `<p class="pl-stack-empty">${esc(stack.group.name)} has no layers yet. Click + New layer at the right, or switch to 2D.</p>`
     : '';
 
   const stackStyle = `width:${bw}px;height:${bh}px;margin-left:${-bw / 2}px;margin-top:${-bh / 2}px;` +
@@ -416,60 +421,38 @@ export function layersHtml(P, stack, ways = []) {
     `</div>${emptyStack}</div>`;
 }
 
-/* The right bar while in 3D Layers mode: active group's flows top-to-bottom,
-   Spread slider (40 to 160 px), omitted-flows notice over 12, and other group headers. */
+/* The right Layers bar for both 2D and 3D (t-05eaee7e54): 2D | 3D toggle at top,
+   Spread slider in 3D, and flowsHtml reusing groups, folding, + New layer and + New group. */
 export function layersBarHtml(P, stack) {
   const d = P.d;
   if (!d) return '';
   const L = clampLayers(P.layers || DEFAULT_LAYERS);
-  const only = L.only || '';
-  const gs = groupsOf(d), held = new Set(gs.map((g) => g.id));
-  const looseCount = flowsOf(d).filter((f) => !f.g || !held.has(f.g)).length;
-
-  const rows = stack.layers.slice().reverse().map((layer) => {
-    const isOnly = only === layer.id;
-    const n = layer.lines.length;
-    return `<li><button type="button" class="pl-kind pl-lrow${isOnly ? ' on' : ''}" data-pl="layer" data-f="${esc(layer.id)}" ` +
-      `aria-pressed="${isOnly}" title="${esc(layer.name)} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate'}">` +
-      `<b class="pl-lnum">${layer.level}</b><span>${esc(layer.name)}</span><i>${n}</i></button></li>`;
-  }).join('');
-
-  const list = rows
-    ? `<ul class="pl-llist">${rows}</ul>`
-    : `<p class="pl-none">${esc(stack.group.name)} has no flows yet. Press 3 for the flat view and F to make one.</p>`;
-
-  const capNote = stack.omitted > 0
-    ? `<p class="pl-lcap">${stack.omitted} more flow${stack.omitted === 1 ? '' : 's'} left out (at most ${MAX_LAYERS} layers). Split this group to see them.</p>`
+  const three = L.mode === '3d';
+  const slider = three
+    ? `<label class="pl-spread"><span>Spread<i>${L.spread} px</i></span>` +
+      `<input type="range" min="${LIMITS.spread[0]}" max="${LIMITS.spread[1]}" step="2" value="${L.spread}" data-plspread ` +
+      `aria-label="Room between layers" title="Room between layers (${LIMITS.spread[0]} to ${LIMITS.spread[1]} px)"></label>`
     : '';
-
-  const slider = `<label class="pl-spread"><span>Spread<i>${L.spread} px</i></span>` +
-    `<input type="range" min="${LIMITS.spread[0]}" max="${LIMITS.spread[1]}" step="2" value="${L.spread}" data-plspread ` +
-    `aria-label="Room between layers" title="Room between layers (${LIMITS.spread[0]} to ${LIMITS.spread[1]} px)"></label>`;
-
-  const otherGroups = gs.filter((g) => g.id !== stack.group.id).map((g) => {
-    const n = flowsOf(d).filter((f) => f.g === g.id).length;
-    return `<li class="pl-ghead"><button type="button" class="pl-group" data-pl="lgroup" data-g="${esc(g.id)}" title="Switch 3D Layers to ${esc(g.name)}">` +
-      `<span>${esc(g.name)}</span><i>${n}</i></button></li>`;
-  }).join('');
-
-  const looseRow = stack.group.id && looseCount
-    ? `<li class="pl-ghead"><button type="button" class="pl-group" data-pl="lgroup" data-g="" title="Switch 3D Layers to ungrouped flows"><span>Ungrouped</span><i>${looseCount}</i></button></li>`
+  const head = `<div class="pl-lhead"><h2>Layers</h2><div class="pl-lmode" role="group" aria-label="Layers view mode">` +
+    `<button type="button" data-pl="lmode" data-mode="2d" aria-pressed="${!three}" title="Flat 2D view with editing">2D</button>` +
+    `<button type="button" data-pl="lmode" data-mode="3d" aria-pressed="${three}" title="3D stacked layers (viewing only)">3D</button>` +
+    `</div></div>${slider}`;
+  const capNote = three && stack && stack.omitted > 0
+    ? `<p class="pl-lcap">${stack.omitted} more layer${stack.omitted === 1 ? '' : 's'} left out (at most ${MAX_LAYERS} layers). Split this group to see them.</p>`
     : '';
-
-  const others = otherGroups || looseRow ? `<h2>Other groups</h2><ul>${otherGroups}${looseRow}</ul>` : '';
-
-  return `<div class="pl-lhead"><h2>${esc(stack.group.name)}</h2><i>${stack.layers.length} layer${stack.layers.length === 1 ? '' : 's'}</i></div>` +
-    slider + list + capNote + others;
+  return flowsHtml(P, { layers: true, mode: L.mode, stack: three ? stack : null, head, capNote });
 }
 
 /* The hint line at the bottom left while viewing the 3D stack. */
 export function layersHint(P, stack) {
   const L = P.layers || DEFAULT_LAYERS;
   const only = L.only && stack.layers.find((x) => x.id === L.only);
-  const text = only
-    ? `Showing only ${only.name}. Click it again or press Escape for all layers. Drag to turn, Shift+drag to move.`
-    : !stack.layers.length
-      ? `${stack.group.name} has no flows yet. Press 3 for the flat view to add flows.`
-      : 'Drag to turn, Shift+drag to move, scroll to zoom. Hover a layer to lift, click to isolate, double-click a shaft to cross. Press 3 for flat view.';
+  const text = L.added
+    ? `Added "${L.added}". Switch to 2D and press F to click its lines.`
+    : only
+      ? `Showing only ${only.name}. Click it again or press Escape for all layers. Double-click any card to read it.`
+      : !stack.layers.length
+        ? `${stack.group.name} has no layers yet. Click + New layer at the right, or switch to 2D to add lines.`
+        : 'Drag to turn, Shift+drag to move, scroll to zoom. Click a layer to isolate, double-click a card to read it, or switch to 2D to edit.';
   return `<p class="pl-tip">${esc(text)}</p>`;
 }

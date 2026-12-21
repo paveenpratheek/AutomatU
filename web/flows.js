@@ -45,8 +45,8 @@ export function groupAt(d, cards) {
   for (const f of flowsOf(d)) if (held.has(f.g) && linesIn(d, f.id).some((l) => cards.has(l.a) || cards.has(l.b))) n.set(f.g, (n.get(f.g) || 0) + 1);
   return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
 }
-/* Open: as the user left it; otherwise when it holds the chosen flow, or is the group of the place in view (P.here; '*' opens every one). */
-export const isOpen = (P, g) => (P.gopen && P.gopen.has(g.id) ? P.gopen.get(g.id) : P.here === '*' || g.id === P.here || flowsOf(P.d).some((f) => f.g === g.id && f.id === P.flow));
+/* Open: as the user left it; otherwise in 3D the active stack's group, or in 2D when it holds the chosen flow, or is the group of the place in view (P.here; '*' opens every one). */
+export const isOpen = (P, g, active) => (P.gopen && P.gopen.has(g.id) ? P.gopen.get(g.id) : active !== undefined ? g.id === active : P.here === '*' || g.id === P.here || flowsOf(P.d).some((f) => f.g === g.id && f.id === P.flow));
 export const setFlow = (d, id, over) => ({ ...d, flows: flowsOf(d).map((f) => (f.id === id ? { ...f, ...over } : f)) });
 function without(l, id) {
   const { [id]: gone, ...f } = l.f || {}, { f: was, ...rest } = l;
@@ -72,43 +72,81 @@ export function shownBy(d, id) {
   return lines.length ? { no: new Map(lines.map((l, i) => [l, i + 1])), cards: new Set(lines.flatMap((l) => [l.a, l.b])), tunnels: new Set(lines.map((l) => l.t)) } : null;
 }
 
-function formHtml(P) {
+function formHtml(P, asLayers = false) {
   const E = P.flowEdit, lines = linesIn(P.d, E.id), n = lines.length, name = (id, l) => esc(id ? P.d.cards.find((c) => c.id === id).method : `the tunnel ${tunnelsOf(P.d).find((t) => t.id === l.t).name}`);
   const steps = !n ? '' : `<ol class="pl-steps">${lines.map((l, i) => `<li><b>${i + 1}</b><span>${name(l.a)} to ${name(l.b, l)}</span>${i ? `<button type="button" data-pl="flowup" data-n="${i + 1}" aria-label="Move step ${i + 1} up" title="Move it up">↑</button>` : ''}</li>`).join('')}</ol>`;
   const gs = groupsOf(P.d), pick = !gs.length ? '' : `<label>Group<select data-plfgroup><option value="">None</option>${gs.map((g) => `<option value="${esc(g.id)}"${(E.g || '') === g.id ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>`;
-  return `<div class="pl-kform"><label>What flows<input data-plflow value="${esc(E.name)}" maxlength="60" autocomplete="off" placeholder="You ask Knowledge Desk"></label>${pick}${steps}` +
-    (E.sure ? `<p>The flow goes. Its ${n} line${n === 1 ? ' stays' : 's stay'} in the design.</p>` : '') +
+  const noun = asLayers ? 'layer' : 'flow';
+  return `<div class="pl-kform"><label>${asLayers ? 'Layer name' : 'What flows'}<input data-plflow value="${esc(E.name)}" maxlength="60" autocomplete="off" placeholder="You ask Knowledge Desk"></label>${pick}${steps}` +
+    (E.sure ? `<p>The ${noun} goes. Its ${n} line${n === 1 ? ' stays' : 's stay'} in the design.</p>` : '') +
     `<div class="pl-kacts">${E.id ? `<button type="button" class="kbtn" data-pl="flowclose">Done</button><button type="button" class="kbtn quiet${E.sure ? ' hot' : ''}" data-pl="unflow">${E.sure ? 'Remove anyway' : 'Remove'}</button>`
-      : '<button type="button" class="kbtn" data-pl="flowadd">Add flow</button><button type="button" class="kbtn quiet" data-pl="flowclose">Cancel</button>'}</div></div>`;
+      : `<button type="button" class="kbtn" data-pl="flowadd">Add ${noun}</button><button type="button" class="kbtn quiet" data-pl="flowclose">Cancel</button>`}</div></div>`;
 }
 
-function groupFormHtml(P) {
-  const G = P.groupEdit, n = G.id ? flowsOf(P.d).filter((f) => f.g === G.id).length : 0;
-  return `<div class="pl-kform"><label>Group of flows<input data-plgroup value="${esc(G.name)}" maxlength="60" autocomplete="off" placeholder="GitX"></label>` +
-    (G.sure ? `<p>The group goes. Its ${n} flow${n === 1 ? ' stays' : 's stay'}, in no group.</p>` : '') +
+function groupFormHtml(P, asLayers = false) {
+  const G = P.groupEdit, n = G.id ? flowsOf(P.d).filter((f) => f.g === G.id).length : 0, noun = asLayers ? 'layer' : 'flow';
+  return `<div class="pl-kform"><label>Group of ${noun}s<input data-plgroup value="${esc(G.name)}" maxlength="60" autocomplete="off" placeholder="GitX"></label>` +
+    (G.sure ? `<p>The group goes. Its ${n} ${noun}${n === 1 ? ' stays' : 's stay'}, in no group.</p>` : '') +
     `<div class="pl-kacts">${G.id ? `<button type="button" class="kbtn" data-pl="groupclose">Done</button><button type="button" class="kbtn quiet${G.sure ? ' hot' : ''}" data-pl="ungroup">${G.sure ? 'Remove anyway' : 'Remove'}</button>`
       : '<button type="button" class="kbtn" data-pl="groupadd">Add group</button><button type="button" class="kbtn quiet" data-pl="groupclose">Cancel</button>'}</div></div>`;
 }
 const fold = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-/* Above the lines at the right: with Flow taken it makes and changes them; otherwise they are there to choose, once there is one. */
+/* Above the lines at the right: with Flow taken (or in the Layers bar, t-05eaee7e54) it makes and changes them; otherwise they are there to choose, once there is one. */
 export const flowsShown = (P) => !!P.d && (P.tool === 'flow' || flowsOf(P.d).length > 0);
-export function flowsHtml(P) {
-  if (!flowsShown(P)) return '';
-  const on = P.tool === 'flow', E = on ? P.flowEdit : null, G = on ? P.groupEdit : null, now = P.flow || '';
-  const row = (f) => { const n = f ? linesIn(P.d, f.id).length : 0; return `<li><button type="button" class="pl-kind pl-flow" data-pl="flow" data-f="${f ? esc(f.id) : ''}" aria-pressed="${f ? now === f.id : !now}" title="${f ? `Show only this flow: ${esc(f.name)}` : 'Show every line'}">` +
-    `<span>${f ? esc(f.name) : 'Everything'}</span>${f ? `<i>${n}</i>` : ''}</button>` +
-    (f && on ? `<button type="button" class="pl-kchange" data-pl="flowedit" data-f="${esc(f.id)}" aria-label="Change ${esc(f.name)}" title="Change it">${pencil}</button>` : '') + '</li>' +
-    (f && E && E.id === f.id ? `<li>${formHtml(P)}</li>` : ''); };
+export function flowsHtml(P, opts = {}) {
+  const asLayers = !!opts.layers, three = asLayers && opts.mode === '3d';
+  if (!asLayers && !flowsShown(P)) return '';
+  if (!P.d) return '';
+  const on = asLayers || P.tool === 'flow', E = on ? P.flowEdit : null, G = on ? P.groupEdit : null;
+  const now = three ? ((P.layers && P.layers.only) || '') : (P.flow || '');
+  const stack = three ? opts.stack : null;
+  const activeGroup = stack ? stack.group.id : undefined;
+  const levelBy = new Map((stack ? stack.layers : []).map((x) => [x.id, x.level]));
+  const row = (f) => {
+    const n = f ? linesIn(P.d, f.id).length : 0;
+    const lvl = f && three ? levelBy.get(f.id) : 0;
+    const pl = three ? 'layer' : 'flow';
+    const isOn = f ? now === f.id : !now;
+    const cls = `pl-kind pl-flow${three ? ' pl-lrow' : ''}${three && isOn ? ' on' : ''}`;
+    const tip = !f ? 'Show every line' : three ? (lvl ? `${f.name} (layer ${lvl}): click to ${isOn ? 'show all layers' : 'isolate'}` : `${f.name}: switch 3D stack to this layer`) : `Show only this ${asLayers ? 'layer' : 'flow'}: ${f.name}`;
+    return `<li><button type="button" class="${cls}" data-pl="${pl}" data-f="${f ? esc(f.id) : ''}" aria-pressed="${isOn}" title="${esc(tip)}">` +
+      (lvl ? `<b class="pl-lnum">${lvl}</b>` : '') +
+      `<span>${f ? esc(f.name) : 'Everything'}</span>${f ? `<i>${n}</i>` : ''}</button>` +
+      (f && on ? `<button type="button" class="pl-kchange" data-pl="flowedit" data-f="${esc(f.id)}" aria-label="Change ${esc(f.name)}" title="Change it">${pencil}</button>` : '') + '</li>' +
+      (f && E && E.id === f.id ? `<li>${formHtml(P, asLayers)}</li>` : '');
+  };
+  const order = (fs) => {
+    if (!three) return fs;
+    const inStack = fs.filter((f) => levelBy.has(f.id)).sort((a, b) => levelBy.get(b.id) - levelBy.get(a.id));
+    const rest = fs.filter((f) => !levelBy.has(f.id));
+    return inStack.concat(rest);
+  };
   const gs = groupsOf(P.d), held = new Set(gs.map((g) => g.id)), loose = flowsOf(P.d).filter((f) => !held.has(f.g));
-  const group = (g) => { const fs = flowsOf(P.d).filter((f) => f.g === g.id), open = isOpen(P, g);
-    return `<li class="pl-ghead"><button type="button" class="pl-group" data-pl="fgroup" data-g="${esc(g.id)}" aria-expanded="${open}" title="${open ? 'Fold' : 'Open'} ${esc(g.name)}">${fold}<span>${esc(g.name)}</span><i>${fs.length}</i></button>` +
+  const cap = stack && stack.omitted > 0 && opts.capNote ? opts.capNote : '';
+  const group = (g) => {
+    const fs = flowsOf(P.d).filter((f) => f.g === g.id), open = isOpen(P, g, activeGroup), isAct = three && g.id === activeGroup;
+    const tip = three && !isAct ? `Switch 3D Layers to ${g.name}` : `${open ? 'Fold' : 'Open'} ${g.name}`;
+    const body = !open ? ''
+      : fs.length ? `<li class="pl-gflows"><ul>${order(fs).map(row).join('')}</ul>${isAct ? cap : ''}</li>`
+      : isAct ? `<li class="pl-gflows"><p class="pl-none">${esc(g.name)} has no layers yet. Click + New layer below.</p></li>` : '';
+    return `<li class="pl-ghead"><button type="button" class="pl-group${isAct ? ' active' : ''}" data-pl="fgroup" data-g="${esc(g.id)}" aria-expanded="${open}" title="${esc(tip)}">${fold}<span>${esc(g.name)}</span><i>${fs.length}</i></button>` +
       (on ? `<button type="button" class="pl-kchange" data-pl="groupedit" data-g="${esc(g.id)}" aria-label="Change the group ${esc(g.name)}" title="Rename or remove it">${pencil}</button>` : '') + '</li>' +
-      (G && G.id === g.id ? `<li>${groupFormHtml(P)}</li>` : '') +
-      (open && fs.length ? `<li class="pl-gflows"><ul>${fs.map(row).join('')}</ul></li>` : ''); };
-  return `<h2>Flows</h2><ul>${flowsOf(P.d).length ? row(null) : ''}${loose.map(row).join('')}${gs.map(group).join('')}</ul>` +
-    (!on ? '' : (E && !E.id ? formHtml(P) : flowsOf(P.d).length >= MOST ? '' : '<button type="button" class="pl-knew" data-pl="flownew">+ New flow</button>') +
-      (G && !G.id ? groupFormHtml(P) : gs.length >= MOST ? '' : '<button type="button" class="pl-knew" data-pl="groupnew">+ New group</button>'));
+      (G && G.id === g.id ? `<li>${groupFormHtml(P, asLayers)}</li>` : '') + body;
+  };
+  const looseBlock = three && gs.length && loose.length
+    ? (() => {
+        const open = P.gopen && P.gopen.has('') ? P.gopen.get('') : activeGroup === '';
+        const isAct = activeGroup === '';
+        return `<li class="pl-ghead"><button type="button" class="pl-group${isAct ? ' active' : ''}" data-pl="fgroup" data-g="" aria-expanded="${open}" title="${isAct ? (open ? 'Fold' : 'Open') + ' ungrouped' : 'Switch 3D Layers to ungrouped'}">${fold}<span>Ungrouped</span><i>${loose.length}</i></button></li>` +
+          (open ? `<li class="pl-gflows"><ul>${order(loose).map(row).join('')}</ul>${isAct ? cap : ''}</li>` : '');
+      })()
+    : order(loose).map(row).join('') + (three && !gs.length && cap ? `<li>${cap}</li>` : '');
+  const emptyAll = asLayers && !flowsOf(P.d).length && !gs.length ? '<p class="pl-none">No layers yet. Click + New layer below.</p>' : '';
+  const noun = asLayers ? 'layer' : 'flow';
+  return `${opts.head ?? '<h2>Flows</h2>'}<ul>${!three && flowsOf(P.d).length ? row(null) : ''}${looseBlock}${gs.map(group).join('')}</ul>${emptyAll}` +
+    (!on ? '' : (E && !E.id ? formHtml(P, asLayers) : flowsOf(P.d).length >= MOST ? '' : `<button type="button" class="pl-knew" data-pl="flownew">+ New ${noun}</button>`) +
+      (G && !G.id ? groupFormHtml(P, asLayers) : gs.length >= MOST ? '' : '<button type="button" class="pl-knew" data-pl="groupnew">+ New group</button>'));
 }
 /* What to do next, while the Flow tool is taken. */
 export function flowTip(P) {
