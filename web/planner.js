@@ -13,6 +13,7 @@
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { boxesHtml, canvasesOf, citesHtml, peekHtml, refOf } from './cites.js';
+import { byHtml, drawnSaid, inksOf } from './drawn.js';
 import { flowTip, shownBy } from './flows.js';
 import { COLORS, PLAIN, kindItems, kindOf, kindsOf, ofKind, sample, styleOf } from './kinds.js';
 import { outlines, regionOf, regionsOf, stretch, TOOLS } from './regions.js';
@@ -158,7 +159,7 @@ export function duplicate(d, id) {
   const free = (at) => !d.cards.some((x) => Math.abs(x.x - at.x) < W && at.y < x.y + heightOf(x) && x.y < at.y + h) && regionOf(d, at) === home;
   let at = [[0, h + GAP_Y], [W + GAP_X, 0], [-W - GAP_X, 0], [0, -h - GAP_Y]].map(([x, y]) => ({ x: c.x + x, y: c.y + y })).find(free);
   for (let n = 1; !at; n++) if (!d.cards.some((x) => x.x === c.x + 24 * n && x.y === c.y + 24 * n)) at = { x: c.x + 24 * n, y: c.y + 24 * n };   // no room: over its corner
-  const twin = { ...JSON.parse(JSON.stringify(c)), id: newId(d.cards), ...at };
+  const { by, edited, held, ...rest } = JSON.parse(JSON.stringify(c)), twin = { ...rest, id: newId(d.cards), ...at };   // the user made it, whoever drew the first
   return { d: { ...d, cards: d.cards.concat(twin) }, id: twin.id };
 }
 /* The card swapped in keeps the lines. One at a protocol moves to the new card's own of that kind, or else to the card itself. */
@@ -238,7 +239,7 @@ const plus = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"
 export function sideHtml(P) {
   const rows = (P.designs || []).map((d) =>
     `<button type="button" class="sl-row${P.d && P.d.id === d.id ? ' on' : ''}" data-pl="open" data-id="${d.id}" title="${esc(d.name)}">` +
-    `<span class="nm">${esc(d.name)}</span><span class="n">${d.cards} card${d.cards === 1 ? '' : 's'}</span></button>`).join('');
+    `<span class="nm">${esc(d.name)}</span><span class="n"${d.agents ? ' title="Made for agents to draw in"' : ''}>${d.agents ? 'agents · ' : ''}${d.cards} card${d.cards === 1 ? '' : 's'}</span></button>`).join('');
   const none = P.failed ? 'The designs could not be read.' : P.designs ? 'No design yet.' : 'Reading the designs…';
   return `<span class="sl-h">Designs</span>${rows || `<span class="sl-empty">${none}</span>`}` +
     `<button type="button" class="sl-add" data-pl="new">${plus}New design</button>`;
@@ -269,10 +270,10 @@ export function libraryHtml(P) {
 }
 
 export function cardsHtml(P) {
-  const named = canvasesOf(P.d).size > 1, flow = shownBy(P.d, P.flow);
+  const named = canvasesOf(P.d).size > 1, flow = shownBy(P.d, P.flow), inks = inksOf(P.d);
   return P.d.cards.map((c) =>
-    `<div class="pl-card${P.sel === c.id ? ' on' : ''}${flow && !flow.cards.has(c.id) && P.sel !== c.id ? ' off' : ''}${c.card == null ? ' own' : ''}${shapeOf(c) ? ` s-${shapeOf(c)}` : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
-    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. Double-click to open, right-click to duplicate, remove or change its shape.">${names(c)}</button>${citesHtml(c, named)}` +
+    `<div class="pl-card${P.sel === c.id ? ' on' : ''}${flow && !flow.cards.has(c.id) && P.sel !== c.id ? ' off' : ''}${c.card == null && !c.by ? ' own' : ''}${shapeOf(c) ? ` s-${shapeOf(c)}` : ''}${P.fresh && P.fresh.has(c.id) ? ' fresh' : ''}" data-cid="${c.id}" style="left:${c.x}px;top:${c.y}px;height:${heightOf(c)}px">` +
+    `<button type="button" class="pl-face" data-pl="pick" data-id="${c.id}" aria-pressed="${P.sel === c.id}" title="${esc(pathOf(c))}. ${esc(drawnSaid(c))}${c.by ? ' ' : ''}Double-click to open, right-click to duplicate, remove or change its shape.">${names(c)}</button>${citesHtml(c, named)}${byHtml(c, inks)}` +
     `<span class="pl-dot in" data-in="${c.id}" aria-hidden="true"></span>` +
     `<span class="pl-dot out" data-out="${c.id}" aria-hidden="true" title="Drag to another card to connect"></span>` +
     protocols(c).map((p) => `<div class="pl-row">${answers(p) ? `<span class="pl-dot in" data-in="${c.id}" data-p="${esc(p.id)}" aria-hidden="true"></span>` : ''}<button type="button" data-pl="port" data-id="${c.id}" data-p="${esc(p.id)}" aria-pressed="${P.sel === c.id && P.port === p.id}" ` +
@@ -373,7 +374,7 @@ const tip = (P) => {
 };
 const now = (P) => (P.dialog === 'card' ? '' : P.tool === 'tunnel' && P.dig ? 'Now click where it comes out. Drag or scroll to get there, as far away as you like.' : (TOOLS[P.tool] || {}).tip || flowTip(P) || (P.tunnel ? 'Double-click the tunnel to go to the other side. There, drag a loose arrow to a card. Drag the tunnel to move this end.' : '') || (P.region && P.locked ? 'The design is locked. Press K to move things again.' : P.region ? 'Drag its name to move it with everything in it, or its corner to resize it. Double-click the name to rename it.' : P.sel ? tip(P) : ''));
 export const spaceHint = (P) => (!P.d ? '' : P.d.cards.length || regionsOf(P.d).length || (P.tool || 'select') !== 'select' ? (now(P) ? `<p class="pl-tip">${now(P)}</p>` : '') :
-  '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
+  P.d.agents ? '<p class="pl-empty">Agents draw in this design. What they draw shows here within seconds.</p>' : '<p class="pl-empty">Click a card on the left to bring it in, then drag from its right dot to the next card.</p>');
 
 /* One protocol's options: an MCP's or ACP's role and type, what it lists, and where its token is kept. */
 function protocolHtml(c, p, free, ro = false) {
@@ -403,7 +404,7 @@ export function windowHtml(P) {
   const ro = !!(P.layers && P.layers.on && P.layers.mode === '3d');
   const from = ro
     ? `${c.was ? `From <span>${esc(c.was)}</span>. ` : ''}Viewing only in 3D. Switch to 2D to edit.`
-    : c.was ? `From <span>${esc(c.was)}</span>. Changes stay in this design.` : 'Your own card.';
+    : c.was ? `From <span>${esc(c.was)}</span>. Changes stay in this design.` : esc(drawnSaid(c)) || 'Your own card.';
   return `<header class="pl-wh"><div><h2>${esc(c.method)}</h2><p class="pl-from">${from}</p></div>` +
     '<span class="pl-said" role="status"></span><button type="button" class="ch-x" data-pl="nodialog" aria-label="Close">×</button></header>' +
     `<div class="pl-ribbon" role="tablist" aria-label="${ro ? 'Card details' : 'What to change'}">${Object.entries(RIBBONS).map(([k, v]) =>

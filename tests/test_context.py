@@ -1,5 +1,5 @@
 """What an agent can ask (t-5fece0836c): boxes and repositories found by the
-names an agent would use, and every tool of the MCP server but cite only reads."""
+names an agent would use, and every tool of the MCP server but cite and draw only reads."""
 import asyncio
 
 import pytest
@@ -38,9 +38,9 @@ def test_a_repository_is_named_by_its_folder_or_path(monkeypatch):
 def test_every_tool_of_the_mcp_server_only_reads_and_answers_in_a_typed_shape():
     from automatu.mcp_server import server
     tools = asyncio.run(server.list_tools())
-    assert sorted(t.name for t in tools) == ["agents", "box", "canvases", "cards", "cite", "design", "find", "notices", "outline", "shelf", "since"]
+    assert sorted(t.name for t in tools) == ["agents", "box", "canvases", "cards", "cite", "design", "draw", "find", "notices", "outline", "shelf", "since"]
     for t in tools:
-        assert t.annotations.read_only_hint == (t.name != "cite") and not t.annotations.destructive_hint, t.name
+        assert t.annotations.read_only_hint == (t.name not in ("cite", "draw")) and t.annotations.destructive_hint == (t.name == "draw"), t.name
         assert t.output_schema, f"{t.name} answers in a typed shape"
 
 

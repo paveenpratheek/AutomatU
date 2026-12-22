@@ -101,10 +101,9 @@ def cite_one(design_id: int, card: str, add: str = "", remove: str = "") -> dict
     return _change(design_id, change)
 
 
-def cited(design_id: int) -> dict[str, dict]:
+def cited(design: dict) -> dict[str, dict]:
     """What each card cites now, for the page to show what an agent cited since."""
-    from . import planner
-    return {c["id"]: {"boxes": c.get("boxes", []), "cited": c.get("cited") or {}} for c in planner.design(design_id)["cards"]}
+    return {c["id"]: {"boxes": c.get("boxes", []), "cited": c.get("cited") or {}} for c in design["cards"]}
 
 
 def cite(design: str, cites: list[CardCites], by: str) -> CiteAnswer:

@@ -18,6 +18,14 @@ export function remember(h, d, tag = '', at = 0) {
   if (!(tag && tag === h.tag && at - h.at < SAME && h.past.length)) h.past = h.past.concat(h.now).slice(-MOST);
   Object.assign(h, { next: [], now, tag, at });
 }
+/* An agent drew in the design: every step of the user's keeps to it, as `into` puts the two together, and one that then changes nothing goes (t-f3dcd470af). */
+export function rebase(h, d, into) {
+  h.now = textOf(d);
+  h.past = h.past.map((t) => textOf(into(JSON.parse(t))));
+  h.next = h.next.map((t) => textOf(into(JSON.parse(t))));
+  for (const way of ['past', 'next']) h[way] = h[way].filter((t, i, all) => t !== (i + 1 < all.length ? all[i + 1] : h.now));
+  h.tag = '';
+}
 /* What each card cites changed, which is no step of its own. */
 export const recite = (h, d) => { h.now = textOf(d); };
 

@@ -2,11 +2,12 @@
 agy, or anywhere MCP is spoken, ask AutomatU for context on the same shared,
 arranged memory. Over stdio; started with `automatu mcp`.
 
-Every tool but one only reads (t-ae4cb0d0a9): AutomatU answers, and the agent
-writes what it decides through NoteX and GitX itself. cite writes the plan boxes
-a design's cards stand for, which is AutomatU's own data (t-08467bdbe1). The
-work is in context.py, planner.py and cites.py; this file only names the tools
-and says what each is for.
+Every tool but two only reads (t-ae4cb0d0a9): AutomatU answers, and the agent
+writes what it decides through NoteX and GitX itself. The two write AutomatU's
+own data: cite the plan boxes a design's cards stand for (t-08467bdbe1), and
+draw the designs made for agents (t-5890e05c4c). The work is in context.py,
+planner.py, cites.py and drawing.py; this file only names the tools and says
+what each is for.
 """
 from __future__ import annotations
 
@@ -18,8 +19,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import cites as citing, context, localdb, planner
-from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
+from . import cites as citing, context, drawing, localdb, planner
+from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, DrawAnswer, DrawCard, DrawLine, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
 from .store import DB_URL, migrate
 
 
@@ -54,6 +55,7 @@ def said(fn):
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 CITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+DRAWS = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)   # it can remove cards agents drew
 
 server = MCPServer(
     name="automatu",
@@ -65,7 +67,7 @@ server = MCPServer(
         "under it, related boxes, decisions; words_only for just its words), find (boxes about a subject), since (what changed since a time "
         "or a map), shelf (every box of a canvas with everything under it - large), canvases (the canvases the user added - the only "
         "ones AutomatU answers about), agents (who answers for what), cards (parts of the user's built projects, to reuse before designing "
-        "one again), design (a design the user made from them in the Build Planner), cite (the plan boxes a design's cards stand for - only when the user asks). The rest only read: write the canvas yourself through NoteX, and record "
+        "one again), design (a design the user made from them in the Build Planner), cite (the plan boxes a design's cards stand for - only when the user asks), draw (cards and lines in a design made for agents - only when the user asks). The rest only read: write the canvas yourself through NoteX, and record "
         "decisions yourself through GitX."),
 )
 
@@ -172,6 +174,22 @@ def cite(design: str, cites: list[CardCites], by: str) -> CiteAnswer:
     A call again replaces your own earlier citations on the cards it names and never the user's. The answer says what was refused and why, and
     which cards cite nothing yet."""
     return citing.cite(design, cites, by)
+
+
+@server.tool(annotations=DRAWS)
+@said
+def draw(design: str, by: str, new: bool = False, cards: list[DrawCard] = [], lines: list[DrawLine] = [],
+         remove_cards: list[str] = [], remove_lines: list[DrawLine] = []) -> DrawAnswer:
+    """Draws an architecture in the Build Planner, where the user watches it: adds, changes and removes cards and the lines
+    between them. Only when the user asks for a drawing, and only in a design made for agents; the user's own designs are refused.
+    design: its name; with new=true a design of that name is made first. by: your own name, such as Claude or Antigravity, shown on each card
+    you draw. cards: a new one needs a name and a job; to change one, give its id and only what changes. lines: from the card that gives to the
+    card that takes, each by id or name, a card of the same call too; means says what passes along it. remove_cards takes ids or names, and a
+    card's lines go with it. Give no positions: AutomatU places the cards, left to right along the lines. Draw only what you found in the code
+    or the plan, a few cards at a time. Another agent's card you can change, so agree on it first; what the user put or changed is refused.
+    The answer gives the new cards' ids, what was refused and why, the cards no line joins yet, and the lines that do not match.
+    design(name) shows the whole of it."""
+    return drawing.draw(design, by, new, cards, lines, remove_cards, remove_lines)
 
 
 def _wake_database() -> None:

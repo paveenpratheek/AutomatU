@@ -7,8 +7,9 @@
 import { H, LEAST_ZOOM, W, addProtocol, cardsHtml, copyName, cut, dropCard, dropProtocol, duplicate, endsAt, fitTo, heightOf, join, libraryHtml, linesHtml, looksSecret, menuHtml, moreHtml, numbersHtml, paint, place, refOf,
   requestText, roomFor, routesOf, same, setCard, setProtocol, sideHtml, spaceHint, swapCard, windowHtml, words } from './planner.js';
 import { foundHtml } from './cites.js';
+import { merge, newsOf, sameDesign } from './drawn.js';
 import { addFlow, addGroup, dropFlow, dropGroup, flowsHtml, flowsOf, flowsShown, groupAt, groupsOf, isOpen, linesIn, putIn, raise, setFlow, setGroup, shownBy, step } from './flows.js';
-import { go, history, keyOf, recite, remember } from './history.js';
+import { go, history, keyOf, rebase, recite, remember } from './history.js';
 import { addKind, draftKind, dropKind, kindsOf, legendHtml, legendShown, setKind, usedBy } from './kinds.js';
 import { DEFAULT_LAYERS, LAYERS_KEY, LIMITS, clamp, clampLayers, fitStack, flatMatch, layersBarHtml, layersBtnHtml, layersHint, layersHtml, pickGroup, placeForGroup, stackOf } from './layers.js';
 import { addRegion, boxOf, dropRegion, heldBy, LEAST, LOCK, moveRegion, outlines, regionsHtml, regionsOf, ribbonHtml, setRegion, toolFor, TOOLS } from './regions.js';
@@ -173,9 +174,9 @@ function lock() {
 const lastOpen = () => { try { return +localStorage.getItem(DKEY) || 0; } catch (_) { return 0; } };
 const keepOpen = (id) => { try { localStorage.setItem(DKEY, id || ''); } catch (_) { /* a private window keeps none */ } };
 
-async function ask(path, body, keepalive = false) {
+async function ask(path, body, keepalive = false, within = 0) {
   const r = await fetch('/api/planner' + path, body
-    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive } : undefined);
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive } : within ? { signal: AbortSignal.timeout(within) } : undefined);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'the server answered ' + r.status);
   return j;
@@ -325,6 +326,7 @@ async function open(id) {
   stopMorph();
   try {
     P.d = await ask('/design?id=' + id);
+    P.base = structuredClone(P.d); P.behind = false; P.fresh = null;
     const saved = clampLayers(layerPrefs()[id] || {});
     const jump = saved.on && saved.mode === '3d' && saved.group ? placeForGroup(P.d, saved.group) : null;
     Object.assign(P, { sel: null, port: null, region: null, naming: null, menu: null, tool: 'select', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), tunnel: null, dig: null, place: jump, view: null, stale: false, dialog: '', said: '', bad: false, failed: '', locked: locks().includes(id), steps: history(P.d), back: new Set(),
@@ -643,14 +645,56 @@ function takeCites(id, at) {
   for (const c of news) Object.assign(c, { boxes: at.get(c.id).boxes, cited: at.get(c.id).cited });
   recite(P.steps, P.d);
   if (!$('#plspace')) return;
-  if (P.dialog === 'card' && !(document.activeElement.matches && document.activeElement.matches('.pl-win input, .pl-win textarea, .pl-win select'))) draw(); else if (!P.naming) drawSpace();
+  if (P.dialog === 'card' && !typing()) draw(); else if (!P.naming) drawSpace();
 }
-/* An agent may be citing now: its numbers show within seconds. */
-setInterval(async () => {
-  if (!P.d || document.hidden || !$('#plspace') || saving || timer) return;
-  const id = P.d.id;
-  try { takeCites(id, new Map(Object.entries((await ask('/cites?id=' + id)).cards))); } catch (_) { /* asked again in a moment */ }
-}, 4000);
+/* In a field of the card's window, which drawing the window again would take the cursor out of. */
+const typing = () => { const at = document.activeElement; return !!(at && at.matches && at.matches('.pl-win input, .pl-win textarea, .pl-win select')); };
+/* ------------------------------------------------------------ what agents draw */
+
+/* Something is in the user's hand, which drawing the design again would take out of it. */
+const busy = () => !!(P.drag || P.menu || P.naming) || (document.activeElement && document.activeElement.tagName === 'INPUT' && $('.pl-legend') && $('.pl-legend').contains(document.activeElement));
+/* An agent's drawing and what the user changed since, put together in the open page (t-f3dcd470af). */
+function takeDrawing(theirs) {
+  const base = P.base, was = P.d, r = merge(base, was, theirs), news = newsOf(was, r.d);
+  Object.assign(P, { d: r.d, base: structuredClone(theirs), behind: false, fresh: news.fresh.size ? news.fresh : null });
+  for (const id of r.kept) P.back.add(id);
+  rebase(P.steps, P.d, (then) => merge(base, then, theirs).d);
+  const shut = letGo();
+  setTimeout(() => { P.fresh = null; }, 1600);
+  if (P.view && P.view.fit) P.view = null;   // a design shown whole stays whole as it grows
+  if (P.layers.view && P.layers.view.fit) P.layers.view = null;
+  if (shut || (P.dialog === 'card' && !typing())) draw(); else { drawSpace(); applyView(); drawSteps(); }
+  if (news.said) say(news.said);
+  if (!sameDesign(P.d, theirs)) saveSoon();
+  host.redraw();
+}
+/* The open design as an agent left it. While something is held it waits for the next look. */
+async function catchUp() {
+  const id = P.d.id, theirs = await ask('/design?id=' + id, undefined, false, 30_000);
+  if (P.d && P.d.id === id && theirs.rev > P.d.rev && !busy()) takeDrawing(theirs);
+}
+function takeDesigns(list) {
+  const told = (all) => JSON.stringify((all || []).map((d) => [d.id, d.name, d.cards, !!d.agents]));
+  if (!list || told(list) === told(P.designs)) return;
+  P.designs = list;
+  host.redraw();
+}
+/* An agent may be citing or drawing now: what it did shows within seconds (t-8f50f980c2). One look is over before the next. */
+let looking = false;
+async function look() {
+  if (looking || document.hidden || !$('.plpage') || saving || timer) return;
+  looking = true;
+  const id = P.d ? P.d.id : 0;
+  try {
+    const j = await ask('/cites' + (id ? '?id=' + id : ''), undefined, false, 30_000);
+    takeDesigns(j.designs);
+    if (P.d && P.d.id === id && !saving && !timer) {
+      if (P.d.agents && j.rev > P.d.rev) await catchUp(); else takeCites(id, new Map(Object.entries(j.cards)));
+    }
+  } catch (_) { /* asked again in a moment */ }
+  looking = false;
+}
+setInterval(look, 4000);
 
 /* ------------------------------------------------------------ full screen */
 
@@ -736,6 +780,17 @@ function later(tag) {
   drawSteps();
   saveSoon();
 }
+/* What was picked or chosen and is gone from the design is let go of; whether a card's window closed with it. */
+function letGo() {
+  const shut = P.dialog === 'card' && !P.d.cards.some((c) => c.id === P.sel);
+  if (!P.d.cards.some((c) => c.id === P.sel)) P.sel = P.port = null;
+  if (shut) P.dialog = '';
+  if (!regionsOf(P.d).some((x) => x.id === P.region)) P.region = null;
+  if (!tunnelsOf(P.d).some((x) => x.id === P.tunnel)) P.tunnel = null;
+  if (!flowsOf(P.d).some((x) => x.id === P.flow)) P.flow = '';
+  if (!kindsOf(P.d).some((x) => x.id === P.kind)) P.kind = '';
+  return shut;
+}
 /* One step of undo, or with `again` of redo. What is picked stays picked while it is still there. */
 function stepBack(again) {
   if (P.drag || !P.d) return;
@@ -743,11 +798,7 @@ function stepBack(again) {
   if (!r) return;
   P.d = r.d;
   for (const id of r.gone) P.back.add(id);
-  if (!P.d.cards.some((c) => c.id === P.sel)) { P.sel = P.port = null; if (P.dialog === 'card') P.dialog = ''; }
-  if (!regionsOf(P.d).some((x) => x.id === P.region)) P.region = null;
-  if (!tunnelsOf(P.d).some((x) => x.id === P.tunnel)) P.tunnel = null;
-  if (!flowsOf(P.d).some((x) => x.id === P.flow)) P.flow = '';
-  if (!kindsOf(P.d).some((x) => x.id === P.kind)) P.kind = '';
+  letGo();
   Object.assign(P, { naming: null, menu: null, kindEdit: null, flowEdit: null, groupEdit: null });
   draw(); drawSteps(); saveSoon();
   host.redraw();   // the name may have changed
@@ -772,7 +823,9 @@ async function save() {
   try {
     const sent = asSaved(), j = await ask('/save', sent);
     if (j.design) for (const c of sent.back) P.back.delete(c);
-    if (P.d && P.d.id === id) settle(j);
+    if (P.d && P.d.id === id) {
+      if (j.stale && P.d.agents) { P.behind = true; await catchUp(); } else settle(j);   // an agent drew meanwhile: both are kept, and it is saved again
+    }
   } catch (e) { say('Not saved: ' + e.message, true); }
   saving = false;
   if (again) { again = false; await save(); }
@@ -783,7 +836,8 @@ function settle(j) {
   if (!j.design) { P.stale = j.stale; say('Not saved: ' + j.problem, true); if (j.stale) draw(); return; }
   P.d.rev = j.design.rev;
   const at = new Map(j.design.cards.map((c) => [c.id, c]));
-  for (const c of P.d.cards) { const s = at.get(c.id); if (s && s.card === c.card) Object.assign(c, { project: s.project, was: s.was, boxes: s.boxes, cited: s.cited }); }
+  for (const c of P.d.cards) { const s = at.get(c.id); if (s && s.card === c.card) Object.assign(c, { project: s.project, was: s.was, boxes: s.boxes, cited: s.cited, by: s.by, edited: s.edited, held: s.held }); }
+  P.base = j.design;
   recite(P.steps, P.d);
   const row = (P.designs || []).find((x) => x.id === j.design.id);
   if (row) { row.name = j.design.name; row.cards = j.design.cards.length; }
@@ -792,8 +846,11 @@ function settle(j) {
 }
 /* Everything changed is in the store before another design is opened. */
 async function flush() {
-  if (timer) await save();
-  while (saving) await new Promise((r) => setTimeout(r, 30));
+  for (let n = 0; n < 4; n++) {   // once more for each drawing of an agent's that came in between
+    while (saving) await new Promise((r) => setTimeout(r, 30));
+    if (!timer && !P.behind) return;
+    await save();
+  }
 }
 addEventListener('pagehide', () => { if (timer && P.d && !P.stale) ask('/save', asSaved(), true).catch(() => {}); });
 

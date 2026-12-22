@@ -24,7 +24,8 @@ globalThis.addEventListener = () => {};
 globalThis.localStorage = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
 globalThis.matchMedia = () => ({ matches: true });      // reduced motion: each step is drawn at once
 globalThis.requestAnimationFrame = () => 0;
-globalThis.setInterval = () => 0;                        // the page looks for newer copies on its own; a test ends
+const looks = [];
+globalThis.setInterval = (fn) => { looks.push(fn); return 0; };   // the page looks for what agents did on its own; a test does it when it wants to
 globalThis.cancelAnimationFrame = () => {};
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 
@@ -156,4 +157,81 @@ test('a layer put in another group, or made in one, takes the stack to that grou
   act('input', { '[data-plflow]': true }, { value: 'New one' });
   await press({ pl: 'flowadd' });
   assert.deepEqual(shown(), { layers: ['Asks why', 'New one', 'Records'], noLines: 1, cards: 'g' });
+});
+
+/* ------------------------------------------------------------ an agent drawing in the open design (t-f3dcd470af) */
+
+const drawn = (id, x, over = {}) => ({ ...card(id, x), by: 'Antigravity', edited: '', held: false, ...over });
+/* A stand-in store: a save on an older copy is refused, as the real one does. */
+function agentsStore() {
+  const S = { d: { id: 7, name: 'SQL', rev: 1, agents: true, cards: [drawn('a1', 0), drawn('a2', 400)], lines: [{ a: 'a1', b: 'a2', by: 'Antigravity' }], regions: [], kinds: [], flows: [], groups: [], tunnels: [] }, designs: null, saves: 0, asked: [], slow: null };
+  S.draws = (...cards) => { S.d = { ...S.d, rev: S.d.rev + 1, cards: S.d.cards.concat(cards) }; };
+  globalThis.fetch = async (url, o) => {
+    S.asked.push(url);
+    if (S.slow) await S.slow;
+    const answer = () => {
+      if (url.endsWith('/save')) {
+        const b = JSON.parse(o.body);
+        if (b.rev !== S.d.rev) return { design: null, problem: 'changed in another window', stale: true };
+        S.saves++; S.d = { ...S.d, ...b, back: undefined, rev: b.rev + 1 };
+        return { design: structuredClone(S.d), problem: '', stale: false };
+      }
+      const list = S.designs || [{ id: 7, name: S.d.name, cards: S.d.cards.length, agents: true }];
+      if (url.includes('/cites')) return { cards: Object.fromEntries(S.d.cards.map((c) => [c.id, { boxes: [], cited: {} }])), rev: S.d.rev, designs: list };
+      return url.includes('/design?id=') ? structuredClone(S.d) : url.endsWith('/api/planner') ? { cards: [], designs: list } : { repos: [] };
+    };
+    return { ok: true, status: 200, json: async () => answer() };
+  };
+  return S;
+}
+const onPage = () => [...$('.pl-set').innerHTML.matchAll(/data-cid="(\w+)" style="left:([\d.-]+)px/g)].map((m) => m[1] + '@' + m[2]).join(' ');
+const looksNow = () => looks[0]();
+const waited = (ms) => new Promise((r) => setTimeout(r, ms));
+const opened = async () => { const S = agentsStore(); await planner.load(); await press({ pl: 'open', id: '7' }); await settled(); return S; };
+
+test('what an agent draws shows without opening the design again, and a new design shows in the list', async () => {
+  const S = await opened();
+  assert.equal(onPage(), 'a1@0 a2@400');
+  S.draws(drawn('a3', 800));
+  S.designs = [{ id: 7, name: 'SQL', cards: 3, agents: true }, { id: 8, name: 'Newer', cards: 0, agents: true }];
+  await looksNow();
+  assert.equal(onPage(), 'a1@0 a2@400 a3@800');
+  assert.match(planner.side(), /Newer/);
+  assert.equal(S.saves, 0, 'nothing of the user\'s was in it, so nothing is saved');
+  assert.match($('.pl-set').innerHTML, /fresh/);
+});
+
+test('a card the user moves while an agent draws keeps both, and is saved', async () => {
+  const S = await opened(), at = { '#plspace': $('#plspace'), '.pl-card': { dataset: { cid: 'a1' }, style: {} } };
+  act('pointerdown', at, { button: 0 });
+  S.draws(drawn('a3', 800));
+  await looksNow();
+  assert.equal(onPage(), 'a1@0 a2@400', 'nothing is drawn again under the hand');
+  act('pointermove', at, { clientX: 700, clientY: 400 });
+  act('pointerup', at, { clientX: 700, clientY: 400 });
+  await press({ pl: 'pick', id: 'a1' });   // the click that ends a move
+  await waited(1200);
+  assert.equal(S.saves, 1);
+  const a1 = S.d.cards.find((c) => c.id === 'a1');
+  assert.ok(a1.x > 0 && S.d.cards.length === 3, 'the move and the agent\'s card are both in the store');
+  assert.equal(onPage(), S.d.cards.map((c) => `${c.id}@${c.x}`).join(' '));
+});
+
+test('one look is over before the next', async () => {
+  const S = await opened();
+  let go; S.slow = new Promise((r) => { go = r; }); S.asked.length = 0;
+  const first = looksNow(); looksNow(); looksNow();
+  assert.equal(S.asked.length, 1);
+  go(); await first; S.slow = null;
+  await looksNow();
+  assert.equal(S.asked.filter((u) => u.includes('/cites')).length, 2);
+});
+
+test('the design is left with what the user just did, though an agent drew in it', async () => {
+  const S = await opened();
+  await press({ pl: 'pick', id: 'a1' }); await press({ pl: 'twin' });
+  S.draws(drawn('a3', 800));
+  await press({ pl: 'open', id: '7' });
+  await waited(100);
+  assert.deepEqual(S.d.cards.map((c) => c.id).sort(), ['a1', 'a2', 'a3', 'c1']);
 });

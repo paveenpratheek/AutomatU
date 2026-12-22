@@ -824,6 +824,9 @@ class PlacedCard(BaseModel):
     shape: Literal["", "store", "files", "person"] = ""   # what it is, by how it is drawn; none for a step (t-1f21fed948)
     x: float = 0
     y: float = 0
+    by: str = ""               # the agent that drew it (t-0aefeadbab); empty when the user put it there
+    edited: str = ""           # who changed its words since: another agent, or "user", and then it is the user's (t-7a82dc4984)
+    held: bool = False         # in an agents' design, the user put it where it is, so it stays there (t-433bbecb98)
 
 
 class PlanLine(BaseModel):
@@ -836,6 +839,7 @@ class PlanLine(BaseModel):
     t: str = ""                # the tunnel it goes through, by id (t-ade0c40d04)
     e: Literal[0, 1] = 0       # the end it goes in by
     n: int = Field(0, ge=0, le=100_000)   # while loose, what tells it from others out of the same card
+    by: str = ""               # the agent that drew it; empty for one of the user's
 
 
 class PlanPoint(BaseModel):
@@ -869,6 +873,7 @@ class LineKind(BaseModel):
     name: str
     color: Literal["rust", "green", "violet", "blue", "amber", "pink", "black", "grey"] = "grey"
     dash: Literal["solid", "dash", "dot", "dashdot"] = "solid"
+    by: str = ""               # the agent whose line it was made for; empty for one of the user's
 
 
 class PlanRegion(BaseModel):
@@ -927,6 +932,8 @@ class DesignCard(BaseModel):
     cited: dict[str, str] = {}  # which of them an agent cited, and which agent
     protocols: list[str] = []  # each in words: its type, its token's place, its tools
     joined: bool = False
+    drawn_by: str = ""         # the agent that drew it, in a design made for agents
+    changed_by: str = ""       # who changed it since: an agent, or "user"
 
 
 class DesignLine(BaseModel):
@@ -951,6 +958,7 @@ class DesignAnswer(BaseModel):
     """A design as an agent reads it, with the names of every design."""
     designs: list[str] = []
     name: str = ""
+    agents: bool = False       # made for agents to draw in; any other is the user's own, only read
     saved_at: str = ""
     regions: list[str] = []
     kinds: list[str] = []      # the kinds of line in its legend, with how each is drawn
@@ -959,6 +967,48 @@ class DesignAnswer(BaseModel):
     flows: list[DesignFlow] = []
     tunnels: list[str] = []    # each with how many lines go through it, and how many of them are loose
     how_to_use: str = ""
+
+
+class DrawCard(Strict):
+    """A card an agent draws, or changes by its id. AutomatU decides where it goes."""
+    id: str = ""               # an existing card's, such as a7, to change it; left out for a new one
+    name: str | None = None    # what the part is, shown large on the card; left out, it stays as it is, as all below
+    job: str | None = None     # what it does for the system, in a word or two; a new card needs it and a name
+    tools: str | None = None   # what it is made with, such as "Python" or "BM25 + vectors"
+    works_on: str | None = None   # the data it works on
+    takes: list[str] | None = None   # what comes into it, each in a word or two
+    gives: list[str] | None = None   # what it gives; a line to a card that takes none of it is marked
+    kind: Literal["step", "data store", "files", "person or agent"] | None = None   # what it is, by its shape
+
+
+class DrawLine(Strict):
+    """A line from the card that gives to the card that takes."""
+    source: str                # each a card's id or its name, one drawn in the same call too
+    target: str
+    means: str = ""            # what passes along it, in a few words; lines meaning the same are drawn alike
+
+
+class DrawnCard(BaseModel):
+    id: str
+    name: str
+
+
+class RefusedDraw(BaseModel):
+    what: str
+    why: str
+
+
+class DrawAnswer(BaseModel):
+    """What one drawing did, and what to look at in the design as it is now."""
+    design: str
+    made: bool = False
+    drawn: list[DrawnCard] = []      # the cards added or changed, with their ids
+    removed: list[str] = []
+    refused: list[RefusedDraw] = []
+    cards: int = 0                   # how many the design holds now
+    lines: int = 0
+    not_joined: list[str] = []       # the cards no line joins yet
+    not_matching: list[str] = []     # the lines whose card gives nothing the next one takes
 
 
 class CitableBox(BaseModel):

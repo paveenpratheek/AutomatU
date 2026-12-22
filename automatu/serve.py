@@ -932,12 +932,14 @@ def planner_cite(ask: CiteChange, request: Request) -> dict:
 
 
 @app.get("/api/planner/cites")
-def planner_cites(id: int) -> dict:
-    """What each card of a design cites now: an agent may have cited since the page read it."""
+def planner_cites(id: int = 0) -> dict:
+    """What agents may have changed since the page read it: what each card of the open design cites now, its
+    revision, which goes up when an agent draws in it (t-8f50f980c2), and the list of designs."""
     _local_only("read a design")
-    from . import cites
+    from . import cites, planner
     try:
-        return {"cards": cites.cited(id)}
+        d = planner.design(id) if id else {"cards": [], "rev": 0}
+        return {"cards": cites.cited(d), "rev": d["rev"], "designs": planner.designs()}
     except ValueError as e:
         raise HTTPException(404, str(e))
 
