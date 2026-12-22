@@ -1,0 +1,129 @@
+"""AutomatU's own Postgres (t-3609e85ad5), made for real in a temporary folder on
+a free port: never the user's own database, and never its port."""
+import os
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from automatu import localdb, store
+
+pytestmark = pytest.mark.skipif(localdb.programs() is None, reason="pixeltable-pgserver is not installed")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def own(tmp_path_factory):
+    """A database of its own under a folder with a space in its name, as the user's folders have."""
+    before = {k: os.environ.get(k) for k in ("AUTOMATU_HOME", "AUTOMATU_DB_URL")}
+    store.close()
+    os.environ["AUTOMATU_HOME"] = str(tmp_path_factory.mktemp("own db"))
+    url = os.environ["AUTOMATU_DB_URL"] = f"postgresql://automatu:test@127.0.0.1:{free_port()}/automatu"
+    try:
+        localdb.create(url)
+        yield url
+    finally:
+        store.close()
+        localdb.stop()
+        for k, v in before.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_it_is_made_with_a_password_and_takes_every_migration(own):
+    assert store.migrate()
+    assert store.db().execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()
+    assert localdb.port() == int(own.rsplit(":", 1)[1].split("/")[0])
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(own.replace(":test@", ":wrong@"), connect_timeout=5)
+    kept = dict(store.db().execute("SELECT name, setting FROM pg_settings WHERE name IN "
+                                   "('listen_addresses','wal_sync_method','io_method','fsync','TimeZone')").fetchall())
+    assert kept == {"TimeZone": "UTC", "listen_addresses": "127.0.0.1", "wal_sync_method": "fsync", "io_method": "sync", "fsync": "on"}
+
+
+def test_a_folder_that_holds_anything_is_never_made_over(own):
+    with pytest.raises(ValueError, match="nothing was made"):
+        localdb.create(own)
+
+
+def test_stopped_it_starts_by_itself_on_the_next_question_and_holds_what_was_written(own):
+    store.db().execute("CREATE TABLE kept (i int)")
+    store.db().execute("INSERT INTO kept VALUES (7)")
+    store.close()
+    assert localdb.stop() is True
+    assert localdb.running() is False and localdb.stop() is False
+    assert store.db().execute("SELECT i FROM kept").fetchone() == (7,)
+
+
+def test_killed_it_comes_back_with_every_confirmed_write(own):
+    c = store.db()
+    c.execute("CREATE TABLE written (i int)")
+    for i in range(300):
+        c.execute("INSERT INTO written VALUES (%s)", (i,))
+    pid = int((localdb.data() / "postmaster.pid").read_text().split()[0])
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, check=True)
+    else:
+        os.kill(pid, 9)
+    store.close()
+    assert store.db().execute("SELECT count(*) FROM written").fetchone() == (300,)
+
+
+def test_two_programs_starting_it_at_once_both_find_it_up(own):
+    store.close()
+    localdb.stop()
+    wrong = []
+
+    def go():
+        try:
+            localdb.start()
+            psycopg.connect(own, connect_timeout=5).close()
+        except Exception as e:      # said by the test, not lost in the thread
+            wrong.append(e)
+    both = [threading.Thread(target=go) for _ in range(2)]
+    [t.start() for t in both]
+    [t.join(90) for t in both]
+    assert wrong == []
+
+
+def test_it_outlives_the_program_that_started_it_and_holds_none_of_its_pipes(own):
+    store.close()
+    localdb.stop()
+    r = subprocess.run([sys.executable, "-c", "from automatu import store; store.db(); print('up')"], capture_output=True,
+                       text=True, timeout=60, cwd=Path(localdb.__file__).parent.parent)      # returns only once its pipes close
+    assert r.stdout.strip() == "up", r.stderr
+    assert localdb.running()
+
+
+def test_another_postgres_at_its_address_is_refused(own, monkeypatch, tmp_path):
+    """The container it was copied from, started again, would take AutomatU's
+    writes and leave its own database behind."""
+    conf = localdb.data() / "postgresql.conf"
+    elsewhere = tmp_path / "db"
+    elsewhere.mkdir()
+    (elsewhere / "PG_VERSION").write_text("18")
+    (elsewhere / "postgresql.conf").write_text(conf.read_text(encoding="utf-8"), encoding="utf-8")
+    store.close()
+    monkeypatch.setenv("AUTOMATU_HOME", str(tmp_path))
+    with pytest.raises(RuntimeError, match="another Postgres is answering"):
+        store.db()
+    store.close()
+
+
+def test_with_no_database_made_here_any_postgres_is_used_as_before(monkeypatch, tmp_path):
+    monkeypatch.setenv("AUTOMATU_HOME", str(tmp_path))
+    url = f"postgresql://automatu:automatu@127.0.0.1:{free_port()}/automatu"
+    assert localdb.serves(url) is False and localdb.wake(url) is False
+    monkeypatch.setenv("AUTOMATU_DB_URL", url)
+    store.close()
+    with pytest.raises(RuntimeError, match="automatu db create.*docker start automatu-pg"):
+        store.db()
+    assert "Check that server" in localdb.how_to_start("postgresql://a:pass@example.com:5432/x")

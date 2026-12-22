@@ -19,6 +19,9 @@ ADMIN = "postgresql://automatu:automatu@127.0.0.1:5433/postgres"
 @pytest.fixture
 def c(monkeypatch):
     from workdesks import store
+
+    from automatu import localdb
+    localdb.wake(ADMIN)
     name = "workdesks_au_" + uuid.uuid4().hex[:8]
     url = f"postgresql://automatu:automatu@127.0.0.1:5433/{name}"
     if store.database_state(url) == "not running":

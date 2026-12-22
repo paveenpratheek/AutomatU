@@ -11,15 +11,16 @@ and says what each is for.
 from __future__ import annotations
 
 import functools
+import os
 import threading
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import cites as citing, context, planner
+from . import cites as citing, context, localdb, planner
 from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
-from .store import migrate
+from .store import DB_URL, migrate
 
 
 _ready = threading.Lock()
@@ -28,7 +29,7 @@ _migrated = False
 
 def _store_ready() -> None:
     """The store is reached on the first question, not at start: a server that
-    exited while Docker was still starting showed agents only 'Connection
+    exited while its database was still starting showed agents only 'Connection
     closed'. Until the database answers, each question says how to start it."""
     global _migrated
     with _ready:
@@ -173,5 +174,16 @@ def cite(design: str, cites: list[CardCites], by: str) -> CiteAnswer:
     return citing.cite(design, cites, by)
 
 
+def _wake_database() -> None:
+    """Starts AutomatU's own database as the session opens, beside serving, so
+    the desks that keep theirs in it find it up too (t-24f6dcef86). What goes
+    wrong here is said by the first question that needs it."""
+    try:
+        localdb.wake(os.environ.get("AUTOMATU_DB_URL", DB_URL))
+    except Exception:
+        pass
+
+
 def run() -> None:
+    threading.Thread(target=_wake_database, name="wake-database", daemon=True).start()
     server.run("stdio")

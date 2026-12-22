@@ -1,0 +1,248 @@
+"""AutomatU's own Postgres, run on this PC without Docker (t-3609e85ad5).
+
+The programs are Postgres 18 with pgvector, from the pixeltable-pgserver
+package, and only its programs are used: its Python functions would create the
+database with no password (t-9e77bfd3b0). It listens on 127.0.0.1 only.
+
+It is made once, with automatu db create, and from then on starts by itself
+when nothing answers at its address (t-24f6dcef86). It runs on after the
+program that started it ends, until automatu db stop or the PC shuts down.
+With no database made here, nothing in this module does anything: AutomatU
+connects to whatever AUTOMATU_DB_URL names, as it always did.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
+
+LOCAL = ("127.0.0.1", "localhost", "::1")
+START_TIMEOUT = 40  # seconds: a start after a crash reads its log back first
+
+# Added to the settings initdb writes. Times come back in UTC, as from any other
+# server: initdb would take the PC's own zone, and the same moment would read
+# differently. The last two are what keeps a write once it is confirmed, and lets
+# the server start again, after a crash (t-dabd3b01cc).
+SETTINGS = """
+# AutomatU's own settings (automatu/localdb.py)
+listen_addresses = '127.0.0.1'
+port = {port}
+shared_buffers = 64MB
+max_connections = 60
+log_checkpoints = off
+timezone = 'UTC'
+wal_sync_method = fsync
+io_method = sync
+"""
+
+
+def home() -> Path:
+    """Where AutomatU keeps what it makes on this PC: AUTOMATU_HOME, else the
+    folder ter-manager gives it (t-c5358a6982), else one in the user's own."""
+    if h := (os.environ.get("AUTOMATU_HOME") or "").strip():
+        return Path(h)
+    given = Path(r"E:\ter-manager\plugins\automatu")
+    return given if given.is_dir() else Path.home() / ".automatu"
+
+
+def data() -> Path:
+    return home() / "db"
+
+
+def log() -> Path:
+    return home() / "db.log"
+
+
+def programs() -> Path | None:
+    """The folder of Postgres's programs, or None when the package is not here."""
+    spec = importlib.util.find_spec("pixeltable_pgserver")
+    for place in (spec.submodule_search_locations or []) if spec else []:
+        b = Path(place) / "pginstall18" / "bin"
+        if b.is_dir():
+            return b
+    return None
+
+
+def made() -> bool:
+    return (data() / "PG_VERSION").is_file()
+
+
+def port() -> int | None:
+    """The port the database made here listens on, as its own settings say."""
+    try:
+        found = re.findall(r"^\s*port\s*=\s*(\d+)", (data() / "postgresql.conf").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return None
+    return int(found[-1]) if found else None
+
+
+def serves(url: str) -> bool:
+    """Whether url is the address of the database made here."""
+    if not made():
+        return False
+    at = conninfo_to_dict(url)
+    return at.get("host") in LOCAL and int(at.get("port") or 5432) == port()
+
+
+def _run(program: str, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
+    """One of Postgres's programs, with no window, holding none of this
+    program's handles, and outside its job on Windows: a server started by an
+    agent's MCP server must neither keep the agent's pipes open nor end with it."""
+    b = programs()
+    if b is None:
+        raise RuntimeError('Postgres is not installed with AutomatU: pip install "automatu[local]"')
+    exe = b / (program + (".exe" if sys.platform == "win32" else ""))
+    with tempfile.TemporaryFile() as said:   # a file, not a pipe: the server would hold a pipe open
+        how: dict = {"stdin": subprocess.DEVNULL, "stdout": said, "stderr": subprocess.STDOUT, "timeout": timeout}
+        if sys.platform == "win32":
+            quiet = subprocess.CREATE_NO_WINDOW
+            try:
+                r = subprocess.run([str(exe), *args], creationflags=quiet | subprocess.CREATE_BREAKAWAY_FROM_JOB, **how)
+            except PermissionError:          # a job that lets nothing out: started inside it
+                r = subprocess.run([str(exe), *args], creationflags=quiet, **how)
+        else:
+            r = subprocess.run([str(exe), *args], start_new_session=True, **how)
+        said.seek(0)
+        r.stdout = said.read().decode("utf-8", "replace").strip()
+    return r
+
+
+def running() -> bool:
+    return made() and _run("pg_ctl", "-D", str(data()), "status").returncode == 0
+
+
+def start() -> None:
+    """Starts the database made here and waits until it takes connections.
+    Started twice at once, by two programs, it is started once."""
+    if not made():
+        raise RuntimeError("AutomatU has no database of its own on this PC yet: make it with 'automatu db create'")
+    until = time.monotonic() + START_TIMEOUT
+    while True:
+        r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20)
+        # Asked, not taken from pg_ctl: just after a crash it can read the old
+        # server's 'ready' as the new one's.
+        if _ready(until):
+            return
+        why = _last_error() or r.stdout
+        # Just after a crash the old server and its helpers may still be going
+        # away, and hold its lock file and shared memory until they have.
+        if time.monotonic() > until or (r.returncode and not re.search("shared memory|lock file", why)):
+            raise RuntimeError(f"AutomatU's own database would not start: {why[-300:]} - its log is {log()}")
+        time.sleep(0.5)
+
+
+def _last_error() -> str:
+    try:
+        said = log().read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return next((ln for ln in reversed(said) if re.search("FATAL|PANIC", ln)), "")
+
+
+def _ready(until: float) -> bool:
+    """Whether it takes connections, waiting while another program's start of
+    it is still on its way."""
+    while not _answers():
+        if time.monotonic() > until or not running():
+            return False
+        time.sleep(0.3)
+    return True
+
+
+def stop() -> bool:
+    """Stops it, every write kept. False when it was not running."""
+    if not running():
+        return False
+    r = _run("pg_ctl", "-D", str(data()), "-m", "fast", "-w", "stop", timeout=90)
+    if r.returncode:
+        raise RuntimeError("AutomatU's own database would not stop: " + r.stdout[-300:])
+    return True
+
+
+def listening() -> bool:
+    """Whether anything is at its port, told quickly: Windows takes seconds to
+    refuse a connection."""
+    try:
+        socket.create_connection(("127.0.0.1", port()), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+def _answers() -> bool:
+    return _run("pg_isready", "-h", "127.0.0.1", "-p", str(port())).returncode == 0
+
+
+def wake(url: str) -> bool:
+    """Starts the database made here if url is its address and nothing there
+    takes connections, and waits until it does. True when that was needed."""
+    if not serves(url) or (listening() and _answers()):
+        return False
+    start()
+    return True
+
+
+def check(conn: psycopg.Connection, url: str) -> None:
+    """Refuses another Postgres answering at this database's address, such as
+    the container it was copied from: AutomatU would go on writing to the old
+    copy, and what it wrote would be missing from this one."""
+    if not serves(url):
+        return
+    there = conn.execute("SHOW data_directory").fetchone()[0]
+    if os.path.normcase(os.path.abspath(there)) != os.path.normcase(os.path.abspath(data())):
+        raise RuntimeError(
+            f"another Postgres is answering at 127.0.0.1:{port()}, where AutomatU's own database belongs ({data()}). "
+            "Stop it first; if it is the old container, with 'docker stop automatu-pg'.")
+
+
+def create(url: str) -> Path:
+    """Makes the database once, for the user, password, port and name in url,
+    and starts it. Refuses a folder that already holds anything."""
+    at = conninfo_to_dict(url)
+    user, password, name = at.get("user"), at.get("password"), at.get("dbname")
+    if at.get("host") not in LOCAL:
+        raise ValueError("AutomatU's own database is only for this PC: AUTOMATU_DB_URL must name 127.0.0.1")
+    if not (user and password and name):
+        raise ValueError("AUTOMATU_DB_URL must name a user, a password and a database")
+    d = data()
+    if d.exists() and any(d.iterdir()):
+        raise ValueError(f"there is already something in {d}, so nothing was made")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    fd, secret = tempfile.mkstemp(dir=d.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(password)
+        r = _run("initdb", "-D", str(d), "-U", user, "--pwfile", secret, "--auth", "scram-sha-256", "--encoding", "UTF8",
+                 "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180)
+    finally:
+        os.unlink(secret)
+    if r.returncode:
+        raise RuntimeError("the database could not be made: " + r.stdout[-400:])
+    with (d / "postgresql.conf").open("a", encoding="utf-8") as f:
+        f.write(SETTINGS.format(port=int(at.get("port") or 5432)))
+    start()
+    with psycopg.connect(url, dbname="postgres", autocommit=True, connect_timeout=5) as c:
+        check(c, url)
+        if c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone() is None:
+            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    return d
+
+
+def how_to_start(url: str) -> str:
+    """What to do when nothing answers at url, by whose database it is."""
+    if serves(url):
+        return f"It is AutomatU's own: 'automatu db start' starts it, and its log is {log()}."
+    if conninfo_to_dict(url).get("host") not in LOCAL:
+        return "Check that server, or AUTOMATU_DB_URL."
+    return ("Make AutomatU's own with 'automatu db create'; or, if yours runs in Docker, start Docker Desktop, "
+            "then run 'docker start automatu-pg'.")

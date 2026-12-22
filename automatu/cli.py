@@ -21,6 +21,9 @@
   automatu cards add FILE         add cards to the Build Planner from a JSON list, or
                                   bring the ones already there up to date
   automatu cards list             the Build Planner's cards, as that JSON
+  automatu db create              make AutomatU's own database on this PC, no Docker needed
+  automatu db start|stop|status   start it, stop it, or say where it is (it also
+                                  starts by itself when something needs it)
   automatu mcp                    the MCP server over stdio, for agents on any platform (read-only)
   automatu export-showcase --canvas NAME [--canvas NAME ...] --out FILE [--newest-only]
                                   the page for those canvases, scrubbed, as one file
@@ -38,7 +41,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .store import close, migrate
+from .store import DB_URL, close, migrate
 
 
 def _bind(a) -> None:
@@ -247,6 +250,29 @@ def _mcp(a) -> None:
     run()
 
 
+def _db(a) -> None:
+    import os
+
+    from . import localdb
+    url = os.environ.get("AUTOMATU_DB_URL", DB_URL)
+    if a.action == "create":
+        print(f"made AutomatU's own database in {localdb.create(url)}, running on 127.0.0.1:{localdb.port()}")
+    elif not localdb.made():
+        raise RuntimeError("AutomatU has no database of its own on this PC yet: make it with 'automatu db create'")
+    elif a.action == "start":
+        if localdb.running():
+            print("already running")
+        else:
+            localdb.start()
+            print(f"running on 127.0.0.1:{localdb.port()}")
+    elif a.action == "stop":
+        print("stopped" if localdb.stop() else "it was not running")
+    else:
+        state = f"running on 127.0.0.1:{localdb.port()}" if localdb.running() else "not running (it starts when something needs it)"
+        used = "" if localdb.serves(url) else "\nAUTOMATU_DB_URL names another database, so AutomatU is not using this one"
+        print(f"{state}\n{localdb.data()}{used}")
+
+
 def _cards(a) -> None:
     import json
     from pathlib import Path
@@ -326,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     cd_a.add_argument("file")
     cd_a.set_defaults(fn=_cards)
     cd_sub.add_parser("list", help="the cards, as that JSON").set_defaults(fn=_cards)
+    d = sub.add_parser("db", help="AutomatU's own database on this PC, without Docker")
+    d.add_argument("action", choices=("create", "start", "stop", "status"))
+    d.set_defaults(fn=_db)
     cs = sub.add_parser("check-secrets", help="scan for secrets, real pass codes, and personal info")
     cs.add_argument("--repo", default=".", help="repository folder (default: current directory)")
     cs_grp = cs.add_mutually_exclusive_group()
@@ -339,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     ih.set_defaults(fn=_install_hooks)
     a = p.parse_args(argv)
     try:
-        if a.fn not in (_mcp, _check_secrets, _install_hooks):  # the MCP server and git hooks run without Docker
+        if a.fn not in (_mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
             migrate()
         a.fn(a)
         return 0

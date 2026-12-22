@@ -35,19 +35,20 @@ the canvas by id.
 
 ## Stack
 
-Python 3.12 · PostgreSQL + pgvector (Docker) · psycopg 3 · numpy ·
+Python 3.12 · PostgreSQL + pgvector (its own, or yours) · psycopg 3 · numpy ·
 FastAPI + uvicorn · Ollama (bge-m3, local) · pytest · a small Node bridge to
 GitX · the map view in plain browser JavaScript.
 
 ## Running it
 
-Needs Docker Desktop, Ollama with `bge-m3`, Node, a GitX checkout and NoteX
-running.
+Needs Ollama with `bge-m3`, Node, a GitX checkout and NoteX running. No
+Docker: AutomatU runs its own Postgres, on this PC only, and starts it when it
+is needed.
 
 ```
-docker compose up -d                       (or: docker start automatu-pg)
 py -3.12 -m venv .venv
-.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\pip install -e ".[dev,local]"
+.venv\Scripts\automatu db create           once: makes the database
 
 .venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"
 .venv\Scripts\automatu align <repo>        make a map
@@ -58,7 +59,10 @@ node --test "web/*.test.js"                map view tests
 ```
 
 Paths to GitX and NoteX default to this machine's and are set with `GITX_DIR`,
-`NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`.
+`NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`. The database is kept in the
+`db` folder under `AUTOMATU_HOME`. To use another Postgres with pgvector, such as
+the container in `docker-compose.yml`, name it in `AUTOMATU_DB_URL` and leave out
+`local` and `automatu db create`.
 
 ### Agents at the desks
 

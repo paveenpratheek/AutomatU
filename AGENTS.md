@@ -176,11 +176,18 @@ The full loop is in the `gitx-workflow` skill (`.claude/skills`,
 
 ## 3. What AutomatU has and how to run it
 
-Needs: Docker Desktop with the database (`docker start automatu-pg`, or
-`docker compose up -d`), Ollama with `bge-m3`, Node, a GitX checkout, and NoteX
-running. Python 3.12 in `.venv`.
+Needs: Ollama with `bge-m3`, Node, a GitX checkout, and NoteX running. Python
+3.12 in `.venv`, installed with `.[dev,local]`.
+
+The database is AutomatU's own Postgres (`automatu/localdb.py`, t-3609e85ad5),
+in `<AUTOMATU_HOME>\db`. It is made once with `automatu db create` and starts by
+itself when something needs it; Work Desks and Knowledge Desk keep their
+databases in it too. Never delete that folder, and never copy or move it while
+`automatu db status` says it is running. `AUTOMATU_DB_URL` can name any other
+Postgres with pgvector instead, such as the container in `docker-compose.yml`.
 
 ```
+.venv\Scripts\automatu db create|start|stop|status   AutomatU's own database
 .venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>" [--replace]
 .venv\Scripts\automatu sources <repo>      what AutomatU reads for a repository
 .venv\Scripts\automatu align <repo>        make a map
