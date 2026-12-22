@@ -25,6 +25,7 @@ import { SECTIONS, HEADS, TONES, DEEP, addFlowStep, askHtml, askText, formBody, 
   removeFlowStep, repBannerHtml, setFlowField, starterFlow, trackMark, trackedOn } from './kd.js';
 import { addStep, editorHtml, moveStep, normal, removeStep, setPlaced, toSave } from './workflows.js';
 import { planner } from './plannerpage.js';
+import { chatPop } from './chatpop.js';
 import { chatAsk, chatHtml, chatSideHtml, closeHtml, motiveOf, namesOf, newGroupHtml } from './groups.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1107,7 +1108,7 @@ function renderChrome() {
   setHtml($('crumbs'), crumbs.map((c, i) => (i ? '<span class="arrow" aria-hidden="true">›</span>' : '') + `<button type="button" class="crumb${c.go ? '' : ' last'}" data-crumb="${c.go}">${esc(c.name)}</button>`).join(''));
   $('title').textContent = title || '';
   setHtml($('titlemore'), S.tab === 'plan' ? planner.more() : '');
-  setHtml($('headr'), S.tab === 'kd' ? kdBarHtml(S.kdSec, S.kd) : '');
+  setHtml($('headr'), S.tab === 'kd' ? kdBarHtml(S.kdSec, S.kd) : S.tab === 'chats' ? pop.button() : '');
   const shown = Q.kw.map((k, i) => ({ k, i })).filter(({ i }) => Q.on[i].shown);
   $('kwf').hidden = !shown.length;
   $('kwf').innerHTML = shown.length ? `<span class="lead">Show</span>` + shown.map(({ k, i }) => {
@@ -1269,13 +1270,20 @@ const CH = { sel: null, motive: null, mode: 'reply', tag: 'Discuss', to: [], dra
   said: '', problem: '', newer: false, seen: {}, dialog: null, focusSel: null, newg: { name: '', members: [], codes: {} }, closeF: {}, drawn: '',
   codeFor: null };   // the builder whose code is being set in the members panel (box 44)
 
-function loadChats() {
-  return getJson('/api/groups').then((j) => {
+/* The chat in a small window on top (box 47); while it is open it does the reading, for the page too. */
+const pop = chatPop({ groups: () => S.groups, load: loadChats, post,
+  got: (g) => { S.groups = g; if (S.tab === 'chats') renderChats(false); },
+  changed: () => { if (S.tab === 'chats') renderChrome(); } });
+
+/* get: the fetch to read with - the small window passes its own. */
+function loadChats(get) {
+  return getJson('/api/groups', get).then((j) => {
     S.groups = j;
     const gs = j.groups || [];
     if (!gs.some((g) => g.group === CH.sel)) CH.sel = gs.length ? gs[0].group : null;
     if (S.tab === 'chats') renderChats(false);
-  }).catch((e) => { S.groups = { up: false, note: 'AutomatU could not read the group chats: ' + e.message, groups: [] }; if (S.tab === 'chats') renderChats(false); });
+  }).catch((e) => { S.groups = { up: false, note: 'AutomatU could not read the group chats: ' + e.message, groups: [] }; if (S.tab === 'chats') renderChats(false); })
+    .then(pop.draw);
 }
 
 /* The motive shown, and whether new messages came in it while the user reads further up. */
@@ -1907,8 +1915,8 @@ function startDraft(steps) {
   W.draft = normal(steps || (cur ? cur.arrangement.steps : W.data.catalogue.jobs[W.job].steps));
 }
 
-function post(path, body) {
-  return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+function post(path, body, get = fetch) {
+  return get(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     .then((r) => r.json());
 }
 
@@ -2114,6 +2122,7 @@ document.addEventListener('click', (e) => {
   if (plb) return planner.click(plb);
   const chb = e.target.closest('[data-chat-group], [data-chat-motive], [data-chat-mode], [data-chat-tag], [data-chat-to], [data-chat-jump], [data-chat-dialog], [data-newg-add], [data-newg-remove], [data-chat-code], [data-chat-code-cancel], [data-chat-remove]');
   if (chb && !chb.disabled) return chatClick(chb);
+  if (e.target.closest('[data-cp-toggle]')) return pop.toggle(CH.sel, CH.motive).then((problem) => { if (problem) { CH.problem = problem; renderChats(true); } });
   const kdb = e.target.closest('button[data-kd]');
   if (kdb) return kdClick(kdb);
   const kfb = e.target.closest('button[data-kf]');
@@ -2231,8 +2240,8 @@ addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout
 
 /* ------------------------------------------------------------ data */
 
-async function getJson(url) {
-  const r = await fetch(url);
+async function getJson(url, get = fetch) {
+  const r = await get(url);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.detail || j.error || 'the server answered ' + r.status);
   return j;
@@ -2330,7 +2339,7 @@ async function start() {
     if (pollTick % 7 === 0) checkPassExpiry();
     if (inKd('desks') && S.deskRun) loadDeskRun();
     if (inKd('monitoring')) loadMon();
-    if (S.tab === 'chats') loadChats();   // builders post while the chat is open
+    if (S.tab === 'chats' && !pop.isOpen()) loadChats();   // builders post while the chat is open
     if (inKd('flows') && S.kf && S.kf.desk && S.kf.data && !S.kf.busy) loadKf(S.kf.desk);   // runs move on
   }, 4000);
 }

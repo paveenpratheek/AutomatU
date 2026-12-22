@@ -43,7 +43,7 @@ export function colorsOf(groups, extra = []) {
 
 const initials = (n) => n === USER ? 'You' : (String(n).split(/[_\-.\s]+/).filter(Boolean).map((p) => p[0]).join('').slice(0, 2).toUpperCase() || '?');
 const avatar = (n, c, size = 30) => `<span class="ch-av" aria-hidden="true" style="width:${size}px;height:${size}px;background:${c}">${esc(initials(n))}</span>`;
-const tagHtml = (k) => `<span class="ch-tag" style="background:${(TAG[k] || TAG.Discuss)[0]};color:${(TAG[k] || TAG.Discuss)[1]}">#${esc(k)}</span>`;
+export const tagHtml = (k) => `<span class="ch-tag" style="background:${(TAG[k] || TAG.Discuss)[0]};color:${(TAG[k] || TAG.Discuss)[1]}">#${esc(k)}</span>`;
 const nameOf = (n) => n === USER ? 'You' : n;
 const when = (iso, now) => {
   if (!iso) return '';
@@ -82,7 +82,7 @@ function motivesHtml(G, cur) {
     (list || `<p class="ch-none">Nothing said yet. The first #Discuss, #Raise or #Task opens M-1.</p>`) + `</section>`;
 }
 
-function messageHtml(l, colors, now) {
+export function messageHtml(l, colors, now) {
   const mine = l.author === USER, c = colors[l.author] || '#73726C';
   const to = (l.to || []).map((t) => `<span class="ch-at" style="border-color:${colors[t] || '#73726C'};color:${colors[t] || '#73726C'}">@${esc(t)}</span>`).join('');
   return `<li class="ch-msg${mine ? ' me' : ''}">${avatar(l.author, c)}` +
@@ -91,7 +91,8 @@ function messageHtml(l, colors, now) {
     `<div class="ch-tags">${tagHtml(l.kind)}${to}</div><p class="ch-tx">${esc(l.text)}</p></div></li>`;
 }
 
-function composerHtml(G, M, ui, colors) {
+/* ui.small: the small window on top (chatpop.js), which only replies. */
+export function composerHtml(G, M, ui, colors) {
   const canReply = !!(M && M.open);
   const isNew = ui.mode === 'new' || !canReply;
   const seg = (on, attr, label, dis) => `<button type="button" class="ch-seg${on ? ' on' : ''}" ${attr} aria-pressed="${on}"${dis ? ' disabled' : ''}>${label}</button>`;
@@ -109,10 +110,10 @@ function composerHtml(G, M, ui, colors) {
     ? (names ? `Opens ${next} as #${tag} for ${names}.` : 'Name whom it is for: a new motive needs at least one @name.')
     : `Replies in ${M.motive}, keeping its #${M.kind}, for ${names || (M.opened_by === USER ? (M.to || []).map((t) => '@' + t).join(' ') : '@' + M.opened_by)}.`;
   return `<form class="ch-comp" data-chatform="send" aria-label="Send as User">` +
-    `<div class="ch-row" role="group" aria-label="Where it goes">${seg(!isNew, 'data-chat-mode="reply"', canReply ? 'Reply in ' + esc(M.motive) : 'Reply', !canReply)}${seg(isNew, 'data-chat-mode="new"', 'New motive')}${tags}</div>` +
+    (ui.small ? '' : `<div class="ch-row" role="group" aria-label="Where it goes">${seg(!isNew, 'data-chat-mode="reply"', canReply ? 'Reply in ' + esc(M.motive) : 'Reply', !canReply)}${seg(isNew, 'data-chat-mode="new"', 'New motive')}${tags}</div>`) +
     `<div class="ch-row" role="group" aria-label="For"><span class="ch-lab2">For</span>${chips}</div>` +
     `<div class="ch-in"><label for="chattext" class="vh">Message</label>` +
-    `<textarea id="chattext" name="text" rows="2" placeholder="Say it as you, User. Enter sends, Shift+Enter breaks the line">${esc(ui.draft || '')}</textarea>` +
+    `<textarea id="chattext" name="text" rows="2" placeholder="${ui.small ? 'Reply as you, User' : 'Say it as you, User. Enter sends, Shift+Enter breaks the line'}">${esc(ui.draft || '')}</textarea>` +
     `<button type="submit" class="ch-send"${ui.busy ? ' disabled' : ''}>${ui.busy ? 'Sending…' : 'Send'}</button></div>` +
     `<span class="ch-hint">${esc(hint)}</span></form>`;
 }

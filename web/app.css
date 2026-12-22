@@ -1003,6 +1003,32 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .ch-df { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .ch-df small { flex: 1 1 100%; }
 @media (max-width: 1100px) { .ch-members { display: none; } }
+
+/* Agent Chats in a small window on top (box 47): one motive, a list to switch, a box to reply in */
+.cp-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; font-size: 13px; }
+.cp { display: flex; flex-direction: column; overflow: hidden; background: #FCFCFC; }
+.cp-pick { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: #FFFFFF; font-size: 13px; text-align: left; cursor: pointer; }
+.cp-pick:hover { background: var(--paper-2); }
+.cp-pick b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cp-pick .mono { font-family: var(--mono); }
+.cp-pick .ch-st { margin-left: 0; }
+.cp-pick svg { flex: none; margin-left: auto; }
+.cp-new { flex: none; padding: 0 8px; border-radius: 999px; background: #C2571A; color: #FFFFFF; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.cp-mid { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.cp .ch-said { margin: 8px 12px 0; }
+.cp .ch-msgs { min-width: 0; padding: 14px 12px; gap: 12px; }
+.cp .ch-msg { gap: 8px; }
+.cp .ch-bub { padding: 8px 12px; }
+.cp .ch-newer { bottom: 10px; }
+.cp .ch-newer[hidden] { display: none; }
+.cp .ch-comp { gap: 8px; padding: 10px 12px 12px; }
+.cp .ch-chip { min-height: 28px; }
+.cp-list { position: absolute; inset: 0; z-index: 2; overflow-y: auto; padding: 4px 12px 16px; background: #FFFFFF; }
+.cp-list[hidden] { display: none; }
+.cp-list h2 { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.cp-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; margin-bottom: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #FFFFFF; text-align: left; cursor: pointer; }
+.cp-row:hover { border-color: #D6D6D2; }
+.cp-row.on { border-color: var(--ink); background: var(--paper-2); }
 @media (max-width: 760px) { .ch { flex-direction: column; } .ch-motives { flex: none; max-height: 34%; border-right: 0; border-bottom: 1px solid var(--line); } }
 .said.bad { color: var(--hot-ink); }
 
