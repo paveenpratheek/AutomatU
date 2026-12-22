@@ -8,6 +8,7 @@ import { cardsHtml, dropCard, duplicate, join, setCard, sideHtml, windowHtml } f
 const card = (id, x, over = {}) => ({ id, card: null, x, y: 0, job: 'j', method: id, tools: '', takes: [], gives: [], boxes: [], cited: {}, protocols: [], by: 'Antigravity', edited: '', held: false, ...over });
 const base = () => ({ id: 1, rev: 5, agents: true, name: 'D', cards: [card('a1', 0), card('a2', 400), card('a3', 800)], lines: [{ a: 'a1', b: 'a2', k: 'ak1', by: 'Antigravity' }, { a: 'a2', b: 'a3', by: 'Antigravity' }],
   regions: [], kinds: [{ id: 'ak1', name: 'rows', color: 'green', dash: 'solid', by: 'Antigravity' }], flows: [], groups: [], tunnels: [] });
+const design = (cards, lines, over) => ({ ...base(), kinds: [], cards, lines, ...over });
 const drew = (d, over) => ({ ...structuredClone(d), rev: d.rev + 1, ...over });
 const at = (d, id) => d.cards.find((c) => c.id === id);
 const ids = (d) => d.cards.map((c) => c.id).join();
@@ -58,6 +59,32 @@ test('regions, flows and their order are the user\'s', () => {
   const theirs = drew(b, { cards: b.cards.concat(card('a4', 900)) }), { d } = merge(b, mine, theirs);
   assert.deepEqual([d.name, d.flows.map((f) => f.id), d.regions.length, d.cards.length, d.rev], ['New', ['f2', 'f1'], 1, 4, 6]);
   assert.ok(!sameDesign(d, { ...d, flows: b.flows }));
+});
+
+test('a region, tunnel or flow is the user\'s where the user changed it, and the agent\'s elsewhere', () => {
+  const card = (id) => ({ id, method: id, x: 0, y: 0, by: 'Claude' }), region = (id, over) => ({ id, name: id, x: 0, y: 0, w: 300, h: 200, by: 'Claude', ...over });
+  const base = design([card('a1'), card('a2'), card('a3')], [{ a: 'a1', b: 'a2', f: { af1: 1 } }, { a: 'a2', b: 'a3', f: { af1: 2 }, t: 'at1', e: 0 }],
+    { regions: [region('ar1'), region('ar2')], tunnels: [{ id: 'at1', name: 'Way', by: 'Claude', at: ['', 'far'], ends: [{ x: 0, y: 0 }, { x: 9, y: 9 }] }], groups: [{ id: 'ag1', name: 'Flows' }], flows: [{ id: 'af1', name: 'Ask', g: 'ag1' }] });
+  const mine = structuredClone(base), theirs = structuredClone(base);
+  Object.assign(mine.regions[0], { x: 40, y: 50 }); mine.regions[1].name = 'Mine'; mine.regions.push({ id: 'r1', name: 'New', x: 0, y: 0, w: 200, h: 200 });
+  mine.flows[0].name = 'Asked'; mine.lines[0].f = { af1: 1, f1: 1 }; mine.flows.push({ id: 'f1', name: 'Of the user' });
+  Object.assign(theirs.regions[0], { w: 700, name: 'Reader' }); theirs.regions[1].h = 900; theirs.regions.push(region('ar3'));
+  theirs.lines[0].f = { af1: 1, af2: 1 }; theirs.flows.push({ id: 'af2', name: 'Pin', g: 'ag1', by: 'Claude' }); theirs.tunnels[0].ends[1] = { x: 5, y: 5 };
+  const { d } = merge(base, mine, theirs), at = (id) => d.regions.find((r) => r.id === id);
+  assert.deepEqual([at('ar1').x, at('ar1').y, at('ar1').w, at('ar1').name], [40, 50, 700, 'Reader']);
+  assert.deepEqual([at('ar2').name, at('ar2').h, !!at('ar3'), !!at('r1')], ['Mine', 900, true, true]);
+  assert.deepEqual([d.flows.map((f) => f.name), d.lines[0].f, d.tunnels[0].ends[1]], [['Asked', 'Pin', 'Of the user'], { af1: 1, af2: 1, f1: 1 }, { x: 5, y: 5 }]);
+});
+
+test('what an agent took away while the user still uses it stays, and nothing names what is gone', () => {
+  const card = (id) => ({ id, method: id, x: 0, y: 0, by: 'Claude' }), way = { id: 'at1', name: 'Way', by: 'Claude', at: ['', 'far'], ends: [{ x: 0, y: 0 }, { x: 9, y: 9 }] };
+  const base = design([card('a1'), card('a2')], [{ a: 'a1', b: 'a2' }], { tunnels: [way], flows: [{ id: 'af1', name: 'Ask', g: 'ag1' }, { id: 'af2', name: 'Pin' }], groups: [{ id: 'ag1', name: 'Flows' }] });
+  const mine = structuredClone(base), theirs = { ...structuredClone(base), tunnels: [], flows: [], groups: [] };
+  Object.assign(mine.lines[0], { t: 'at1', e: 0, f: { af1: 1 } });
+  const { d } = merge(base, mine, theirs);
+  assert.deepEqual([d.tunnels.map((t) => t.id), d.flows, d.groups.map((g) => g.id), d.lines], [['at1'], [{ id: 'af1', name: 'Ask', g: 'ag1' }], ['ag1'], [{ a: 'a1', b: 'a2', t: 'at1', e: 0, f: { af1: 1 } }]]);
+  const plain = merge(base, base, theirs).d;
+  assert.deepEqual([plain.tunnels, plain.flows, plain.groups], [[], [], []]);
 });
 
 test('the store and the page writing one design differently is no change', () => {

@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from . import cites as citing, context, drawing, localdb, planner
-from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, DrawAnswer, DrawCard, DrawLine, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
+from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, DrawAnswer, DrawCard, DrawFlow, DrawLine, DrawRegion, DrawTunnel, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
 from .store import DB_URL, migrate
 
 
@@ -67,7 +67,7 @@ server = MCPServer(
         "under it, related boxes, decisions; words_only for just its words), find (boxes about a subject), since (what changed since a time "
         "or a map), shelf (every box of a canvas with everything under it - large), canvases (the canvases the user added - the only "
         "ones AutomatU answers about), agents (who answers for what), cards (parts of the user's built projects, to reuse before designing "
-        "one again), design (a design the user made from them in the Build Planner), cite (the plan boxes a design's cards stand for - only when the user asks), draw (cards and lines in a design made for agents - only when the user asks). The rest only read: write the canvas yourself through NoteX, and record "
+        "one again), design (a design the user made from them in the Build Planner), cite (the plan boxes a design's cards stand for - only when the user asks), draw (cards, lines, regions, tunnels and flows in a design made for agents - only when the user asks). The rest only read: write the canvas yourself through NoteX, and record "
         "decisions yourself through GitX."),
 )
 
@@ -178,18 +178,25 @@ def cite(design: str, cites: list[CardCites], by: str) -> CiteAnswer:
 
 @server.tool(annotations=DRAWS)
 @said
-def draw(design: str, by: str, new: bool = False, cards: list[DrawCard] = [], lines: list[DrawLine] = [],
-         remove_cards: list[str] = [], remove_lines: list[DrawLine] = []) -> DrawAnswer:
-    """Draws an architecture in the Build Planner, where the user watches it: adds, changes and removes cards and the lines
-    between them. Only when the user asks for a drawing, and only in a design made for agents; the user's own designs are refused.
+def draw(design: str, by: str, new: bool = False, regions: list[DrawRegion] = [], tunnels: list[DrawTunnel] = [], cards: list[DrawCard] = [], lines: list[DrawLine] = [],
+         flows: list[DrawFlow] = [], remove_cards: list[str] = [], remove_lines: list[DrawLine] = [], remove_regions: list[str] = [],
+         remove_tunnels: list[str] = [], remove_flows: list[str] = []) -> DrawAnswer:
+    """Draws an architecture in the Build Planner, where the user watches it: adds, changes and removes cards, the lines between them, and
+    the regions, tunnels and flows of a large design, all in one call when you like. Only when the user asks for a drawing, and only in a design made for agents; the user's own designs are refused.
     design: its name; with new=true a design of that name is made first. by: your own name, such as Claude or Antigravity, shown on each card
     you draw. cards: a new one needs a name and a job; to change one, give its id and only what changes. lines: from the card that gives to the
-    card that takes, each by id or name, a card of the same call too; means says what passes along it. remove_cards takes ids or names, and a
-    card's lines go with it. Give no positions: AutomatU places the cards, left to right along the lines. Draw only what you found in the code
-    or the plan, a few cards at a time. Another agent's card you can change, so agree on it first; what the user put or changed is refused.
-    The answer gives the new cards' ids, what was refused and why, the cards no line joins yet, and the lines that do not match.
+    card that takes, each by id or name, a card of the same call too; means says what passes along it, in the same words for lines that mean the
+    same. remove_cards takes ids or names, and a card's lines go with it. Give no positions: AutomatU places everything, left to right along the lines.
+    A large design: regions are named areas, each empty or inside another, and a card says its region by name. For a system too large for one
+    picture give outer regions a place: each place is drawn far from the others, and a tunnel joins two of them; a line between cards of two places
+    then goes through it by itself. A flow is one path of data: its steps are lines of the design in order, each starting at a card the flow
+    has reached; the flows of one group are the layers of the 3D view, so give a group three to eight. Regions, tunnels and flows go by name:
+    the same name again changes yours, and another agent's is refused.
+    Draw only what you found in the code or the plan. Another agent's card you can change, so agree on it first; what the user put or changed is refused.
+    The answer gives the new cards' ids, what was refused and why, the cards no line joins yet, those in no region, the lines that do not match,
+    and the steps that start where their flow has not been.
     design(name) shows the whole of it."""
-    return drawing.draw(design, by, new, cards, lines, remove_cards, remove_lines)
+    return drawing.draw(design, by, new, cards, lines, remove_cards, remove_lines, regions, tunnels, flows, remove_regions, remove_tunnels, remove_flows)
 
 
 def _wake_database() -> None:

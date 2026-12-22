@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from automatu import drawing, planner
+from automatu import arranging, drawing, planner
 from automatu.models import DrawCard, DrawLine, PlacedCard, PlanLine, PlanRegion
 
 
@@ -144,7 +144,7 @@ def test_an_agent_says_its_name(three):
 
 def apart(cards):
     """No two cards touch."""
-    return all(abs(a["x"] - b["x"]) >= drawing.W or abs(a["y"] - b["y"]) >= drawing.H for i, a in enumerate(cards) for b in cards[:i])
+    return all(abs(a["x"] - b["x"]) >= arranging.W or abs(a["y"] - b["y"]) >= arranging.H for i, a in enumerate(cards) for b in cards[:i])
 
 
 def test_cards_stand_left_to_right_along_the_lines_and_never_on_each_other(three):
@@ -176,7 +176,7 @@ def test_new_cards_go_along_when_the_user_moved_the_whole_drawing(three):
     by_the_user(d)
     drawing.draw("SQL", "Claude", cards=[card("Log")], lines=[line("Answer", "Log")])
     c = held()[1]
-    assert c["Log"]["x"] == c["Answer"]["x"] + drawing.W + drawing.GAP_X and c["Log"]["y"] == c["Answer"]["y"]
+    assert c["Log"]["x"] == c["Answer"]["x"] + arranging.W + arranging.GAP_X and c["Log"]["y"] == c["Answer"]["y"]
 
 
 def test_a_long_chain_goes_on_in_the_next_row_so_it_can_be_read(clean):

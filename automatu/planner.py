@@ -205,13 +205,52 @@ def copy(design_id: int, name: str) -> dict:
     return design(row[0])
 
 
+def _lean(x, *more: str) -> dict:
+    """As it is stored: who drew it, and what follows from that, only where there is something to say."""
+    d = x.model_dump()
+    return {k: v for k, v in d.items() if v or k not in ("by", "edited", "held", "place", "at", *more)}
+
+
+def _whose(now: list[dict], before: list[dict], says=lambda x, was: x, spot: tuple[str, ...] = (), there=lambda was: was) -> list[dict]:
+    """After a save from the page of an agents' design: who drew each region,
+    tunnel, flow or group is as it was, and one of an agent's that the user moved
+    or changed is marked so (t-604248bd66). `says` gives what it says, `spot` names
+    where it is, and `there` gives it where it would be had the user not touched it."""
+    old = {x["id"]: x for x in before}
+    out = []
+    for x in now:
+        was = old.get(x["id"])
+        if was is not None:
+            x = {k: v for k, v in x.items() if k not in ("by", "edited", "held", "place", "at")} | {k: was[k] for k in ("by", "edited", "held", "place", "at") if was.get(k)}
+            words = lambda y, then: {k: v for k, v in says(y, then).items() if k not in ("by", "edited", "held", "place", "at", *spot)}
+            if was.get("by") and words(x, False) != words(was, True):
+                x["edited"] = USER
+            if was.get("by") and any(x[k] != there(was)[k] for k in spot):
+                x["held"] = True
+        out.append(x)
+    return out
+
+
+def _along(before: list[dict], now: list[dict]):
+    """How far what lay at a point went along with the innermost region round it,
+    when the user moved that one: then it was not moved by itself (t-604248bd66)."""
+    at = {r["id"]: r for r in now}
+
+    def went(x: float, y: float, but: str = "") -> tuple[float, float]:
+        own = next((r for r in before if r["id"] == but), None)
+        round_it = [r for r in before if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["h"] and (own is None or r["w"] * r["h"] > own["w"] * own["h"])]
+        r = min(round_it, key=lambda r: r["w"] * r["h"], default=None)
+        return (at[r["id"]]["x"] - r["x"], at[r["id"]]["y"] - r["y"]) if r and r["id"] in at else (0, 0)
+    return went
+
+
 def _regions(given: list[PlanRegion]) -> list[dict]:
     """A design's regions as they are stored."""
     if len(given) > MAX_REGIONS:
         raise ValueError(f"a design holds at most {MAX_REGIONS} regions")
     if len({r.id for r in given}) != len(given):
         raise ValueError("two regions in the design have the same id")
-    return [{**r.model_dump(), "id": _short(r.id, "a region's id"), "name": _short(r.name, "a region's name") or "Region"} for r in given]
+    return [{**_lean(r), "id": _short(r.id, "a region's id"), "name": _short(r.name, "a region's name") or "Region"} for r in given]
 
 
 def _kinds(given: list[LineKind]) -> list[dict]:
@@ -228,7 +267,7 @@ def _flows(given: list[PlanFlow], groups: set[str] = frozenset()) -> list[dict]:
     """A design's flows as they are stored, each with the group it is in, if any (t-97e9ccf5c9)."""
     if len(given) > MAX_FLOWS:
         raise ValueError(f"a design holds at most {MAX_FLOWS} flows")
-    out = [{"id": _short(f.id, "a flow's id"), "name": _short(f.name, "a flow's name") or "Flow", **({"g": f.g} if f.g else {})} for f in given]
+    out = [{**_lean(f, "g"), "id": _short(f.id, "a flow's id"), "name": _short(f.name, "a flow's name") or "Flow"} for f in given]
     if "" in {f["id"] for f in out} or len({f["id"] for f in out}) != len(out):
         raise ValueError("each flow needs an id of its own")
     if any(f.get("g", "") not in groups | {""} for f in out):
@@ -240,7 +279,7 @@ def _groups(given: list[PlanGroup]) -> list[dict]:
     """The groups a design's flows are kept in (t-244b4087f4)."""
     if len(given) > MAX_GROUPS:
         raise ValueError(f"a design holds at most {MAX_GROUPS} groups of flows")
-    out = [{"id": _short(g.id, "a group's id"), "name": _short(g.name, "a group's name") or "Group"} for g in given]
+    out = [{**_lean(g), "id": _short(g.id, "a group's id"), "name": _short(g.name, "a group's name") or "Group"} for g in given]
     if "" in {g["id"] for g in out} or len({g["id"] for g in out}) != len(out):
         raise ValueError("each group needs an id of its own")
     return out
@@ -250,7 +289,7 @@ def _tunnels(given: list[PlanTunnel]) -> list[dict]:
     """A design's tunnels as they are stored."""
     if len(given) > MAX_TUNNELS:
         raise ValueError(f"a design holds at most {MAX_TUNNELS} tunnels")
-    out = [{**t.model_dump(), "id": _short(t.id, "a tunnel's id"), "name": _short(t.name, "a tunnel's name") or "Tunnel"} for t in given]
+    out = [{**_lean(t), "id": _short(t.id, "a tunnel's id"), "name": _short(t.name, "a tunnel's name") or "Tunnel"} for t in given]
     if "" in {t["id"] for t in out} or len({t["id"] for t in out}) != len(out):
         raise ValueError("each tunnel needs an id of its own")
     return out
@@ -275,14 +314,16 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
         raise ValueError("two cards in the design have the same id")
     conn = db()
     with conn.transaction():
-        row = conn.execute("SELECT rev, cards, lines, kinds, flows, once, tunnels, groups, agents FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
+        row = conn.execute("SELECT rev, cards, lines, kinds, flows, once, tunnels, groups, agents, regions FROM plan_design WHERE id = %s AND removed_at IS NULL FOR UPDATE", (design_id,)).fetchone()
         if row is None:
             raise ValueError("no such design: it was removed, or never made")
         if row[0] != rev:
             raise Stale("this design was changed in another window since it was opened here")
         before = {c["id"]: c for c in row[1]}
         cited = {b for c in row[1] for b in c.get("boxes", [])}
-        out = [_kept(c, before.get(c.id), cited | set(row[5]), c.id in (back or []), by, row[8]) for c in placed]
+        areas = row[9] if regions is None else _regions(regions)
+        went = _along(row[9], areas)
+        out = [_kept(c, before.get(c.id), cited | set(row[5]), c.id in (back or []), by, row[8], went) for c in placed]
         stay = {(c["id"], c["card"]) for c in out}
         once = sorted(set(row[5]) | {b for c in row[1] if (c["id"], c.get("card")) not in stay for b in c.get("boxes", [])})
         carried = {(c["id"], p["id"]) for c in out for p in c["protocols"]}
@@ -317,15 +358,22 @@ def save(design_id: int, rev: int, name: str, placed: list[PlacedCard], lines: l
                     raise ValueError("a line is of a kind the design does not have")
                 wires.append({"a": ln.a, "b": ln.b, **({"p": ln.p} if ln.p else {}), **({"q": ln.q} if ln.q else {}), **({"k": kind} if kind else {}), **({"f": steps} if steps else {}),
                               **({"t": ln.t, "e": ln.e} if ln.t else {}), **({"n": ln.n or 1} if ln.t and not ln.b else {}), **({"by": ln.by} if ln.by else {})})
+        if row[8] and not by:
+            shifted = lambda p, by_: {**p, "x": p["x"] + by_[0], "y": p["y"] + by_[1]}
+            area_there = lambda r: shifted(r, went(r["x"] + r["w"] / 2, r["y"] + r["h"] / 2, r["id"]))
+            ends_there = lambda t: {**t, "ends": [shifted(p, went(p["x"] + FACE[0] / 2, p["y"] + FACE[1] / 2)) for p in t["ends"]]}   # the point web/regions.js takes for an end's
+            path = lambda f, then: {**f, "steps": [(x["a"], x["b"], x.get("p", ""), x.get("q", "")) for _, x in sorted(((x["f"][f["id"]], x) for x in (row[2] if then else wires) if f["id"] in x.get("f", {})), key=lambda s: s[0])]}
+            areas, dug = _whose(areas, row[9], spot=("x", "y", "w", "h"), there=area_there), _whose(dug, row[6], spot=("ends",), there=ends_there)
+            layers, sets = _whose(layers, row[4], path), _whose(sets, row[7])
         try:
-            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = COALESCE(%s, regions), kinds = %s, flows = %s, once = %s, tunnels = %s, groups = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
-                         (name, json.dumps(out), json.dumps(wires), None if regions is None else Jsonb(_regions(regions)), Jsonb(made), Jsonb(layers), Jsonb(once), Jsonb(dug), Jsonb(sets), design_id))
+            conn.execute("UPDATE plan_design SET name = %s, cards = %s, lines = %s, regions = %s, kinds = %s, flows = %s, once = %s, tunnels = %s, groups = %s, rev = rev + 1, saved_at = now() WHERE id = %s",
+                         (name, json.dumps(out), json.dumps(wires), Jsonb(areas), Jsonb(made), Jsonb(layers), Jsonb(once), Jsonb(dug), Jsonb(sets), design_id))
         except psycopg.errors.UniqueViolation:
             raise ValueError(f"there is a design called {name!r} already") from None
     return design(design_id)
 
 
-def _drawn(d: dict, before: dict | None, back: bool, by: str, agents: bool) -> dict:
+def _drawn(d: dict, before: dict | None, back: bool, by: str, agents: bool, went) -> dict:
     """Who drew a card and who changed it since, told from how it was. The page
     never says so itself, except of a card its undo brought back."""
     if before is None:
@@ -335,10 +383,11 @@ def _drawn(d: dict, before: dict | None, back: bool, by: str, agents: bool) -> d
     edited = was.edited
     if any(d[k] != v for k, v in old.items()):
         edited = "" if not was.by or by == was.by else by or USER
-    return {"by": was.by, "edited": edited, "held": was.held or (agents and not by and (d["x"], d["y"]) != (was.x, was.y))}
+    dx, dy = went(was.x + FACE[0] / 2, was.y + FACE[1] / 2)
+    return {"by": was.by, "edited": edited, "held": was.held or (agents and not by and (d["x"], d["y"]) != (was.x + dx, was.y + dy))}
 
 
-def _kept(c: PlacedCard, before: dict | None, cited: set[str], back: bool = False, by: str = "", agents: bool = False) -> dict:
+def _kept(c: PlacedCard, before: dict | None, cited: set[str], back: bool = False, by: str = "", agents: bool = False, went=lambda x, y: (0, 0)) -> dict:
     """One placed card as it is stored. Where it came from is the library's word
     at the moment it was placed or swapped in, never the page's. Of the boxes a
     new card brings, only those the design cites, or a card gone from it cited,
@@ -352,7 +401,7 @@ def _kept(c: PlacedCard, before: dict | None, cited: set[str], back: bool = Fals
     d["takes"], d["gives"] = [_clean(x, "takes") for x in c.takes], [_clean(x, "gives") for x in c.gives]
     d["protocols"] = _protocols(c.protocols)
     same = before if before and before.get("card") == c.card else None   # one swapped for another is the user's
-    d.update(_drawn(d, same, back, by, agents))
+    d.update(_drawn(d, same, back, by, agents, went))
     if same:
         return {**d, **{k: before[k] for k in ("project", "was", "boxes")}, "cited": before.get("cited") or {}}
     brought = [] if before and not back else [b for b in dict.fromkeys(c.boxes) if b in cited]
@@ -376,7 +425,7 @@ def remove(design_id: int) -> None:
 
 _READ_ONLY_HOW = "This is for the user to decide on: change nothing. Only when the user asks for the cards' plan boxes to be cited, use cite."
 _AGENTS_HOW = ("This design was made for agents: change it with draw, by the cards' ids, when the user asked for it to be drawn. drawn_by says which agent drew a card. "
-               "One with no drawn_by, or changed_by user, is the user's: ask before it is changed.")
+               "One with no drawn_by, or changed_by user, is the user's: ask before it is changed. So are the regions, tunnels and flows the user made, moved or changed: draw says which.")
 HOW = ("For each card, open the boxes behind it with box(<its ref's box name>, canvas, words_only=true), then the decisions they cite with "
        "GitX's gitx_thought. Then say of each card whether it fits this design, fits with changes, or does not fit, and why - look at what it "
        "works on first: a method made for database tables may not suit documents or code. Say what the design is missing, and which lines do "
@@ -465,7 +514,7 @@ def for_agent(name: str = "") -> DesignAnswer:
              for f in d["flows"]]
     through = {t: [x for x in d["lines"] if x.get("t") == t] for t in dug}
     return DesignAnswer(
-        tunnels=[f"{dug[t]}: {len(x)} lines" + (f", {sum(not y['b'] for y in x)} of them loose" if any(not y["b"] for y in x) else "") for t, x in through.items()], flows=flows, designs=[x["name"] for x in listed], name=d["name"], agents=d["agents"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW + (_AGENTS_HOW if d["agents"] else _READ_ONLY_HOW), regions=[r["name"] for r in d["regions"]],
+        tunnels=[f"{dug[t]}: {len(x)} lines" + (f", between {' and '.join(p or 'the main place' for p in at)}" if (at := next((y.get("at") for y in d["tunnels"] if y["id"] == t), None)) else "") + (f", {sum(not y['b'] for y in x)} of them loose" if any(not y["b"] for y in x) else "") for t, x in through.items()], flows=flows, designs=[x["name"] for x in listed], name=d["name"], agents=d["agents"], saved_at=d["saved_at"], lines=lines, how_to_use=HOW + (_AGENTS_HOW if d["agents"] else _READ_ONLY_HOW), regions=[r["name"] + (f", in the place {r['place']}" if r.get("place") else "") for r in d["regions"]],
         kinds=[f"{k['name']} ({k['color']}, {DASHES[k['dash']]})" for k in d["kinds"]],
         cards=[DesignCard(id=i, path=say[i], kind=SHAPES[c.shape], region=region_of(c.model_dump(), d["regions"]), came_from=c.was or (f"drawn by {c.by}" if c.by else "the user's own card"), drawn_by=c.by, changed_by=c.edited, changed=bool(c.was) and c.was != say[i], works_on=c.works_on,
                           takes=c.takes, gives=c.gives, boxes=c.boxes, cited=c.cited,

@@ -1,9 +1,9 @@
 /*
  * What agents draw in the Build Planner, on the page (t-b863bda6fc): the name
  * on each card, and an agent's drawing put together with what the user is
- * changing at the same moment (t-f3dcd470af). A card, line, region or kind is
- * the user's in each part the user changed since the page last had it from the
- * store, and the agent's in every other.
+ * changing at the same moment (t-f3dcd470af). A card, line, region, tunnel, flow
+ * or kind is the user's in each part the user changed since the page last had it
+ * from the store, and the agent's in every other (t-604248bd66).
  * No DOM here, so it is tested in Node; plannerpage.js puts it on the page.
  */
 import { unitOf } from './tunnels.js';
@@ -25,10 +25,12 @@ export const byHtml = (c, inks) => (c.by ? `<span class="pl-by" style="--who:${i
 
 /* ------------------------------------------------------------ two drawings into one */
 
-const STORES = new Set(['project', 'was', 'boxes', 'cited', 'by', 'edited', 'held']);   // what only the store says of a card
+const STORES = new Set(['project', 'was', 'boxes', 'cited', 'by', 'edited', 'held', 'place', 'at']);   // what only the store says of a part
 const lineKey = (l) => [l.a, l.b, l.p || '', l.q || '', unitOf(l)].join('|');
-const PARTS = { cards: (c) => c.id, lines: lineKey, kinds: (k) => k.id };
-const USERS = ['regions', 'flows', 'groups', 'tunnels'];   // what no agent draws: one of these is taken whole, as the order of flows is said by it too
+const byId = (x) => x.id;
+const PARTS = { cards: byId, lines: lineKey, kinds: byId, regions: byId, flows: byId, groups: byId, tunnels: byId };
+/* What a line or flow names, with what is left of it when that is gone. */
+const NAMED = { kinds: (d, id) => d.lines.some((l) => l.k === id), tunnels: (d, id) => d.lines.some((l) => l.t === id), flows: (d, id) => d.lines.some((l) => l.f && l.f[id]), groups: (d, id) => d.flows.some((f) => f.g === id) };
 
 /* As text, in one order and without what says nothing, since the store and the page write the same thing differently. */
 function told(v) {
@@ -41,7 +43,8 @@ function both(base, mine, theirs) {
   const out = { ...theirs };
   for (const k of new Set([...Object.keys(base), ...Object.keys(mine)])) {
     if (STORES.has(k) || told(mine[k]) === told(base[k])) continue;
-    if (k in mine) out[k] = mine[k]; else delete out[k];
+    if (k === 'f') out.f = both(base.f || {}, mine.f || {}, theirs.f || {});   // a line's steps, each flow's by itself
+    else if (k in mine) out[k] = mine[k]; else delete out[k];
   }
   if (('x' in out) && (out.x !== theirs.x || out.y !== theirs.y)) { out.x = mine.x; out.y = mine.y; }   // a place is both of them
   return out;
@@ -59,31 +62,39 @@ export function merge(base, mine, theirs) {
       out.push(m);
       if (part === 'cards' && B.has(id)) kept.push(id);
     }
+    const order = (from, to) => [...from.keys()].filter((id) => to.has(id)), rank = [...M.keys()];
+    if (String(order(M, B)) !== String(order(B, M))) out.sort((x, y) => (rank.indexOf(key(x)) + 1 || Infinity) - (rank.indexOf(key(y)) + 1 || Infinity) || 0);   // the user put them in another order, as flows can be
     d[part] = out;
   }
-  for (const part of USERS) d[part] = (told(mine[part] || []) === told(base[part] || []) ? theirs : mine)[part] || [];
   const cards = new Set(d.cards.map((c) => c.id));
   d.lines = d.lines.filter((l) => cards.has(l.a) && (!l.b || cards.has(l.b)));
-  for (const k of mine.kinds || []) if (!d.kinds.some((x) => x.id === k.id) && d.lines.some((l) => l.k === k.id)) d.kinds.push(k);   // it went with the agent's last line, but the user has one of it
-  d.lines = d.lines.map(({ k, ...l }) => (k && d.kinds.some((x) => x.id === k) ? { ...l, k } : l));
+  for (const [part, used] of Object.entries(NAMED)) for (const x of mine[part] || []) if (!d[part].some((y) => y.id === x.id) && used(d, x.id)) d[part].push(x);   // it went with the agent's last of it, but the user has one
+  const has = (part, id) => !!id && d[part].some((x) => x.id === id);
+  d.flows = d.flows.map(({ g, ...f }) => (has('groups', g) ? { ...f, g } : f));
+  d.lines = d.lines.filter((l) => l.b || has('tunnels', l.t)).map(({ k, t, e, f, ...l }) => {
+    const steps = Object.fromEntries(Object.entries(f || {}).filter(([id]) => has('flows', id)));
+    return { ...l, ...(has('kinds', k) && { k }), ...(has('tunnels', t) && { t, e }), ...(Object.keys(steps).length && { f: steps }) };
+  });
   return { d, kept };
 }
 /* Whether two designs say the same, whoever of the page and the store wrote them. */
-export const sameDesign = (a, b) => a.name === b.name && USERS.every((part) => told(a[part] || []) === told(b[part] || [])) && Object.entries(PARTS).every(([part, key]) => {
-  const say = (x) => (x[part] || []).map((v) => key(v) + own(v)).sort().join();
+export const sameDesign = (a, b) => a.name === b.name && Object.entries(PARTS).every(([part, key]) => {
+  const say = (x) => (x[part] || []).map((v) => key(v) + own(v)).sort(part === 'flows' || part === 'groups' ? () => 0 : undefined).join();   // these two are in the user's order
   return say(a) === say(b);
 });
 
 /* ------------------------------------------------------------ what is new */
 
 const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
-/* What agents did between two looks, in a line, with the cards that are new: Antigravity drew 3 cards and 2 lines */
+const listed = (all) => (all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all.at(-1) : all.join(''));
+/* What agents did between two looks, in a line, with the cards that are new: Antigravity drew 3 cards, 2 lines and 1 flow */
 export function newsOf(was, now) {
   const had = new Map(was.cards.map((c) => [c.id, c])), lines = new Set(was.lines.map(lineKey)), words = ({ x, y, boxes, cited, held, ...c }) => told(c);
   const cards = now.cards.filter((c) => c.by && !had.has(c.id)), wires = now.lines.filter((l) => l.by && !lines.has(lineKey(l)));
   const changed = now.cards.filter((c) => had.has(c.id) && c.by && c.edited !== 'user' && words(c) !== words(had.get(c.id))), gone = was.cards.filter((c) => !now.cards.some((x) => x.id === c.id)).length;
-  const who = [...new Set([...cards, ...wires].map((x) => x.by).concat(changed.map((c) => c.edited || c.by)))].join(' and ') || 'An agent';
-  const did = [cards.length + wires.length ? 'drew ' + [cards.length && many(cards.length, 'card'), wires.length && many(wires.length, 'line')].filter(Boolean).join(' and ') : '',
+  const more = ['region', 'tunnel', 'flow'].map((what) => [what, (now[what + 's'] || []).filter((x) => x.by && !(was[what + 's'] || []).some((y) => y.id === x.id))]), drew = [['card', cards], ['line', wires], ...more].filter(([, all]) => all.length);
+  const who = [...new Set(drew.flatMap(([, all]) => all).map((x) => x.by).concat(changed.map((c) => c.edited || c.by)))].join(' and ') || 'An agent';
+  const did = [drew.length ? 'drew ' + listed(drew.map(([what, all]) => many(all.length, what))) : '',
     changed.length ? 'changed ' + many(changed.length, 'card') : '', gone ? 'removed ' + many(gone, 'card') : ''].filter(Boolean).join(', ');
   return { said: did ? `${who} ${did}` : '', fresh: new Set(cards.map((c) => c.id)) };
 }

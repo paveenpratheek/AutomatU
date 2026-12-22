@@ -852,6 +852,10 @@ class PlanTunnel(BaseModel):
     id: str
     name: str
     ends: list[PlanPoint] = Field(min_length=2, max_length=2)
+    at: list[str] = []         # one an agent drew: the two places it joins (t-11fdaa9c8f)
+    by: str = ""               # the agent that drew it; empty for one of the user's. As are the three below, in the same words
+    edited: str = ""           # "user" when the user changed it since, and then it is the user's (t-604248bd66)
+    held: bool = False         # the user moved it, so it stays there
 
 
 class PlanFlow(BaseModel):
@@ -859,12 +863,16 @@ class PlanFlow(BaseModel):
     id: str
     name: str
     g: str = ""   # the group it is kept in, by id; none when empty (t-97e9ccf5c9)
+    by: str = ""
+    edited: str = ""
 
 
 class PlanGroup(BaseModel):
     """A group a design's flows are kept in, such as one system drawn through a tunnel (t-97e9ccf5c9)."""
     id: str
     name: str
+    by: str = ""
+    edited: str = ""
 
 
 class LineKind(BaseModel):
@@ -884,6 +892,10 @@ class PlanRegion(BaseModel):
     y: float = Field(ge=-1e6, le=1e6)
     w: float = Field(gt=0, le=1e6)
     h: float = Field(gt=0, le=1e6)
+    place: str = ""            # one an agent drew, in no other: the part of the drawing it is in, far from the others; empty for the main one (t-11fdaa9c8f)
+    by: str = ""
+    edited: str = ""
+    held: bool = False
 
 
 class DesignMake(BaseModel):
@@ -979,13 +991,41 @@ class DrawCard(Strict):
     takes: list[str] | None = None   # what comes into it, each in a word or two
     gives: list[str] | None = None   # what it gives; a line to a card that takes none of it is marked
     kind: Literal["step", "data store", "files", "person or agent"] | None = None   # what it is, by its shape
+    region: str | None = None  # the region it lies in, by name; empty for none
 
 
 class DrawLine(Strict):
-    """A line from the card that gives to the card that takes."""
+    """A line from the card that gives to the card that takes. Between two places it goes through the tunnel that joins them."""
     source: str                # each a card's id or its name, one drawn in the same call too
     target: str
     means: str = ""            # what passes along it, in a few words; lines meaning the same are drawn alike
+    through: str = ""          # the tunnel, only where more than one joins the two places
+
+
+class DrawRegion(Strict):
+    """A named area holding the cards that belong together. Its size and spot are AutomatU's to work out."""
+    name: str                  # one that is there already is changed
+    inside: str | None = None  # the region it lies inside, by name; empty for none
+    place: str | None = None   # the part of the drawing an outer region is in, by a name of your own: places are drawn far apart and joined by tunnels; empty for the main one
+
+
+class DrawTunnel(Strict):
+    """A way between two places drawn far apart."""
+    name: str
+    places: list[str] = Field(min_length=2, max_length=2)   # the names regions gave their places; empty for the main one
+
+
+class DrawStep(Strict):
+    """One step of a flow: a line of the design, by its two cards' ids or names."""
+    source: str
+    target: str
+
+
+class DrawFlow(Strict):
+    """One path of data through the design. The flows of a group are the layers of the 3D view."""
+    name: str                  # one that is there already is changed
+    group: str | None = None   # made when there is none of that name
+    steps: list[DrawStep] | None = None   # all of its steps, in order; each starts at a card the flow has reached
 
 
 class DrawnCard(BaseModel):
@@ -1007,8 +1047,13 @@ class DrawAnswer(BaseModel):
     refused: list[RefusedDraw] = []
     cards: int = 0                   # how many the design holds now
     lines: int = 0
+    regions: int = 0
+    tunnels: int = 0
+    flows: int = 0
     not_joined: list[str] = []       # the cards no line joins yet
     not_matching: list[str] = []     # the lines whose card gives nothing the next one takes
+    in_no_region: list[str] = []     # the cards in no region, in a design that has some
+    flow_gaps: list[str] = []        # the steps that start at a card their flow has not reached
 
 
 class CitableBox(BaseModel):
