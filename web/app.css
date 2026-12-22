@@ -1038,8 +1038,8 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .plpage.full { position: fixed; z-index: 20; background: #FFFFFF; }
 .app:has(.plpage.full) :is(.side, .head, .repbar) { visibility: hidden; }
 .plpage.tucked .pl-left { display: none; }
-.plpage:not(.full) :is(.pl-side, .pl-name, .pl-more) { display: none; }
-.pl-bar .pl-side { margin: 0 2px 0 -4px; }
+.plpage:not(.full) :is(.pl-name, .pl-more) { display: none; }
+.pl-bar .pl-side { display: grid; margin: 0 2px 0 -4px; }
 .pl-bar .pl-more { margin: 0 6px 0 -4px; }
 .pl-name { font-family: var(--serif); font-size: 18px; font-weight: 400; }
 .pl-bar [data-pl=full] { display: inline-flex; align-items: center; gap: 7px; }

@@ -18,8 +18,9 @@ import { setShape } from './shapes.js';
 import { addTunnel, dropTunnel, END, endAt, endRect, endsOf, enter, joinFar, loosen, looseAt, moveEnd, placeAt, places, sendThrough, setTunnel, takeOut, tunnelsHtml, tunnelsOf, unitOf } from './tunnels.js';
 
 const $ = (s) => document.querySelector(s);
-const TKEY = 'automatu.planner.side';
-const tucked = () => { try { return localStorage.getItem(TKEY) === 'folded'; } catch (_) { return false; } };
+/* The left side folds in the normal view and in the full screen, and each remembers its own fold (t-5979b1d849). */
+const TKEYS = { page: 'automatu.planner.side.page', full: 'automatu.planner.side' }, viewOf = () => (P.full ? 'full' : 'page');
+const tucked = (v) => { try { return localStorage.getItem(TKEYS[v]) === 'folded'; } catch (_) { return false; } };
 /* Which levels on the left are open is kept; at first only Repos and the cards are. */
 const FKEY = 'automatu.planner.open';
 function folds() {
@@ -28,7 +29,7 @@ function folds() {
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = { cards: null, designs: null, d: null, sel: null, port: null, ribbon: 'protocols', hit: null, q: '', view: null, drag: null, moved: false, failed: '', said: '', bad: false, dialog: '', stale: false,
-  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: tucked(), room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), here: '*', locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set(),
+  tool: 'select', region: null, naming: null, menu: null, open: folds(), repos: null, reposFailed: '', read: {}, checking: '', full: false, tucked: { page: tucked('page'), full: tucked('full') }, room: null, boxes: null, bq: '', kind: '', kindEdit: null, flow: '', flowEdit: null, groupEdit: null, gopen: new Map(), here: '*', locked: false, tunnel: null, end: 0, dig: null, place: null, steps: null, back: new Set(),
   layers: { ...DEFAULT_LAYERS, hover: '', added: '', view: null, stack: null } };
 let host = { redraw() {}, openBox() { return false; } }, timer = null, saving = false, again = false, morphTimer = null, morphFade = null, morphRaf = 0;
 
@@ -232,8 +233,8 @@ export const planner = {
     if (d.pl === 'check') return check(d);
     if (d.pl === 'full') return fullScreen(!P.full);
     if (d.pl === 'side') {
-      P.tucked = !P.tucked;
-      try { localStorage.setItem(TKEY, P.tucked ? 'folded' : ''); } catch (_) { /* a private window keeps none */ }
+      const v = viewOf(), fold = P.tucked[v] = !P.tucked[v];
+      try { localStorage.setItem(TKEYS[v], fold ? 'folded' : ''); } catch (_) { /* a private window keeps none */ }
       return drawFrame();
     }
     if (!P.d) return;
@@ -712,15 +713,16 @@ function fullScreen(on) {
 }
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) fullScreen(false); });
 function drawFrame() {
-  const page = $('.plpage'), side = $('[data-pl=side]'), full = $('[data-pl=full]');
+  const page = $('.plpage'), side = $('[data-pl=side]'), full = $('[data-pl=full]'), fold = P.tucked[viewOf()];
   if (!page) return;
   page.classList.toggle('full', P.full);
-  page.classList.toggle('tucked', P.full && P.tucked);
+  /* With no design there is no bar, and so no button to bring the list back; one still being read keeps the fold. */
+  page.classList.toggle('tucked', fold && (!!P.d || (!P.failed && !(P.designs && !P.designs.length))));
   if (!full || !P.d) return;
   $('.pl-name').textContent = P.d.name;
-  side.title = P.tucked ? 'Open the sidebar' : 'Fold the sidebar';
+  side.title = fold ? 'Open the list of repos and cards' : 'Fold the list of repos and cards';
   side.setAttribute('aria-label', side.title);
-  side.setAttribute('aria-expanded', !P.tucked);
+  side.setAttribute('aria-expanded', !fold);
   full.title = P.full ? 'Leave the full screen (Esc)' : 'The design over the whole screen';
   full.querySelector('span').textContent = P.full ? 'Exit full screen' : 'Full screen';
 }
@@ -925,7 +927,7 @@ function drawMid() {
     mid.innerHTML = `<div class="pl-start"><h2>${P.failed ? 'Not available' : 'Design with what you have built'}</h2>` +
       `<p>${esc(P.failed || 'Make a design, bring in cards from your projects, and connect them.')}</p>` +
       (P.failed ? '' : '<button type="button" class="kbtn" data-pl="new">New design</button>') + '</div>';
-    return;
+    return drawFrame();
   }
   if (!$('#plspace')) {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;

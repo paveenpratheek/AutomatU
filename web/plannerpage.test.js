@@ -235,3 +235,43 @@ test('the design is left with what the user just did, though an agent drew in it
   await waited(100);
   assert.deepEqual(S.d.cards.map((c) => c.id).sort(), ['a1', 'a2', 'a3', 'c1']);
 });
+
+test('the list of repos and cards folds in the normal view and in the full screen, each remembering its own', async () => {
+  const on = new Set(), page = $('.plpage'), side = $('[data-pl=side]'), said = {}, was = page.classList;
+  page.classList = { ...was, toggle: (c, yes) => { yes ? on.add(c) : on.delete(c); } };
+  side.setAttribute = (k, v) => { said[k] = String(v); };
+  document.documentElement.requestFullscreen = async () => {};
+  const S = await opened(), folded = () => on.has('tucked');
+  assert.equal(folded(), false);
+  await press({ pl: 'side' });
+  assert.deepEqual([folded(), said['aria-expanded'], kept.get('automatu.planner.side.page')], [true, 'false', 'folded']);
+  await press({ pl: 'full' });
+  assert.deepEqual([on.has('full'), folded(), said['aria-expanded']], [true, false, 'true'], 'the full screen was never folded');
+  await press({ pl: 'side' });
+  assert.deepEqual([folded(), kept.get('automatu.planner.side')], [true, 'folded']);
+  await press({ pl: 'side' }); await press({ pl: 'full' });
+  assert.deepEqual([on.has('full'), folded()], [false, true], 'back in the normal view it is as it was left');
+  await press({ pl: 'side' });
+  assert.deepEqual([folded(), said['aria-expanded'], kept.get('automatu.planner.side.page')], [false, 'true', '']);
+  page.classList = was;
+});
+
+/* The page loaded anew, last in this file as each load listens to the same stand-in browser. */
+test('the fold is there after a reload from the first draw on, but never with no design, where no button could undo it', async () => {
+  const on = new Set(), folds = [], page = $('.plpage');
+  page.classList = { ...page.classList, toggle: (c, yes) => { yes ? on.add(c) : on.delete(c); if (c === 'tucked') folds.push(on.has(c)); } };
+  kept.set('automatu.planner.side.page', 'folded');
+  const S = agentsStore(), again = (await import('./plannerpage.js?again')).planner;
+  again.attach({ redraw() {}, openBox: () => false });
+  let there = false;   // no page yet, so the first render draws it, before the design is read
+  document.querySelector = (s) => (s === '.plpage' && !there ? (there = true, null) : $(s));
+  again.render();
+  assert.deepEqual(folds, [true]);
+  await again.load(); await settled();
+  assert.ok(S.asked.length && folds.length > 1 && folds.every(Boolean), 'folded while the design is read, and after');
+  const none = (await import('./plannerpage.js?none')).planner, fetchWas = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ cards: [], designs: [], repos: [] }) });
+  await none.load();
+  assert.equal(on.has('tucked'), false);
+  globalThis.fetch = fetchWas; document.querySelector = $;
+});
