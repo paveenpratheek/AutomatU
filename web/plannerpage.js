@@ -130,7 +130,7 @@ function toggleLayers(next) {
   const oldStack = was3d ? P.layers.stack : null, oldView = was3d && P.layers.view ? { ...P.layers.view } : null;
   stopMorph();
   P.layers.on = on; P.layers.only = ''; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
-  if (on && P.layers.mode === '3d') { P.menu = null; P.naming = null; P.dig = null; P.kindEdit = P.flowEdit = P.groupEdit = null; P.gopen = new Map(); }
+  if (on && P.layers.mode === '3d') { lookHere(); P.menu = null; P.naming = null; P.dig = null; P.kindEdit = P.flowEdit = P.groupEdit = null; P.gopen = new Map(); }
   if (!on && P.tool !== 'flow') { P.flowEdit = P.groupEdit = null; }
   keepLayers();
   if (was3d && !is3d()) {
@@ -153,7 +153,7 @@ function setLayerMode(mode) {
   stopMorph();
   P.layers.mode = next; P.layers.only = ''; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
   P.flowEdit = P.groupEdit = null; P.gopen = new Map();
-  if (next === '3d') { P.menu = null; P.naming = null; P.dig = null; P.kindEdit = null; }
+  if (next === '3d') { lookHere(); P.menu = null; P.naming = null; P.dig = null; P.kindEdit = null; }
   keepLayers();
   if (next === '2d') {
     drawSpace(true);
@@ -462,8 +462,8 @@ function editFlow(d) {
     const name = E.name.trim(), r = addFlow(P.d, name, E.g);
     P.flow = r.id; P.flowEdit = null;
     if (is3d()) {
-      P.layers.group = E.g || ''; P.layers.only = ''; P.layers.added = name;
-      if (P.layers.view && P.layers.view.fit) P.layers.view = null;
+      P.layers.only = ''; P.layers.added = name;
+      if ((E.g || '') !== P.layers.group) chooseGroup(E.g || ''); else if (P.layers.view && P.layers.view.fit) P.layers.view = null;
       if (E.g) P.gopen.set(E.g, true);
       keepLayers();
     } else if (E.g) P.gopen.set(E.g, true);
@@ -1003,6 +1003,15 @@ function hoverLayer(fid) {
   }
   for (const el of document.querySelectorAll('.pl-lrow')) el.classList.toggle('hover', !!fid && el.dataset.f === fid);
 }
+/* A group chosen, and with it the place its layers are in, even when a line of it reaches this place through a tunnel
+   (t-3353033810): the stack drawn is always the place in view's own (pickGroup, t-605c2549b2). */
+function chooseGroup(gid) {
+  P.layers.group = gid; P.layers.view = null;
+  const at = placeForGroup(P.d, gid);
+  if (at) { P.place = at; P.view = null; }
+}
+/* Into 3D from a flat view moved by hand: the place in the middle of the screen, as Fit takes it. */
+function lookHere() { if (P.view && !P.view.fit) P.place = here(); }
 function switchLayerGroup(gid, only = '') {
   if (!P.d || !is3d()) return;
   stopMorph();
@@ -1011,10 +1020,8 @@ function switchLayerGroup(gid, only = '') {
     if (prev !== undefined) P.gopen.set(prev, false);
     P.gopen.set(gid, true);
   }
-  P.layers.group = gid; P.layers.only = only; P.layers.hover = ''; P.layers.added = ''; P.layers.view = null;
-  /* The stack goes to the place most of the group's cards are in, even when a line of it reaches this place through a tunnel (t-3353033810). */
-  const jump = placeForGroup(P.d, gid);
-  if (jump) { P.place = jump; P.view = null; }
+  P.layers.only = only; P.layers.hover = ''; P.layers.added = '';
+  chooseGroup(gid);
   keepLayers();
   drawSpace();
 }
@@ -1483,7 +1490,7 @@ document.addEventListener('change', (e) => {
     const E = P.flowEdit; E.g = e.target.value;
     if (E.id) {
       P.gopen.set(E.g, true); P.d = putIn(P.d, E.id, E.g); P.flowEdit = { ...E };
-      if (is3d()) { P.layers.group = E.g || ''; P.layers.view = null; drawSpace(); } else drawLegend();
+      if (is3d()) { chooseGroup(E.g || ''); drawSpace(); } else drawLegend();
       later('flowgroup ' + E.id);
       const sel = $('[data-plfgroup]'); if (sel) sel.focus({ preventScroll: true });
     }

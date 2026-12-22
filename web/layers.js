@@ -38,23 +38,24 @@ export const clampLayers = (L) => ({
   spread: clamp(Number.isFinite(L && L.spread) ? L.spread : DEFAULT_LAYERS.spread, ...LIMITS.spread),
 });
 
-/* The group the stack should show for a place: the user's chosen group if still
-   valid, else the group of the place in view, else the first group (or '' if ungrouped). */
+/* The group the stack shows for the place in view. The place decides (t-605c2549b2):
+   the wanted group only while its layers are here, else the group that is at home
+   here, else one with a line here. With none, no group: the place has no layers. */
 export function pickGroup(d, wanted, cardIds) {
-  const gs = groupsOf(d), held = new Set(gs.map((g) => g.id));
-  if (wanted && held.has(wanted)) return wanted;
-  const byPlace = groupAt(d, cardIds);
-  if (byPlace && held.has(byPlace)) return byPlace;
+  const gs = groupsOf(d), held = new Set(gs.map((g) => g.id)), all = places(d, heightOf, outlines(d));
+  const home = new Map(['', ...held].map((g) => [g, homeCard(d, g, all)])), here = (g) => !!home.get(g) && cardIds.has(home.get(g).id);
+  if (wanted && held.has(wanted) && (here(wanted) || !home.get(wanted))) return wanted;   // a group with no line yet is at home anywhere
+  const byPlace = groupAt({ ...d, groups: gs.filter((g) => here(g.id)) }, cardIds);
+  if (byPlace) return byPlace;
+  if (here('')) return '';
+  const reaching = groupAt(d, cardIds);
+  if (reaching) return reaching;
   const ungrouped = flowsOf(d).some((f) => !f.g || !held.has(f.g));
-  if (!gs.length) return '';
-  if (wanted === '' && ungrouped) return '';
-  return gs[0].id;
+  return ungrouped || [...home.values()].some(Boolean) ? '' : gs[0]?.id || '';
 }
 
-/* The place (from tunnels.js places) that holds the most cards touched by a group's flows. */
-export function placeForGroup(d, groupId) {
-  const all = places(d, heightOf, outlines(d));
-  if (all.length < 2) return null;
+/* A card of the place, one of `all` (tunnels.js places), that holds the most cards touched by a group's flows; none when they have no lines. */
+function homeCard(d, groupId, all) {
   const gs = new Set(groupsOf(d).map((g) => g.id));
   const fs = flowsOf(d).filter((f) => (groupId ? f.g === groupId : !f.g || !gs.has(f.g)));
   const touched = new Set(fs.flatMap((f) => linesIn(d, f.id).flatMap((l) => [l.a, l.b]).filter(Boolean)));
@@ -65,7 +66,12 @@ export function placeForGroup(d, groupId) {
     const hits = cards.filter((c) => touched.has(c.id)).length;
     if (hits > most) { most = hits; best = cards[0]; }
   }
-  return best ? { x: best.x + W / 2, y: best.y + H / 2 } : null;
+  return best;
+}
+/* Where that place is, when the design has more than one. */
+export function placeForGroup(d, groupId) {
+  const all = places(d, heightOf, outlines(d)), c = all.length > 1 && homeCard(d, groupId, all);
+  return c ? { x: c.x + W / 2, y: c.y + H / 2 } : null;
 }
 
 /* Cards, regions and tunnel ends belonging to the place in view. */
@@ -186,10 +192,12 @@ export function stackOf(d, group = '', cards) {
       if ((leg === 'both' || leg === 'near') && inPlace.has(l.a)) touched.add(l.a);
       if (l.b && (leg === 'both' || leg === 'far') && inPlace.has(l.b)) touched.add(l.b);
     });
-    return { id: f.id, name: f.name, flowIndex, lines, touched, cardCount: touched.size };
+    return { id: f.id, name: f.name, flowIndex, lines, own: ordered.length, touched, cardCount: touched.size };
   });
+  /* Never a stack whose layers all have their lines elsewhere: this place has none (t-605c2549b2). */
+  const strays = raw.some((x) => x.own) && !raw.some((x) => x.lines.length);
 
-  const layers = middleOut(raw).map((entry, idx) => ({ ...entry, level: idx + 1, cards: [] }));
+  const layers = middleOut(strays ? [] : raw).map((entry, idx) => ({ ...entry, level: idx + 1, cards: [] }));
   const midLevel = layers.length ? Math.ceil(layers.length / 2) : 0;
 
   /* One home per card: touching layer nearest midLevel (ties: more distinct cards, then flow order); untouched stay on base (0). */
@@ -235,7 +243,8 @@ export function stackOf(d, group = '', cards) {
   const top = layers.length;
   const fullShafts = shafts.map((s) => ({ ...s, top }));
   const bounds = boundsOf(placeCards, placeRegions, fullShafts);
-  const groupInfo = picked ? { id: picked.id, name: picked.name } : { id: '', name: gs.length ? 'Ungrouped' : 'Flows' };
+  const groupInfo = strays || (!picked && gs.length && !raw.length) ? { id: '', name: 'This part of the design' }
+    : picked ? { id: picked.id, name: picked.name } : { id: '', name: gs.length ? 'Ungrouped' : 'Flows' };
 
   return {
     group: groupInfo,
@@ -414,7 +423,7 @@ export function layersHtml(P, stack, ways = []) {
       return `<g class="pl-line${k ? ' kind' : ''}"${styleAttr}>${paths}</g>` +
         stepBadgeHtml(d, l, way, leg, step, k);
     }).join('');
-    const emptyTag = !layer.lines.length ? '<span class="pl-lempty">No lines yet</span>' : '';
+    const emptyTag = !layer.lines.length ? `<span class="pl-lempty">${layer.own ? 'Its lines are in another part' : 'No lines yet'}</span>` : '';
     const layerChips = (layer.cards || []).map((c) => chipHtml(c, layer.id)).join('');
     const tip = `${layer.name} (layer ${layer.level}): click to ${isOnly ? 'show all layers' : 'isolate this layer'}`;
     return `<div class="pl-plane flow${isOnly ? ' on' : ''}${isDim ? ' dim' : ''}${isHover ? ' hover' : ''}" ` +
