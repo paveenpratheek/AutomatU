@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import psycopg
@@ -92,6 +93,66 @@ def test_two_programs_starting_it_at_once_both_find_it_up(own):
     [t.start() for t in both]
     [t.join(90) for t in both]
     assert wrong == []
+
+
+BUSY = "waiting for server to start....The process cannot access the file because it is being used by another process.\n stopped waiting"
+
+
+def test_after_a_restart_programs_starting_it_together_all_find_it_up(own):
+    """As when the PC is restarted and Claude and AutomatU's page open in the
+    same moment: the server was ended, not stopped, and left its old lock file."""
+    ask = "import psycopg, sys; from automatu import localdb; localdb.start(); psycopg.connect(sys.argv[1], connect_timeout=5).close(); print('up')"
+    for gap in (0.0, 0.1):
+        store.close()
+        pid = (localdb.data() / "postmaster.pid").read_text().split()[0]
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, check=True)
+        else:
+            os.kill(int(pid), 9)
+        programs = []
+        for _ in range(3):
+            programs.append(subprocess.Popen([sys.executable, "-c", ask, own], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                             text=True, cwd=Path(localdb.__file__).parent.parent))
+            time.sleep(gap)
+        assert [p.communicate(timeout=90)[0].strip()[-300:] for p in programs] == ["up"] * 3
+
+
+def test_a_start_that_met_another_ones_waits_for_it(own, monkeypatch):
+    """The other program holds the log, and has not written its lock file yet."""
+    store.close()
+    localdb.stop()
+    real, starts = localdb._run, []
+
+    def run(program, *args, **how):
+        if args[-1:] == ("start",):
+            starts.append(1)
+            if len(starts) == 1:
+                return subprocess.CompletedProcess(args, 1, BUSY)
+        return real(program, *args, **how)
+    monkeypatch.setattr(localdb, "_run", run)
+    localdb.start()
+    psycopg.connect(own, connect_timeout=5).close()
+
+
+def test_a_start_that_fails_gives_its_own_reason_not_an_old_line_of_the_log(own, monkeypatch):
+    store.close()
+    localdb.stop()
+    with localdb.log().open("a", encoding="utf-8") as f:
+        f.write('2026-12-22 13:45:03.211 IST [3640] FATAL:  database "long_gone" does not exist\n')
+    real = localdb._run
+    monkeypatch.setattr(localdb, "START_TIMEOUT", 2)
+    monkeypatch.setattr(localdb, "_run", lambda program, *args, **how:
+                        subprocess.CompletedProcess(args, 1, BUSY) if args[-1:] == ("start",) else real(program, *args, **how))
+    with pytest.raises(RuntimeError, match="being used by another process") as e:
+        localdb.start()
+    assert "long_gone" not in str(e.value)
+
+
+def test_starting_it_while_it_runs_returns_at_once(own):
+    localdb.start()
+    began = time.monotonic()
+    localdb.start()
+    assert time.monotonic() - began < 10       # the log it holds once kept a second start waiting for 30 s
 
 
 def test_it_outlives_the_program_that_started_it_and_holds_none_of_its_pipes(own):

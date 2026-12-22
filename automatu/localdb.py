@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
@@ -121,29 +122,66 @@ def running() -> bool:
     return made() and _run("pg_ctl", "-D", str(data()), "status").returncode == 0
 
 
+@contextmanager
+def _alone(until: float):
+    """Held by one program at a time while it starts the database, the others
+    waiting here: two starts at once are turned away by the log the first one
+    holds, at once or after 30 seconds. Let go when its program ends, however
+    it ends."""
+    with (home() / "db.starting").open("a+b") as f:
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > until:
+                    raise RuntimeError("another program is still starting AutomatU's own database: try again in a moment. "
+                                       f"Its log is {log()}") from None
+                time.sleep(0.2)
+        yield
+
+
 def start() -> None:
     """Starts the database made here and waits until it takes connections.
-    Started twice at once, by two programs, it is started once."""
+    Started by several programs at once, it is started once."""
     if not made():
         raise RuntimeError("AutomatU has no database of its own on this PC yet: make it with 'automatu db create'")
     until = time.monotonic() + START_TIMEOUT
-    while True:
-        r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20)
+    with _alone(until + START_TIMEOUT):
+        since = log().stat().st_size if log().exists() else 0
+        why, final = "", False
         # Asked, not taken from pg_ctl: just after a crash it can read the old
         # server's 'ready' as the new one's.
-        if _ready(until):
-            return
-        why = _last_error() or r.stdout
-        # Just after a crash the old server and its helpers may still be going
-        # away, and hold its lock file and shared memory until they have.
-        if time.monotonic() > until or (r.returncode and not re.search("shared memory|lock file", why)):
-            raise RuntimeError(f"AutomatU's own database would not start: {why[-300:]} - its log is {log()}")
-        time.sleep(0.5)
+        while not _ready(until):
+            # However slow the PC, never given up on before it was tried once.
+            if final or time.monotonic() > until and (why or running()):
+                why = why[-300:] or "it is running but takes no connections"
+                raise RuntimeError(f"AutomatU's own database would not start: {why} - its log is {log()}")
+            r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20)
+            said = _last_error(since)
+            why = said or " ".join(r.stdout.split()) or f"pg_ctl ended with {r.returncode}"
+            # Tried again when the server itself said nothing - another start of
+            # it, from outside this lock, holds its log - and when it met the old
+            # server's lock file or shared memory, still going away after a crash.
+            final = bool(r.returncode and said and not re.search("shared memory|lock file", said))
+            if r.returncode and not final:
+                time.sleep(0.5)
 
 
-def _last_error() -> str:
+def _last_error(since: int) -> str:
+    """The last thing the server said went wrong, in what its log took since
+    then: an older line is about something else, and was once given as the
+    reason a start had failed."""
     try:
-        said = log().read_text(encoding="utf-8", errors="replace").splitlines()
+        with log().open("rb") as f:
+            f.seek(since)
+            said = f.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return ""
     return next((ln for ln in reversed(said) if re.search("FATAL|PANIC", ln)), "")
