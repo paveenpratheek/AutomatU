@@ -3,8 +3,8 @@
   "model": "bge-m3",
   "canvas": "Harness",
   "repos": {
-    "E:/Coding CLI/Project Harness": "RAGX",
-    "E:/Coding CLI/Project NoteX": "NoteX"
+    "Project Harness": "RAGX",
+    "Project NoteX": "NoteX"
   },
   "wrongCost": 2,
   "minScore": 0.76,

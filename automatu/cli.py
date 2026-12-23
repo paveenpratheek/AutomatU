@@ -41,7 +41,12 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .store import DB_URL, close, migrate
+from . import settings
+
+try:
+    from .store import DB_URL, close, migrate
+except settings.Unreadable as e:   # said in words, before anything is started on the defaults
+    sys.exit(f"automatu: {e}")
 
 
 def _bind(a) -> None:

@@ -27,6 +27,8 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+from . import settings
+
 LOCAL = ("127.0.0.1", "localhost", "::1")
 START_TIMEOUT = 40  # seconds: a start after a crash reads its log back first
 
@@ -48,12 +50,8 @@ io_method = sync
 
 
 def home() -> Path:
-    """Where AutomatU keeps what it makes on this PC: AUTOMATU_HOME, else the
-    folder ter-manager gives it (t-c5358a6982), else one in the user's own."""
-    if h := (os.environ.get("AUTOMATU_HOME") or "").strip():
-        return Path(h)
-    given = Path(r"E:\ter-manager\plugins\automatu")
-    return given if given.is_dir() else Path.home() / ".automatu"
+    """Where AutomatU keeps what it makes on this PC."""
+    return settings.home()
 
 
 def data() -> Path:

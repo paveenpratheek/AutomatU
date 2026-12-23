@@ -21,6 +21,8 @@ from pathlib import Path
 
 import httpx
 
+from . import settings
+
 DEFAULT_DESKS = "http://127.0.0.1:7795,http://127.0.0.1:7796"   # Resume Maker, Knowledge Desk
 TIMEOUT = 3.0
 
@@ -35,9 +37,10 @@ def _token() -> str | None:
     direct = (os.environ.get("AUTOMATU_WORKDESKS_TOKEN") or "").strip()
     if direct:
         return direct
-    f = Path(os.environ.get("AUTOMATU_WORKDESKS_TOKENS", r"E:\ter-manager\plugins\work-desks\secrets\tokens.json"))
+    if not (f := settings.get("workdesks_tokens")):   # Work Desks is not on this PC
+        return None
     try:
-        return json.loads(f.read_text(encoding="utf8")).get("automatu")
+        return json.loads(Path(f).read_text(encoding="utf8")).get("automatu")
     except (OSError, ValueError):
         return None
 

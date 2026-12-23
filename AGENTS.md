@@ -196,8 +196,10 @@ Postgres with pgvector instead, such as the container in `docker-compose.yml`.
 .venv\Scripts\automatu cards add <file>  the Build Planner's cards, from a JSON list (cards list gives it back)
 ```
 
-Settings: `AUTOMATU_DB_URL`, `OLLAMA_URL`, `AUTOMATU_EMBED_MODEL`, `GITX_DIR`,
-`NOTEX_RUNTIME`.
+Settings: `.automatu\settings.json` in the user's own folder (`automatu/settings.py`,
+t-1e639e506b); no folder of a PC is written in the code. The environment goes
+before it: `AUTOMATU_HOME`, `GITX_DIR`, `AUTOMATU_STUDIO`, `NOTEX_RUNTIME`,
+`AUTOMATU_DB_URL`, `OLLAMA_URL`, `AUTOMATU_EMBED_MODEL`.
 
 **Only the canvases the user adds are in AutomatU** (box 24, t-4fb5a8ff46): the
 Canvases button on the page lists NoteX's canvases to add or remove; the list

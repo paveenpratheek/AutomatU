@@ -47,7 +47,7 @@ export function bindFormHtml(canvas, totems, near, st) {
   const tots = (totems || []).map((t) => `<option value="${esc(t)}"${f.totem === t ? ' selected' : ''}>${esc(t)}</option>`).join('');
   return `<form class="kdform bindform" data-bindform="1">` +
     `<label>Repository<select name="repo"><option value="">${near ? 'Pick a repository' : 'Finding repositories…'}</option>${opts}</select></label>` +
-    `<label>or its folder<input name="path" value="${esc(f.path || '')}" autocomplete="off" spellcheck="false" placeholder="E:\\Coding CLI\\Project X"></label>` +
+    `<label>or its folder<input name="path" value="${esc(f.path || '')}" autocomplete="off" spellcheck="false" placeholder="D:\\Project X"></label>` +
     `<label>Plan totem - its code is placed under these boxes<select name="totem"><option value="">Pick a totem of ${esc(canvas)}</option>${tots}</select></label>` +
     `<div class="kdrow"><button type="submit" class="kbtn"${f.busy ? ' disabled' : ''}>${f.busy ? 'Linking…' : 'Link repository'}</button></div></form>` +
     (f.said ? `<p class="said">${esc(f.said)}</p>` : '');

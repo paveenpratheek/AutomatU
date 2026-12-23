@@ -18,7 +18,9 @@ import json
 import math
 import time
 from datetime import date
+from pathlib import Path
 
+from . import settings
 from .align import Numbers, Vote, decide, neighbours_of, rank_sections, vote
 from .embed import MODEL
 from .maps import CALIBRATION
@@ -32,7 +34,8 @@ CANVAS = "Harness"
 # the way a binding with a plan totem places code (t-ea1ec85327). CanvasX is left
 # out: its canvas does not hold its whole plan, and its GitX record was added
 # after it was built without git or GitX (t-eaf9d9833a).
-REPOS = {"E:/Coding CLI/Project Harness": "RAGX", "E:/Coding CLI/Project NoteX": "NoteX"}
+# Where they are on this PC is in the settings, as calibrate.
+REPOS: dict[str, str] = settings.get("calibrate")
 WRONG_COST = 2
 MAX_SHARED = 3
 # A commit that wrote most of the lines of a large share of a repository's
@@ -40,6 +43,13 @@ MAX_SHARED = 3
 # commit, 906 of 1,128 regions). A box citing it says the code arrived, not what
 # it is, so it is no evidence of which box explains a region (t-03642e423f).
 BULK_SHARE = 0.3
+
+
+def repos() -> dict[str, str]:
+    if not REPOS:
+        raise RuntimeError(f"calibrating needs the repositories the {CANVAS} canvas plans: name each folder with its totem "
+                           f"under calibrate in {settings.file()}")
+    return REPOS
 
 
 def bulk_commits(repo: Repo) -> set[str]:
@@ -102,7 +112,7 @@ def prepare(log=print) -> dict:
     canvas = read_canvas(CANVAS)
     sv, _ = section_vectors(canvas)
     out = {}
-    for d, totem in REPOS.items():
+    for d, totem in repos().items():
         repo = read_repo(d)
         rv, _ = region_vectors(repo, d)
         plan = [s for s in canvas.sections if s.totem == totem]
@@ -171,7 +181,7 @@ def run(write: bool = False, log=print) -> dict:
     known: dict[str, set[str]] = {}
     ranked = []
     boxes = 0
-    for d, totem in REPOS.items():
+    for d, totem in repos().items():
         t0 = time.time()
         repo = read_repo(d)
         rv, made = region_vectors(repo, d)
@@ -209,7 +219,7 @@ def run(write: bool = False, log=print) -> dict:
     log(f"with Venn overlap: min_score {n.min_score}, min_margin {n.min_margin}, overlap {n.overlap} - {line(best)}")
 
     result = {
-        "made": date.today().isoformat(), "model": MODEL, "canvas": CANVAS, "repos": REPOS, "wrongCost": WRONG_COST,
+        "made": date.today().isoformat(), "model": MODEL, "canvas": CANVAS, "repos": {Path(d).name: t for d, t in REPOS.items()}, "wrongCost": WRONG_COST,
         "minScore": n.min_score, "minMargin": n.min_margin, "overlap": n.overlap, "maxShared": MAX_SHARED,
         "result": {k: (round(best[k], 4) if isinstance(best[k], float) else best[k])
                    for k in ("known", "placed", "shared", "placements", "correct", "wrong", "precision", "coverage")} | {"top1": round(open_["top1"], 4)},

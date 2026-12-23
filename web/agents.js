@@ -59,7 +59,7 @@ function chooseHtml(A, D) {
     : `No agent is at the ${esc(D.desk.name)} desk yet. Choose one: AutomatU starts it and keeps it until you detach it or close AutomatU.`;
   const workIn = cp
     ? `<input type="hidden" name="folder" value="${esc(folder)}">`
-    : `<label class="tk-l" for="tkfolder">Works in</label><input id="tkfolder" name="folder" type="text" value="${esc(folder)}" placeholder="the project's folder, e.g. E:\\Coding CLI\\Portfolio" spellcheck="false">`;
+    : `<label class="tk-l" for="tkfolder">Works in</label><input id="tkfolder" name="folder" type="text" value="${esc(folder)}" placeholder="the project's folder, e.g. D:\\Portfolio" spellcheck="false">`;
   return `<form class="tk-choose" data-agentform="1">` +
     `<p class="mt">${intro}</p>` +
     `<div class="tk-l">Agent</div><div class="tk-seg" role="radiogroup" aria-label="Agent">` +

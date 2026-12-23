@@ -16,10 +16,10 @@ from pathlib import Path
 import psycopg
 from pgvector.psycopg import register_vector
 
-from . import localdb
+from . import localdb, settings
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-DB_URL = os.environ.get("AUTOMATU_DB_URL", "postgresql://automatu:automatu@127.0.0.1:5433/automatu")
+DB_URL = settings.get("database")
 CONNECT_TIMEOUT = 5  # seconds: a database that is not running is reported, not waited on
 
 _local = threading.local()

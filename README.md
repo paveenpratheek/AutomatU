@@ -47,7 +47,7 @@ is needed.
 
 ```
 py -3.12 -m venv .venv
-.venv\Scripts\pip install -e ".[dev,local]"
+.venv\Scripts\pip install -e ".[dev]"
 .venv\Scripts\automatu db create           once: makes the database
 
 .venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"
@@ -58,11 +58,24 @@ py -3.12 -m venv .venv
 node --test "web/*.test.js"                map view tests
 ```
 
-Paths to GitX and NoteX default to this machine's and are set with `GITX_DIR`,
-`NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`. The database is kept in the
-`db` folder under `AUTOMATU_HOME`. To use another Postgres with pgvector, such as
-the container in `docker-compose.yml`, name it in `AUTOMATU_DB_URL` and leave out
-`local` and `automatu db create`.
+Where things are on a PC is in one file, `.automatu\settings.json` in your own
+folder. Every line in it can be left out:
+
+```
+{
+  "home": "D:/AutomatU",                    where the database and the rest are kept
+  "gitx": "D:/Project GitX",                GitX's folder
+  "studio": "D:/CanvasX Studio",            CanvasX Studio's, which brings NoteX
+  "database": "postgresql://...",           another Postgres with pgvector
+  "ollama": "http://127.0.0.1:11434"
+}
+```
+
+The environment goes before the file: `AUTOMATU_HOME`, `GITX_DIR`,
+`AUTOMATU_STUDIO`, `NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`. With
+another Postgres, such as the container in `docker-compose.yml`, leave out
+`automatu db create`. On Linux and macOS, AutomatU's own Postgres is installed
+with `".[dev,local]"`.
 
 ### Agents at the desks
 
@@ -78,8 +91,8 @@ guard and policy, so Work Desks is installed beside AutomatU:
 .venv\Scripts\pip install -e "<Project WorkDesk folder>"
 ```
 
-Each agent keeps its folder under `AUTOMATU_DESK_AGENTS`
-(default `E:\ter-manager\plugins\automatu\desk-agents`).
+Then name Work Desks' tokens file in the settings, as `workdesks_tokens`. Each
+agent keeps its folder in `desk-agents`, where AutomatU keeps everything else.
 
 ### A cloud showcase
 

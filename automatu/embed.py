@@ -13,15 +13,16 @@ import urllib.request
 
 import numpy as np
 
+from . import settings
 from .store import db
 
-MODEL = os.environ.get("AUTOMATU_EMBED_MODEL", "bge-m3")
+MODEL = settings.get("model")
 # EmbeddingGemma reads a text differently by what it is for, and is told so, as
 # its makers ask: here every text - a box's words, a commit, a decision - is
 # compared with others for likeness (t-ca3943cad2). bge-m3 takes plain text.
 PROMPTS = {"embeddinggemma": "task: sentence similarity | query: "}
 PROMPT = next((p for k, p in PROMPTS.items() if MODEL.startswith(k)), "")
-OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+OLLAMA = settings.get("ollama")
 BATCH = 16
 
 

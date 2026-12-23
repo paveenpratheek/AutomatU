@@ -50,6 +50,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import settings
 from .store import db
 
 AGENTS = ("agy", "claude")
@@ -82,7 +83,7 @@ def missing() -> str:
 
 def home() -> Path:
     """Where each desk's agent keeps its folder: its guard, its sessions."""
-    return Path(os.environ.get("AUTOMATU_DESK_AGENTS", r"E:\ter-manager\plugins\automatu\desk-agents"))
+    return Path(settings.get("desk_agents"))
 
 
 def caller_name(slug: str) -> str:

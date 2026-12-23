@@ -26,7 +26,9 @@ from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasA
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
                      DeskAgentSend, DeskAgentView, CiteChange, DesignCopy, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
-WEB = Path(__file__).resolve().parent.parent / "web"
+# The page is packaged as automatu/web; in a checkout it is the web folder beside it (t-5b67732c70).
+WEB = next((w for w in (Path(__file__).resolve().parent / "web", Path(__file__).resolve().parent.parent / "web") if w.is_dir()),
+           Path(__file__).resolve().parent / "web")
 _cloud_mcp = CloudMcpAsgi()
 
 

@@ -22,7 +22,7 @@ from .store import db
 
 # The placement numbers; AUTOMATU_CALIBRATION points elsewhere, to try another
 # embedding model without touching the live numbers (t-7a65a4d285).
-CALIBRATION = Path(os.environ.get("AUTOMATU_CALIBRATION") or Path(__file__).resolve().parent.parent / "calibration.json")
+CALIBRATION = Path(os.environ.get("AUTOMATU_CALIBRATION") or Path(__file__).resolve().parent / "calibration.json")
 
 
 def plan_hash(sections: list[Section]) -> str:

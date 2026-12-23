@@ -15,7 +15,9 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GITX_DIR = os.environ.get("GITX_DIR", "E:/Coding CLI/Project GitX")
+from .. import settings
+
+GITX_DIR = settings.get("gitx")
 BRIDGE = Path(__file__).resolve().parent.parent / "gitx_bridge.mjs"
 
 # Agent workflow scaffolding, not the project's own code or docs.
