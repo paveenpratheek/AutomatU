@@ -10,6 +10,7 @@ pytest.importorskip("textual")
 
 from textual import events       # noqa: E402
 
+from automatu import setup       # noqa: E402
 from automatu import commands, lettering, servers       # noqa: E402
 from automatu.servers import BY_ID, SERVERS, Seen       # noqa: E402
 from automatu.terminal import Name, Options, Prompt, Terminal       # noqa: E402
@@ -54,6 +55,7 @@ def world(monkeypatch):
         monkeypatch.setattr(servers, "port", PORTS.__getitem__)
         monkeypatch.setattr(servers, "comes_with_studio", lambda id: True)
         monkeypatch.setattr(servers, "others_at_the_database", lambda: w.others)
+        monkeypatch.setattr(setup, "missing", lambda: [])
         return w
     return make
 
@@ -64,7 +66,7 @@ class Told:
     def __init__(self, yes: bool = True):
         self.yes, self.lines, self.asked = yes, {}, []
 
-    def line(self, key, mark="", name="", text=""):
+    def line(self, key, mark="", name="", text="", bar=None):
         self.lines[key] = (mark, name, text)
 
     def ask(self, question):
@@ -73,6 +75,9 @@ class Told:
 
     def moving(self, id, how):
         pass
+
+    def next(self, typed):
+        self.typed = typed
 
 
 ALL = tuple(PORTS)
@@ -240,6 +245,29 @@ async def test_it_opens_saying_what_runs(app, pilot, w):
     assert "3 of 7 running" in str(app.query_one("#lead").render())
 
 
+def test_on_a_pc_where_something_is_missing_it_says_what_and_setup_is_on_the_line(world, monkeypatch):
+    done = []
+    git = setup.Part("git", 75, lambda: (True, "2.56.1"), None)
+    gitx = setup.Part("gitx", 5, lambda: (bool(done), ""), lambda say: (say("fetching", 0.5), done.append(1)))
+
+    async def go():
+        world()
+        monkeypatch.setattr(setup, "missing", lambda: [(git, True, "2.56.1"), (gitx, False, "")])
+        monkeypatch.setattr(setup, "parts", lambda: (git, gitx))
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: app.query_one(Prompt).value == "/setup", "setup is offered")
+            said = " ".join(text(app).split())
+            assert "■ git 2.56.1 □ gitx not on this PC" in said and "/start all" not in said, "nothing can start yet"
+            await pilot.press("enter")
+            await until(pilot, lambda: app.asking is not None, "it asked")
+            assert "Install gitx? That downloads about 5 MB." in text(app)
+            await pilot.press("y")
+            await until(pilot, lambda: app.query_one(Prompt).value == "/start all", "and then the servers")
+            assert done and "Everything is here." in text(app)
+    asyncio.run(go())
+
+
 @shown()
 async def test_a_slash_opens_the_commands_and_keys_choose_and_run_one(app, pilot, w):
     await pilot.press("slash")
@@ -322,7 +350,7 @@ async def test_a_small_window_has_the_small_name_and_every_command_in_reach(app,
     await pilot.pause()
     options, line = app.query_one(Options).region, app.query_one(Prompt).region
     assert options.height == 7 and options.bottom <= line.y and line.bottom <= 24
-    for _ in range(7):
+    for _ in range(len(app.opts) - 1):
         await pilot.press("down")
     assert app.opts[app.at].name == "/quit" and "/quit" in str(app.query_one(Options).render())
 

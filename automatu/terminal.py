@@ -19,7 +19,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, Static
 
-from . import commands, lettering, servers
+from . import commands, lettering, servers, setup
 from .lettering import ACCENT, INK, SOFT
 from .servers import SERVERS, Seen
 
@@ -27,6 +27,7 @@ GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"
 MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": (" ", SOFT)}
 SHOWN = 7            # options shown at once, fewer in a low window
 KEPT = 400           # lines kept above the prompt
+BAR = 24             # characters of a bar
 
 
 class Name(Static):
@@ -142,14 +143,22 @@ class Said:
         if self.terminal.is_running:
             self.terminal.call_from_thread(do, *args)
 
-    def line(self, key: str, mark: str = "", name: str = "", text: str = "") -> None:
-        self._to_screen(self._line, key, mark, name, text)
+    def line(self, key: str, mark: str = "", name: str = "", text: str = "", bar: float | None = None) -> None:
+        self._to_screen(self._line, key, mark, name, text, bar)
 
-    def _line(self, key: str, mark: str, name: str, text: str) -> None:
+    def next(self, typed: str) -> None:
+        self._to_screen(self.terminal.offer, typed)
+
+    def _line(self, key: str, mark: str, name: str, text: str, bar: float | None = None) -> None:
         t = Text()
         t.append(MARKS[mark][0] + " ", MARKS[mark][1])
         if name:
-            t.append(f"{name:<11}", INK)
+            t.append(f"{name:<{commands.WIDE}}", INK)
+        if bar is not None:
+            full = round(BAR * min(1.0, max(0.0, bar)))
+            t.append("━" * full, ACCENT)
+            t.append("━" * (BAR - full) + "  ", LINE)
+            text += f" {bar:.0%}"
         t.append(text, WORDS)
         if key in self.lines:
             self.lines[key].update(t)
@@ -212,6 +221,7 @@ class Terminal(App):
         self.asking: Said | None = None
         self.asked: Static | None = None
         self.working = False
+        self.hint: Static | None = None                    # the welcome's word on what to type
         self.welcomed = False
         self.up = False                                    # its parts are in place
         self._looking = self._look_again = False
@@ -264,6 +274,7 @@ class Terminal(App):
         if not self.welcomed:
             self.welcomed = True
             self.welcome()
+            threading.Thread(target=self._first, daemon=True, name="first").start()
         elif not changed:
             return
         self.choices()
@@ -282,7 +293,25 @@ class Terminal(App):
             t = Text("□ ", SOFT)
             t.append(f"{commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped. Try /start {one}, or click a letter." if on
                      else "Type /start all to light the name.", WORDS)
-            self.write(t)
+            self.hint = self.write(t)
+
+    def _first(self) -> None:
+        """On a PC where something is missing: what is here and what is not, and /setup on the line."""
+        try:
+            parts = setup.missing()
+        except commands.FAILS:                  # /setup itself will say it
+            return
+        if self.is_running and not all(here for _, here, _ in parts):
+            self.call_from_thread(self.first_time, parts)
+
+    def first_time(self, parts: list) -> None:
+        if self.hint is not None and "/start all" in str(self.hint.render()):
+            self.hint.remove()                  # nothing can start yet
+        said = Said(self)
+        for p, here, what in parts:
+            said._line(p.id, "on" if here else "off", p.id, what or ("here" if here else "not on this PC"))
+        said._line("end", "", "", "Type /setup to install what is missing.")
+        self.offer("/setup")
 
     def _split(self) -> tuple[list[str], list[str]]:
         return [i for i in commands.IDS if self.seen[i].running], [i for i in commands.IDS if not self.seen[i].running]
@@ -498,10 +527,10 @@ class Terminal(App):
             return
         self.write(Text("> " + text), "command")
         said = Said(self)
-        if self.working and name in ("start", "stop", "restart"):
+        changes = name in commands.BY_NAME and commands.BY_NAME[name].alone
+        if self.working and changes:
             said._line("wait", "off", "", "Still working on the last one. Try again in a moment.")
             return
-        changes = name in ("start", "stop", "restart")
         self.working = self.working or changes
 
         def work() -> None:
@@ -511,6 +540,10 @@ class Terminal(App):
                 if changes and self.is_running:
                     self.call_from_thread(self.done)
         threading.Thread(target=work, daemon=True, name=text).start()
+
+    def offer(self, typed: str) -> None:
+        if not self.prompt.value:
+            self.fill_in(typed)
 
     def done(self) -> None:
         self.working = False

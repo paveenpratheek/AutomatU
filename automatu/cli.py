@@ -7,6 +7,10 @@
   automatu status                 every server and its port
   automatu open SERVER            its page in the browser
   automatu logs SERVER            what it last said
+  automatu setup                  look for everything AutomatU needs, and install what is missing
+  automatu model [NAME]           the search models, or choose one for RAGX
+  automatu connect [claude|antigravity]
+                                  what each is connected to, or connect one to AutomatU, GitX and NoteX
   automatu bind <repo> <canvas> [--totem NAME] [--plan NAME] [--replace]
                                   bind a repository to the canvas that plans it,
                                   naming the totem that is the plan, and the plan
@@ -71,7 +75,7 @@ def _command(a) -> None:
     from . import commands
     if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")      # into a file or a pipe, Windows' own letters have no ■
-    if not commands.run(" ".join([a.cmd, *getattr(a, "servers", [])]), commands.Lines(yes=getattr(a, "yes", False))):
+    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(yes=getattr(a, "yes", False))):
         sys.exit(1)
 
 
@@ -327,16 +331,17 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="automatu", description="Brings a project's sources together and aligns its code under its plan.")
     p.set_defaults(fn=_terminal)
     sub = p.add_subparsers(dest="cmd")
-    for name, does in (("start", "start a server, or all of them"), ("stop", "stop a server, or all of them"),
-                       ("restart", "stop a server and start it again"), ("open", "open its page in your browser"),
-                       ("logs", "show what a server last said"), ("status", "list every server and its port")):
-        t = sub.add_parser(name, help=does)
-        if name != "status":
-            t.add_argument("servers", nargs="*", metavar="server",
-                           help="database, ollama, automatu, studio, notex, ragx or canvasx" + ("; all when none is named" if name[0] in "sr" else ""))
-        if name in ("stop", "restart"):
+    from . import commands
+    for c in commands.COMMANDS:
+        if c.run is None:
+            continue
+        t = sub.add_parser(c.typed or c.name, help=c.does)
+        if c.about:
+            t.add_argument("about", nargs="*", metavar=c.about,
+                           help=", ".join(commands.IDS) + ("; all when none is named" if c.alone else "") if c.about == "server" else "one of those it lists when none is named")
+        if c.alone:
             t.add_argument("--yes", action="store_true", help="answer its questions with yes")
-        t.set_defaults(fn=_command)
+        t.set_defaults(fn=_command, command=c.name)
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")
     b.add_argument("--totem", help="the totem on the canvas that is the plan")

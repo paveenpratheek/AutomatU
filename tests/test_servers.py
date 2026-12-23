@@ -36,7 +36,7 @@ class Said:
     def __init__(self):
         self.lines, self.asked = {}, []
 
-    def line(self, key, mark="", name="", text=""):
+    def line(self, key, mark="", name="", text="", bar=None):
         self.lines[key] = (mark, text)
 
     def ask(self, question):
@@ -81,7 +81,7 @@ def test_canvasx_studio_and_its_engines_started_from_the_command_line_go_on_afte
     done = subprocess.run([sys.executable, "-m", "automatu.cli", "start", "studio"], capture_output=True, text=True, encoding="utf-8",
                           timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"■ ragx       running on port {servers.port('ragx')}" in done.stdout
+    assert f"■ ragx running on port {servers.port('ragx')}" in " ".join(done.stdout.split())
     seen = servers.look()
     assert running() == {"studio", "notex", "ragx", "canvasx"}
     assert all(s.ours for s in seen.values()), "known again as started from here, by another run of AutomatU"

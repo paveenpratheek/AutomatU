@@ -226,7 +226,7 @@ def _launch(id: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = Non
     with f.open("ab") as out:
         start = f.stat().st_size
         how: dict = {"cwd": str(cwd), "stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
-                     "env": {**os.environ, **(env or {})}}
+                     "env": with_programs(env)}
         if sys.platform == "win32":
             quiet = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
             try:
@@ -269,6 +269,16 @@ def program(name: str) -> str | None:
     usual = {"ollama": [Path(local) / "Programs" / "Ollama" / "ollama.exe"], "node": [Path(files) / "nodejs" / "node.exe"],
              "git": [Path(files) / "Git" / "cmd" / "git.exe"]}
     return next((str(p) for p in usual.get(name, []) if sys.platform == "win32" and p.is_file()), None)
+
+
+def with_programs(more: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for a program started from here, with the folders of Node,
+    Git and Ollama in its PATH, also when they were installed since this one began."""
+    env = {**os.environ, **(more or {})}
+    key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    have = env.get(key, "").split(os.pathsep)
+    env[key] = os.pathsep.join([*have, *dict.fromkeys(str(Path(p).parent) for n in ("node", "git", "ollama") if (p := program(n)) and str(Path(p).parent) not in have)])
+    return env
 
 
 def start(id: str) -> None:
@@ -348,6 +358,29 @@ def _engine(id: str) -> dict:
         return {}
 
 
+def engine_api(id: str, method: str, route: str, body: dict | None = None) -> dict:
+    """One call to NoteX or RAGX itself, at the address and with the token it wrote as it started."""
+    projects = studio_config().get("projects") or {}
+    folder = Path(projects.get(ENGINES[id]) or Path(settings.get("studio")) / id)
+    try:
+        rt = json.loads((folder / "plugin" / "runtime.json").read_text(encoding="utf-8"))
+        if urllib.parse.urlsplit(rt["url"]).port != port(id):
+            raise ValueError("it runs from another folder than the settings name")
+        req = urllib.request.Request(rt["url"] + route, method=method, data=None if method == "GET" else json.dumps(body or {}).encode(),
+                                     headers={"content-type": "application/json", "x-notex-token" if id == "notex" else "x-rag-token": rt["token"]})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read().decode("utf-8"))
+            why = why.get("message") or why.get("error") or e.reason
+        except (ValueError, AttributeError):
+            why = e.reason
+        raise RuntimeError(f"{id} said no: {why}") from None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"{id} did not answer: {getattr(e, 'reason', e)}") from None
+
+
 # ------------------------------------------------------------------ stopping
 
 def _wait_down(id: str, longest: float, pid: int | None = None) -> bool:
@@ -413,13 +446,9 @@ def _ask_engine(id: str, pid: int | None) -> None:
             pass
         if _wait_down(id, 3, pid):
             return
-    projects = studio_config().get("projects") or {}
-    folder = Path(projects.get(ENGINES[id]) or Path(settings.get("studio")) / id)
     try:
-        rt = json.loads((folder / "plugin" / "runtime.json").read_text(encoding="utf-8"))
-        if urllib.parse.urlsplit(rt["url"]).port == port(id):
-            _post(rt["url"] + "/api/shutdown", {"x-notex-token" if id == "notex" else "x-rag-token": rt["token"]})
-    except (OSError, ValueError, KeyError, TypeError):
+        engine_api(id, "POST", "/api/shutdown")
+    except RuntimeError:
         pass
 
 

@@ -14,21 +14,26 @@ from typing import Protocol
 
 import psycopg
 
-from . import servers
+from . import connect, servers, settings, setup
 from .servers import BY_ID, SERVERS, Seen
 
 IDS = [s.id for s in SERVERS]
+WIDE = 17             # the column of names in a list
 FAILS = (RuntimeError, OSError, ValueError, subprocess.SubprocessError, psycopg.Error)
 
 
 class Out(Protocol):
-    def line(self, key: str, mark: str = "", name: str = "", text: str = "") -> None:
-        """Writes a line, or the one with this key over. mark is on, off, busy or nothing."""
+    def line(self, key: str, mark: str = "", name: str = "", text: str = "", bar: float | None = None) -> None:
+        """Writes a line, or the one with this key over. mark is on, off, busy or
+        nothing; bar draws how far it is, from 0 to 1."""
 
     def ask(self, question: str) -> bool: ...
 
     def moving(self, id: str, how: str) -> None:
         """A server is starting or stopping, or, with nothing, is done with it."""
+
+    def next(self, typed: str) -> None:
+        """What the user is likely to want now, put on the line for them."""
 
 
 @dataclass(frozen=True)
@@ -36,7 +41,9 @@ class Command:
     name: str
     does: str
     run: Callable[[list[str], Out], bool] | None = None    # None: the terminal's own
-    servers: bool = False                                  # whether it is told which server
+    about: str = ""                                        # what it is told: server, model, agent or nothing
+    alone: bool = False                                    # it changes things, so never beside another such
+    typed: str = ""                                        # its name without the terminal, where automatu has another by that name
 
 
 def names(ids: list[str]) -> str:
@@ -227,13 +234,135 @@ def status(words: list[str], out: Out) -> bool:
     return True
 
 
+# ------------------------------------------------------------------ setup and the search model
+
+def _size(mb: int) -> str:
+    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb} MB"
+
+
+def set_up(words: list[str], out: Out) -> bool:
+    """Everything AutomatU needs, looked for one by one, and what is missing
+    installed after a yes."""
+    if words:
+        out.line("wrong", "off", text="/setup takes no words: it looks at everything AutomatU needs.")
+        return False
+    todo, have = [], set()
+    for p in setup.parts():
+        out.line(p.id, "busy", p.id, "looking")
+        here, said = p.look()
+        out.line(p.id, "on" if here else "off", p.id, said or ("here" if here else "not on this PC"))
+        have.update([p.id] if here else [])
+        todo += [] if here else [p]
+    if not todo:
+        out.line("end", "on", text="Everything is here.")
+        return True
+    mb = sum(p.mb for p in todo)
+    if mb and setup.room() < 3 * mb:           # what is downloaded takes more room once it is unpacked
+        out.line("end", "off", text=f"There is not enough room: {_size(3 * mb)} is needed and {_size(setup.room())} is free where {settings.home()} is.")
+        return False
+    said = f"Install {names([p.id for p in todo])}?" + (f" That downloads about {_size(mb)}." if mb else "")
+    if licences := [p.id for p in todo if p.winget]:
+        said += f" {names(licences)} {'comes' if len(licences) == 1 else 'come'} from Windows' own installer, and a yes accepts {'its licence' if len(licences) == 1 else 'their licences'}."
+    if not out.ask(said):
+        out.line("end", "off", text="Nothing was installed.")
+        return False
+    for p in todo:
+        if lacking := [n for n in p.needs if n not in have]:
+            out.line(p.id, "off", p.id, f"waits for {names(lacking)}")
+            continue
+        try:
+            p.install(lambda text, bar=None: out.line(p.id, "busy", p.id, text, bar))
+            here, now = p.look()
+        except FAILS as e:
+            here, now = False, " ".join(str(e).split())
+        out.line(p.id, "on" if here else "off", p.id, now or ("here" if here else "it was installed, but is not found; close this window, open a new one and try /setup again"))
+        have.update([p.id] if here else [])
+    if len(have) < len(setup.parts()):
+        out.line("end", "off", text="Not everything is here yet. /setup again goes on from here.")
+        return False
+    out.line("end", "on", text="Everything is here. /start all starts the servers and lights the name.")
+    out.next("/start all")
+    return True
+
+
+def model(words: list[str], out: Out) -> bool:
+    """The search model RAGX reads documents with. AutomatU's own is not a choice."""
+    ragx = servers.look()["ragx"].running
+    now = servers.engine_api("ragx", "GET", "/api/settings").get("model") if ragx else None
+    now = now or setup.ragx_model()
+    if not words:
+        out.line("own", "on", "automatu", f"uses {setup.OWN_MODEL}, the model it is tuned for")
+        out.line("head", text="For ragx, type /model and one of these:")
+        for name, does, mb in setup.MODELS:
+            is_here = setup.downloaded(name)
+            said = ", in use" + ("" if is_here else ", not downloaded yet") if name == now else ", downloaded" if is_here else ""
+            out.line(name, "on" if name == now else "off", "", f"{name:<25}{does}, {_size(mb)}{said}")
+        return True
+    want = words[0]
+    if want not in setup.MB or len(words) > 1:
+        out.line("wrong", "off", text=f"There is no model called {' '.join(words)} here. They are {names(list(setup.MB))}.")
+        return False
+    if not ragx:
+        out.line("wrong", "off", text="ragx keeps the choice itself, and it is stopped. /start ragx first.")
+        return False
+    if want == now and setup.downloaded(want):
+        out.line("done", "on", text=f"ragx already uses {want}.")
+        return True
+    docs = len(servers.engine_api("ragx", "GET", "/api/docs").get("docs") or [])
+    if docs and want != now and not out.ask(f"ragx has {docs} document{'' if docs == 1 else 's'} read with {now}, and reads {'it' if docs == 1 else 'them all'} again with {want}, which can take a while. Change it?"):
+        out.line("left", "on", text=f"ragx goes on with {now}.")
+        return False
+    if not setup.downloaded(want):
+        setup.download(want, lambda text, bar=None: out.line("get", "busy", "", f"{want} {text}", bar))
+        out.line("get", "on", "", f"{want} is downloaded")
+    stale = servers.engine_api("ragx", "PUT", "/api/settings", {"embedModel": want}).get("stale")
+    settings.save(ragx_model=want)
+    if stale:
+        servers.engine_api("ragx", "POST", "/api/reembed")
+    out.line("done", "on", text=f"ragx uses {want}" + (" and is reading your documents again with it." if stale else "."))
+    return True
+
+
+def agents(words: list[str], out: Out) -> bool:
+    """Claude Code and Antigravity: what each is connected to, or connecting the one named."""
+    if len(words) > 1 or words and words[0] not in connect.BY_ID:
+        out.line("wrong", "off", text=f"There is no agent called {' '.join(words)}. They are {names(list(connect.BY_ID))}.")
+        return False
+    if not words:
+        out.line("head", text="Type /agents and a name to connect it. Its other connections stay as they are.")
+        for a in connect.AGENTS:
+            try:
+                has = connect.has(a) if a.here() else []
+                lacks = [n for n in connect.GIVEN if n not in has]
+                text = f"not on this PC: {a.get}" if not a.here() else "not connected" if not has else f"has {names(has)}" + (f", not {names(lacks)}" if lacks else "")
+                out.line(a.id, "on" if a.here() and not lacks else "off", a.name, text)
+            except RuntimeError as e:
+                out.line(a.id, "off", a.name, str(e))
+        return True
+    a = connect.BY_ID[words[0]]
+    if not a.here():
+        out.line(a.id, "off", a.name, f"is not on this PC. Get it from {a.get} and sign in there, then /agents {a.id} again.")
+        return False
+    out.line(a.id, "busy", a.name, "connecting")
+    try:
+        new = connect.connect(a)
+    except RuntimeError as e:
+        out.line(a.id, "off", a.name, str(e))
+        return False
+    out.line(a.id, "on", a.name, f"has {names(list(connect.GIVEN))}" + (f"; {names(new)} from its next conversation" if new else " already"))
+    return True
+
+
 COMMANDS = (
-    Command("start", "start a server, or all of them", start, True),
-    Command("stop", "stop a server, or all of them", stop, True),
-    Command("restart", "stop a server and start it again", restart, True),
-    Command("open", "open its page in your browser", open_page, True),
-    Command("logs", "show what a server last said", logs, True),
+    Command("start", "start a server, or all of them", start, "server", True),
+    Command("stop", "stop a server, or all of them", stop, "server", True),
+    Command("restart", "stop a server and start it again", restart, "server", True),
+    Command("open", "open its page in your browser", open_page, "server"),
+    Command("logs", "show what a server last said", logs, "server"),
     Command("status", "list every server and its port", status),
+    Command("setup", "check and install what AutomatU needs", set_up, alone=True),
+    Command("model", "choose the search model", model, "model", True),
+    Command("agents", "connect Claude Code or Antigravity", agents, "agent", True, "connect"),
     Command("clear", "empty this screen"),
     Command("quit", "close this window; the servers keep running"),
 )
@@ -266,7 +395,7 @@ class Option:
     name: str
     does: str
     fill: str             # what the line becomes
-    more: bool = False    # it still has to be told which server
+    more: bool = False    # it still has to be told which one
 
 
 def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
@@ -276,10 +405,14 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return []
     verb, gap, rest = typed[1:].partition(" ")
     if not gap:
-        return [Option("/" + c.name, c.does, f"/{c.name}" + (" " if c.servers else ""), c.servers) for c in COMMANDS if c.name.startswith(verb.lower())]
+        return [Option("/" + c.name, c.does, f"/{c.name}" + (" " if c.about else ""), bool(c.about)) for c in COMMANDS if c.name.startswith(verb.lower())]
     c = BY_NAME.get(verb.lower())
-    if c is None or not c.servers:
+    if c is None or not c.about:
         return []
+    if c.about == "model":
+        return [Option(name, f"{does}, {_size(mb)}", f"/model {name}") for name, does, mb in setup.MODELS if name.startswith(rest.strip().lower())]
+    if c.about == "agent":
+        return [Option(a.id, f"connect {a.name}", f"/agents {a.id}") for a in connect.AGENTS if a.id.startswith(rest.strip().lower())]
     fit = {"start": lambda s: not seen[s.id].running, "open": lambda s: s.page and seen[s.id].running, "logs": lambda s: s.id != "canvasx"}
     these = [s for s in SERVERS if fit.get(c.name, lambda s: seen[s.id].running)(s)]
     out = [Option(s.id, s.does, f"/{c.name} {s.id}") for s in these]
@@ -292,14 +425,20 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
 # ------------------------------------------------------------------ typed as automatu start, with no terminal
 
 class Lines:
-    """An Out that prints: each line once as it starts and once as it ends."""
+    """An Out that prints: a line once for each thing it says, and a bar only as it passes a quarter."""
     marks = {"on": "■", "off": "□", "busy": "·", "": " "}
 
     def __init__(self, yes: bool = False):
         self.yes = yes
+        self.last: dict[str, tuple] = {}
 
-    def line(self, key: str, mark: str = "", name: str = "", text: str = "") -> None:
-        print(f"{self.marks[mark]} {name + ' ':<11}{text}" if name else f"{self.marks[mark]} {text}", flush=True)
+    def line(self, key: str, mark: str = "", name: str = "", text: str = "", bar: float | None = None) -> None:
+        quarter = None if bar is None else int(bar * 4)
+        if self.last.get(key) == (mark, text, quarter):
+            return
+        self.last[key] = (mark, text, quarter)
+        text += f" {quarter * 25}%" if quarter else ""
+        print(f"{self.marks[mark]} {name + ' ':<{WIDE}}{text}" if name else f"{self.marks[mark]} {text}", flush=True)
 
     def ask(self, question: str) -> bool:
         if self.yes:
@@ -311,4 +450,7 @@ class Lines:
             return False
 
     def moving(self, id: str, how: str) -> None:
+        pass
+
+    def next(self, typed: str) -> None:
         pass

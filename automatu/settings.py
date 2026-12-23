@@ -7,7 +7,8 @@ not be there, and no folder of anyone's PC is written in the code.
   studio            CanvasX Studio's folder, which NoteX, RAGX and CanvasX come in
   notex_runtime     the file a running NoteX leaves its address in, when NoteX is
                     not where CanvasX Studio's own settings say
-  model             the search model
+  model             the search model AutomatU places with
+  ragx_model        the search model chosen for RAGX, which keeps it itself
   ollama            Ollama's address
   database          the address of the database
   workdesks_tokens  Work Desks' tokens file, when Work Desks is on this PC
@@ -25,8 +26,8 @@ from pathlib import Path
 
 ENV = {"home": "AUTOMATU_HOME", "gitx": "GITX_DIR", "studio": "AUTOMATU_STUDIO", "notex_runtime": "NOTEX_RUNTIME",
        "model": "AUTOMATU_EMBED_MODEL", "ollama": "OLLAMA_URL", "database": "AUTOMATU_DB_URL",
-       "workdesks_tokens": "AUTOMATU_WORKDESKS_TOKENS", "desk_agents": "AUTOMATU_DESK_AGENTS", "calibrate": ""}
-FIXED = {"model": "bge-m3", "ollama": "http://127.0.0.1:11434",
+       "ragx_model": "", "workdesks_tokens": "AUTOMATU_WORKDESKS_TOKENS", "desk_agents": "AUTOMATU_DESK_AGENTS", "calibrate": ""}
+FIXED = {"model": "bge-m3", "ragx_model": "embeddinggemma-2:440m", "ollama": "http://127.0.0.1:11434",
          "database": "postgresql://automatu:automatu@127.0.0.1:5433/automatu", "calibrate": {}}
 
 
@@ -69,13 +70,18 @@ def get(key: str):
     return _env(key) or read().get(key) or _default(key)
 
 
+def named(key: str) -> bool:
+    """Whether the environment or the file names it, rather than its default."""
+    return bool(_env(key) or read().get(key))
+
+
 def _default(key: str):
     if key in FIXED:
         return FIXED[key]
     return {"home": lambda: str(Path.home() / ".automatu"),
             "gitx": lambda: str(apps() / "gitx"),
             "studio": lambda: str(apps() / "canvasx-studio"),
-            "notex_runtime": lambda: str(_notex() / "plugin" / "runtime.json"),
+            "notex_runtime": lambda: str(notex() / "plugin" / "runtime.json"),
             "desk_agents": lambda: str(home() / "desk-agents"),
             "workdesks_tokens": lambda: ""}[key]()
 
@@ -89,7 +95,7 @@ def apps() -> Path:
     return home() / "apps"
 
 
-def _notex() -> Path:
+def notex() -> Path:
     """The NoteX that CanvasX Studio runs: the folder its settings name, else
     the one that comes in it."""
     studio = Path(get("studio"))

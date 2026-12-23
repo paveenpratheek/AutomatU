@@ -41,14 +41,15 @@ GitX · the map view in plain browser JavaScript.
 
 ## Running it
 
-Needs Ollama with `bge-m3`, Node, a GitX checkout and NoteX running. No
+Needs Git, Node.js 24 or newer, Ollama with `bge-m3`, GitX and CanvasX Studio,
+which brings NoteX: `automatu setup` finds them and installs what is missing. No
 Docker: AutomatU runs its own Postgres, on this PC only, and starts it when it
 is needed.
 
 ```
 py -3.12 -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
-.venv\Scripts\automatu db create           once: makes the database
+.venv\Scripts\automatu setup               once: what is missing, the database too
 
 .venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"
 .venv\Scripts\automatu align <repo>        make a map
@@ -67,6 +68,8 @@ automatu status                            every server and its port
 automatu start | stop | restart [server]   one, or all when none is named
 automatu open studio                       its page in the browser
 automatu logs automatu                     what it last said
+automatu model [name]                      the search models, or choose RAGX's
+automatu connect claude | antigravity      give the agent AutomatU, GitX and NoteX
 ```
 
 The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and
