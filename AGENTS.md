@@ -187,6 +187,8 @@ databases in it too. Never delete that folder, and never copy or move it while
 Postgres with pgvector instead, such as the container in `docker-compose.yml`.
 
 ```
+.venv\Scripts\automatu                   the terminal (needs a real window: an agent uses the next line)
+.venv\Scripts\automatu status | start|stop|restart [server ...] | open|logs <server>
 .venv\Scripts\automatu db create|start|stop|status   AutomatU's own database
 .venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>" [--replace]
 .venv\Scripts\automatu sources <repo>      what AutomatU reads for a repository
@@ -195,6 +197,11 @@ Postgres with pgvector instead, such as the container in `docker-compose.yml`.
 .venv\Scripts\automatu calibrate [--write] the placement numbers, on the Harness canvas
 .venv\Scripts\automatu cards add <file>  the Build Planner's cards, from a JSON list (cards list gives it back)
 ```
+
+The terminal (t-5699bcc7de) is `automatu/terminal.py` over `automatu/commands.py`, which
+the typed commands share, and `automatu/servers.py`, which finds, starts and stops the
+seven servers. Its tests use made-up servers and free ports: never stop the user's own
+servers, and never answer a question of `automatu stop` with `--yes` for them.
 
 Settings: `.automatu\settings.json` in the user's own folder (`automatu/settings.py`,
 t-1e639e506b); no folder of a PC is written in the code. The environment goes

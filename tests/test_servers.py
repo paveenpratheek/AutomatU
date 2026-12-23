@@ -1,0 +1,191 @@
+"""Servers really started and stopped (t-7af844deb5): a stand-in for CanvasX
+Studio, a database and an AutomatU of the tests' own, and Ollama with an empty
+folder, all on free ports. This PC's own are never touched."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from automatu import commands, localdb, servers, store
+
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
+
+
+def free_ports(n: int) -> list[int]:
+    held = [socket.socket() for _ in range(n)]
+    for s in held:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in held]
+    for s in held:
+        s.close()
+    return ports
+
+
+class Said:
+    def __init__(self):
+        self.lines, self.asked = {}, []
+
+    def line(self, key, mark="", name="", text=""):
+        self.lines[key] = (mark, text)
+
+    def ask(self, question):
+        self.asked.append(question)
+        return True
+
+    def moving(self, id, how):
+        pass
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    """A PC of the tests' own, in a folder with a space in its name."""
+    root = tmp_path / "a pc"
+    studio = root / "studio folder"
+    (studio / "studio").mkdir(parents=True)
+    (studio / "package.json").write_text('{"type": "module"}')
+    shutil.copy(Path(__file__).parent / "stand_in_studio.js", studio / "studio" / "start.js")
+    names = ("database", "ollama", "automatu", "studio", "notex", "ragx", "canvasx")
+    at = dict(zip(names, free_ports(7)))
+    (studio / "studio.config.json").write_text(json.dumps({"ports": {k: at[k] for k in names[3:]}, "dataDir": str(root / "data")}))
+    (root / "settings.json").write_text(json.dumps({"studio": str(studio), "ollama": f"http://127.0.0.1:{at['ollama']}",
+                                                    "database": f"postgresql://automatu:test@127.0.0.1:{at['database']}/automatu"}))
+    monkeypatch.setenv("AUTOMATU_SETTINGS", str(root / "settings.json"))
+    monkeypatch.setenv("AUTOMATU_HOME", str(root / "home"))
+    monkeypatch.setenv("AUTOMATU_PORT", str(at["automatu"]))
+    for name in ("AUTOMATU_DB_URL", "OLLAMA_URL"):
+        monkeypatch.delenv(name, raising=False)
+    assert {k: servers.port(k) for k in names} == at, "the settings of this test, not of this PC"
+    monkeypatch.root = root
+    yield monkeypatch
+    for id in ("ragx", "notex", "studio", "automatu", "ollama"):
+        servers._end(servers._listening().get(at[id]))
+
+
+def running() -> set[str]:
+    return {id for id, s in servers.look().items() if s.running}
+
+
+@needs_node
+def test_canvasx_studio_and_its_engines_started_from_the_command_line_go_on_after_it(pc):
+    done = subprocess.run([sys.executable, "-m", "automatu.cli", "start", "studio"], capture_output=True, text=True, encoding="utf-8",
+                          timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"■ ragx       running on port {servers.port('ragx')}" in done.stdout
+    seen = servers.look()
+    assert running() == {"studio", "notex", "ragx", "canvasx"}
+    assert all(s.ours for s in seen.values()), "known again as started from here, by another run of AutomatU"
+    assert [id for id, s in seen.items() if s.by_studio] == ["notex", "ragx", "canvasx"]
+    assert servers.last_lines("studio") == ["the stand-in is up"]
+    out = Said()
+    assert commands.run("/stop ragx", out) and not out.asked and running() == {"studio", "notex", "canvasx"}
+    assert commands.run("/start ragx", out) and running() == {"studio", "notex", "ragx", "canvasx"}
+    assert commands.run("/restart notex", out) and "ragx" in running() and "notex" in running()
+    assert commands.run("/stop studio", out) and out.asked == ["notex, ragx and canvasx need studio. Stop all 4?"]
+    assert running() == set() and not list((pc.root / "home" / "run").glob("*.json"))
+
+
+@needs_node
+def test_on_canvasx_studios_first_run_its_engines_wait_and_are_not_waited_for(pc):
+    (pc.root / "studio folder" / "first-run").write_text("")
+    out = Said()
+    assert commands.run("/start studio", out) and running() == {"studio", "canvasx"} and "ragx" not in out.lines
+    assert commands.run("/start ragx", out) and "ragx" in running()
+
+
+@needs_node
+def test_one_started_by_something_else_is_known_as_that_and_asked_to_end_itself(pc):
+    script = str(pc.root / "studio folder" / "studio" / "start.js")
+    p = subprocess.Popen([NODE, script, "engine", "notex", "notex"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    servers._wait_up("notex", longest=20)
+    seen = servers.look()["notex"]
+    assert seen.pid == p.pid and not seen.ours and not seen.by_studio
+    pc.setattr(servers, "_end", lambda *a, **k: pytest.fail("ended from outside, though it can be asked"))
+    out = Said()
+    assert commands.run("/stop notex", out) and out.asked == ["notex was started by something else, not from here. Stop notex?"]
+    assert p.wait(5) == 0
+    pc.undo()
+
+
+@needs_node
+def test_one_that_ends_as_it_starts_says_why(pc):
+    (pc.root / "studio folder" / "broken").write_text("")
+    out = Said()
+    assert not commands.run("/start studio", out)
+    assert out.lines["studio"] == ("off", "studio ended as it started: Port 7781 is in use by something else")
+
+
+def test_a_program_that_is_not_on_this_pc_is_said_so(pc):
+    pc.setattr(servers, "program", lambda name: None)
+    shutil.rmtree(pc.root / "studio folder" / "studio")
+    out = Said()
+    assert not commands.run("/start all", out)
+    assert out.lines["database"][1] == "cannot start: the database has not been made yet"
+    assert out.lines["ollama"][1] == "cannot start: Ollama is not on this PC yet"
+    assert out.lines["studio"][1] == "cannot start: CanvasX Studio is not on this PC yet"
+    assert out.lines["automatu"][1] == "waits for database" and out.lines["ragx"][1] == "waits for studio"
+
+
+def test_a_number_given_again_to_another_process_is_not_one_started_from_here(pc):
+    servers._note("ollama", os.getpid())
+    made = servers._above(os.getpid())[0]
+    assert made in servers._notes()
+    f = servers._notes_dir() / "ollama.json"
+    f.write_text(json.dumps({"pid": os.getpid(), "made": made[1] - 100}))
+    assert made not in servers._notes()
+    f.write_text("not a note")
+    assert servers._notes() == set()
+
+
+@pytest.mark.skipif(localdb.programs() is None, reason="pixeltable-pgserver is not installed")
+def test_the_database_and_automatu_start_in_order_and_end_themselves(pc):
+    store.close()
+    localdb.create(servers.settings.get("database"))
+    localdb.stop()
+    pc.setattr(servers, "_end", lambda *a, **k: pytest.fail("ended from outside, though it can be asked"))
+    out = Said()
+    try:
+        assert commands.run("/start automatu", out), out.lines
+        assert list(out.lines) == ["database", "automatu"] and running() == {"database", "automatu"}
+        with urllib.request.urlopen(servers.url("automatu") + "/", timeout=10) as r:
+            assert b"AutomatU" in r.read()
+        word = servers.stop_file(servers.port("automatu"))
+        kept = word.read_text()
+        with pytest.raises(urllib.error.HTTPError) as no:
+            urllib.request.urlopen(urllib.request.Request(servers.url("automatu") + "/api/stop", method="POST", data=b"",
+                                                          headers={"x-automatu-stop": "a guess"}), timeout=10)
+        assert no.value.code == 403 and "automatu" in running()
+        again = subprocess.run([sys.executable, "-m", "automatu.cli", "serve", "--port", str(servers.port("automatu"))],
+                               capture_output=True, text=True, timeout=60)
+        assert again.returncode and word.read_text() == kept, "a second one at its port does not take its word away"
+        # Somebody in the middle of asking something: AutomatU ends all the same.
+        with socket.create_connection(("127.0.0.1", servers.port("automatu"))) as page:
+            page.sendall(b"POST /api/bind HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{")
+            began = time.monotonic()
+            assert commands.run("/stop database", out)
+            assert time.monotonic() - began < 20
+        assert out.asked == ["automatu needs database. Stop both?"] and running() == set() and not word.exists()
+    finally:
+        pc.undo()
+        os.environ["AUTOMATU_HOME"], before = str(pc.root / "home"), os.environ.get("AUTOMATU_HOME")
+        localdb.stop()
+        os.environ.pop("AUTOMATU_HOME") if before is None else os.environ.__setitem__("AUTOMATU_HOME", before)
+
+
+@pytest.mark.skipif(servers.program("ollama") is None, reason="Ollama is not installed")
+def test_ollama_starts_and_stops(pc):
+    pc.setenv("OLLAMA_MODELS", str(pc.root / "models"))       # an empty folder, not the one with this PC's models
+    out = Said()
+    assert commands.run("/start ollama", out), out.lines
+    assert servers.look()["ollama"].ours
+    assert commands.run("/stop ollama", out) and not out.asked and running() == set()

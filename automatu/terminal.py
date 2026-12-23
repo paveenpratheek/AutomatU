@@ -1,0 +1,547 @@
+"""AutomatU's terminal (t-5699bcc7de), as the user chose it from its design: the
+name drawn large with a server in each letter (lettering.py, t-f44fa343ef), what
+the commands said under it, and a line to type them in (commands.py). Worked by
+typing, by keys alone or by the mouse; built with Textual (t-405c2ceb68).
+
+The servers are looked at every two seconds, whoever starts or stops them.
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+from rich.style import Style
+from rich.text import Text
+from textual import events
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, VerticalScroll
+from textual.message import Message
+from textual.widgets import Input, Static
+
+from . import commands, lettering, servers
+from .lettering import ACCENT, INK, SOFT
+from .servers import SERVERS, Seen
+
+GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"
+MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": (" ", SOFT)}
+SHOWN = 7            # options shown at once, fewer in a low window
+KEPT = 400           # lines kept above the prompt
+
+
+class Name(Static):
+    """The large name, each letter with its server's name and port under it."""
+
+    class Picked(Message):
+        def __init__(self, at: int):
+            super().__init__()
+            self.at = at
+
+    spans: list[tuple[int, int]] = []      # where each letter is; none when there is no room for them
+
+    def compose_name(self, width: int, height: int, seen: dict[str, Seen], levels: list[float], under: list[str], picked: int | None) -> None:
+        size = lettering.fitting(width, height)
+        ids = [s.id for s in SERVERS]
+        if size is None:            # no room for letters: the servers in a line of words
+            t = Text()
+            t.append("Automat", INK)
+            t.append("U", ACCENT)
+            at = 8
+            for i, id in enumerate(ids):
+                on = seen[id].running
+                at += len(id) + 4
+                new = at > width - 4      # a mark is never parted from its name
+                t.append("\n" if new else "  ")
+                at = len(id) + 2 if new else at
+                t.append(MARKS["on" if on else "off"][0], MARKS["on" if on else "off"][1])
+                t.append(" " + id, Style(color=INK if on else SOFT, underline=picked == i))
+            self.spans = []
+            self.update(t)
+            return
+        self.spans = size.spans()
+        rows = lettering.draw(size, levels)
+        line, label, state = Text(), Text(), Text()
+        for i, (a, b) in enumerate(self.spans):
+            end = self.spans[i + 1][0] if i + 1 < len(self.spans) else b
+            you = i == len(ids)
+            line.append(("━" * (b - a) if picked == i else " " * (b - a)).ljust(end - a), ACCENT)
+            on = you or seen[ids[i]].running
+            label.append(("you" if you else ids[i]).ljust(end - a), INK if on else SOFT)
+            state.append(("type /" if you else under[i]).ljust(end - a), SOFT)
+        self.update(Text("\n").join([*rows, line, label, state]))
+
+    def on_click(self, event: events.Click) -> None:
+        x = event.x - self.styles.padding.left
+        for i, (a, b) in enumerate(self.spans):
+            if a <= x <= (self.spans[i + 1][0] - 1 if i + 1 < len(self.spans) else b):
+                self.post_message(self.Picked(i))
+                return
+
+
+class Options(Static):
+    """What the line can go on to, shown while it begins with a slash."""
+
+    class Chosen(Message):
+        def __init__(self, at: int):
+            super().__init__()
+            self.at = at
+
+    class Over(Chosen):
+        pass
+
+    first = 0
+
+    def show(self, options: list[commands.Option], at: int, width: int, height: int) -> None:
+        self.display = bool(options)
+        rows = max(3, min(SHOWN, height - 9))
+        self.first = max(0, min(at - rows + 2, len(options) - rows))
+        shown = options[self.first:self.first + rows]
+        t = Text(no_wrap=True)
+        for n, o in enumerate(shown):
+            here = self.first + n == at
+            name, does = Style(color=GROUND if here else INK, bold=True), Style(color=GROUND if here else "#B4B7BF")
+            back = Style(bgcolor=ACCENT if here else PANEL)
+            row = Text(no_wrap=True, style=back)
+            row.append(f" {o.name:<14}", name + back)
+            row.append(o.does[:max(0, width - 18)].ljust(max(0, width - 16)), does + back)
+            t.append_text(row)
+            if n < len(shown) - 1:
+                t.append("\n")
+        self.update(t)
+
+    def on_click(self, event: events.Click) -> None:
+        self.post_message(self.Chosen(self.first + event.y))
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        self.post_message(self.Over(self.first + event.y))
+
+
+class Prompt(Input):
+    """The line commands are typed in. What its keys mean depends on what is
+    typed, so the terminal is asked about each first."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        if self.app.key(event.key, event.character):      # type: ignore[attr-defined]
+            event.stop()
+            event.prevent_default()
+            return
+        await super()._on_key(event)
+
+
+class Said:
+    """One command in the terminal, writing what it does under it: called from
+    the command's own thread, it hands everything to the screen's."""
+
+    def __init__(self, terminal: Terminal):
+        self.terminal = terminal
+        self.lines: dict[str, Static] = {}
+        self.answered = threading.Event()
+        self.yes = False
+
+    def _to_screen(self, do, *args) -> None:
+        if self.terminal.is_running:
+            self.terminal.call_from_thread(do, *args)
+
+    def line(self, key: str, mark: str = "", name: str = "", text: str = "") -> None:
+        self._to_screen(self._line, key, mark, name, text)
+
+    def _line(self, key: str, mark: str, name: str, text: str) -> None:
+        t = Text()
+        t.append(MARKS[mark][0] + " ", MARKS[mark][1])
+        if name:
+            t.append(f"{name:<11}", INK)
+        t.append(text, WORDS)
+        if key in self.lines:
+            self.lines[key].update(t)
+        else:
+            self.lines[key] = self.terminal.write(t)
+
+    def ask(self, question: str) -> bool:
+        self.answered.clear()
+        self._to_screen(self.terminal.question, self, question)
+        while not self.answered.wait(0.2):
+            if not self.terminal.is_running:       # closed with the question open: nothing is stopped
+                return False
+        return self.yes
+
+    def moving(self, id: str, how: str) -> None:
+        self._to_screen(self.terminal.moves, id, how)
+
+
+class Terminal(App):
+    TITLE = "AutomatU"
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [Binding("ctrl+q", "quit", priority=True), Binding("ctrl+c", "leave", priority=True)]
+    CSS = f"""
+    Screen {{ background: {GROUND}; color: {INK}; layers: page; }}
+    #name {{ padding: 1 0 0 2; height: auto; width: 100%; }}
+    #strip {{ height: auto; padding: 1 2; }}
+    #lead {{ width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }}
+    #acts {{ width: auto; height: 1; link-color: {INK}; link-background: {LINE}; link-style: none;
+             link-color-hover: {GROUND}; link-background-hover: {ACCENT}; link-style-hover: none; }}
+    #said {{ height: 1fr; padding: 0 2; border-top: solid {LINE}; scrollbar-size-vertical: 1; scrollbar-color: #4B4F59;
+             scrollbar-background: {GROUND}; scrollbar-background-hover: {GROUND}; scrollbar-color-hover: #757B88; }}
+    #said Static {{ height: auto; width: 100%; }}
+    .command {{ color: {SOFT}; margin: 1 0 0 0; }}
+    .first {{ margin: 0; }}
+    .ask {{ link-color: {INK}; link-background: {LINE}; link-style: none; link-color-hover: {GROUND};
+            link-background-hover: {ACCENT}; link-style-hover: none; padding: 0 0 0 2; }}
+    #options {{ height: auto; padding: 0 2; background: {PANEL}; display: none; }}
+    #line {{ height: 2; border-top: solid {ACCENT}; padding: 0 2; }}
+    #arrow {{ width: 2; color: {ACCENT}; text-style: bold; }}
+    Prompt {{ width: 1fr; height: 1; border: none; padding: 0; background: {GROUND}; color: {INK}; }}
+    Prompt:focus {{ border: none; background: {GROUND}; background-tint: {GROUND} 0%; }}
+    Prompt > .input--placeholder, Prompt > .input--suggestion {{ color: {SOFT}; }}
+    Prompt > .input--cursor {{ background: {ACCENT}; color: {GROUND}; text-style: none; }}
+    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: #B4B7BF; }}
+    .low #name {{ padding: 0 0 0 2; }}
+    .low #strip {{ padding: 0 2; }}
+    .low #hints {{ display: none; }}
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.seen: dict[str, Seen] = {s.id: Seen() for s in SERVERS}
+        self.busy: dict[str, tuple[str, float]] = {}       # server -> what it is doing, since when
+        self.picked: int | None = None
+        self.at = 0                                        # the option chosen
+        self.opts: list[commands.Option] = []
+        self.opts_for = ""                                 # what was typed when they were listed
+        self.past: list[str] = []
+        self.back = 0                                      # how far into the past the line is
+        self.asking: Said | None = None
+        self.asked: Static | None = None
+        self.working = False
+        self.welcomed = False
+        self.up = False                                    # its parts are in place
+        self._looking = self._look_again = False
+
+    def compose(self) -> ComposeResult:
+        yield Name(id="name")
+        with Horizontal(id="strip"):
+            yield Static(id="lead")
+            yield Static(id="acts")
+        yield VerticalScroll(id="said", can_focus=False)
+        yield Options(id="options")
+        with Horizontal(id="line"):
+            yield Static(">", id="arrow")
+            yield Prompt(placeholder="Type / for commands, or click a letter", select_on_focus=False, id="prompt")
+        yield Static(id="hints")
+
+    def on_mount(self) -> None:
+        self.prompt = self.query_one(Prompt)
+        self.up = True
+        self.prompt.focus()
+        self.draw()
+        self.look_now()
+        self.set_interval(2, self.look_now)
+        self.set_interval(0.12, self.fill)
+
+    # -------------------------------------------------------------- the servers
+
+    def look_now(self) -> None:
+        """Asked on a thread of its own: it takes a tenth of a second, which typing would feel."""
+        self._look_again = self._looking         # one under way may have passed what just changed
+        if not self._looking:
+            self._looking = True
+            threading.Thread(target=self._look, daemon=True, name="look").start()
+
+    def _look(self) -> None:
+        try:
+            seen = servers.look()
+            if self.is_running:
+                self.call_from_thread(self.saw, seen)
+        except Exception as e:           # one look that failed is not the last: said once, tried again
+            if self.is_running and not self.welcomed:
+                self.call_from_thread(self.write, Text(f"□ the servers could not be looked at: {e}", WORDS))
+        finally:
+            self._looking = False
+            if self._look_again and self.is_running:
+                self.call_from_thread(self.look_now)
+
+    def saw(self, seen: dict[str, Seen]) -> None:
+        changed, self.seen = seen != self.seen, seen
+        if not self.welcomed:
+            self.welcomed = True
+            self.welcome()
+        elif not changed:
+            return
+        self.choices()
+        self.draw()
+
+    def welcome(self) -> None:
+        self.write(Text("> automatu"), "command first")
+        on, off = self._split()
+        t = Text("■ ", INK) if on else Text("□ ", SOFT)
+        t.append({0: "Nothing is running.", 1: f"{on[0]} is running." if on else ""}.get(len(on), f"{len(on)} servers are running."), WORDS)
+        if self.query_one(Name).spans:
+            t.append(" Each letter above is one server; the U is you.", WORDS)
+        self.write(t)
+        if off:
+            one = off[0] if on else "all"
+            t = Text("□ ", SOFT)
+            t.append(f"{commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped. Try /start {one}, or click a letter." if on
+                     else "Type /start all to light the name.", WORDS)
+            self.write(t)
+
+    def _split(self) -> tuple[list[str], list[str]]:
+        return [i for i in commands.IDS if self.seen[i].running], [i for i in commands.IDS if not self.seen[i].running]
+
+    def moves(self, id: str, how: str) -> None:
+        if how:
+            self.busy[id] = (how, time.monotonic())
+        else:
+            self.busy.pop(id, None)
+            self.look_now()
+        self.draw()
+
+    def fill(self) -> None:
+        if self.busy:
+            self.draw_name()
+
+    def level(self, id: str) -> float:
+        """How far a letter is lit: a start fills it as fast as that server
+        usually starts, and leaves the last of it for when it answers."""
+        if id not in self.busy:
+            return 1.0 if self.seen[id].running else 0.0
+        how, since = self.busy[id]
+        done = min(0.9, (time.monotonic() - since) / servers.BY_ID[id].usual * 0.9)
+        return done if how == "starting" else 1 - done
+
+    # -------------------------------------------------------------- drawing
+
+    def draw(self) -> None:
+        if not self.up:
+            return
+        self.draw_name()
+        self.draw_strip()
+        self.draw_hints()
+
+    def draw_name(self) -> None:
+        under = [self.busy[s.id][0] if s.id in self.busy else str(servers_port(s.id)) if self.seen[s.id].running else "stopped" for s in SERVERS]
+        self.query_one(Name).compose_name(self.size.width, self.size.height, self.seen, [self.level(s.id) for s in SERVERS], under, self.picked)
+
+    def draw_strip(self) -> None:
+        lead, acts = self.query_one("#lead", Static), self.query_one("#acts", Static)
+        t = Text()
+        if self.picked is None:
+            on, off = self._split()
+            t.append(f"{len(on)} of {len(SERVERS)} running", Style(bold=True, color=INK))
+            t.append(" Everything is up." if not off else " Type /start to light the name." if not on
+                     else f" {commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped.", "#B4B7BF")
+            acts.update("")
+        else:
+            s = SERVERS[self.picked]
+            now = self.seen[s.id]
+            t.append(s.id, Style(bold=True, color=INK))
+            t.append(f" {s.does}" + (f", on port {servers_port(s.id)}" + ("" if now.ours else ", started by something else") if now.running else ", stopped"), "#B4B7BF")
+            acts.update("  ".join(f"[@click=app.act('{verb}')] {word} [{ACCENT}]{key}[/] [/]" for word, key, verb in self.actions()))
+        lead.update(t)
+
+    def actions(self) -> list[tuple[str, str, str]]:
+        """What can be done with the letter picked: the word, its key, the command."""
+        if self.picked is None:
+            return []
+        s = SERVERS[self.picked]
+        if not self.seen[s.id].running:
+            return [("Start", "s", "start"), ("Logs", "l", "logs")]
+        return [("Restart", "r", "restart"), ("Stop", "x", "stop"), *([("Open", "o", "open")] if s.page else []), ("Logs", "l", "logs")]
+
+    def draw_hints(self) -> None:
+        if self.asking:
+            keys = [("y", "yes"), ("n", "no")]
+        elif self.opts:
+            keys = [("↑ ↓", "choose"), ("Tab", "fill in"), ("Enter", "run"), ("Esc", "close")]
+        elif self.picked is not None:
+            keys = [("← →", "next letter"), ("Enter", "stop" if self.seen[SERVERS[self.picked].id].running else "start"), ("Esc", "back")]
+        else:
+            keys = [("/", "commands"), ("← →", "pick a server"), ("↑", "last command"), ("mouse", "click any letter"), ("Ctrl+C", "leave")]
+        t = Text(no_wrap=True)
+        for k, what in keys:
+            t.append(k, Style(bold=True, color=INK))
+            t.append(f" {what}   ")
+        self.query_one("#hints", Static).update(t)
+
+    def on_resize(self) -> None:
+        if not self.up:
+            return
+        self.screen.set_class(self.size.height < 20, "low")      # the list of commands needs the room
+        self.choices()
+        self.draw()
+
+    def write(self, text: Text, classes: str = "") -> Static:
+        said = self.query_one("#said", VerticalScroll)
+        line = Static(text, classes=classes)
+        said.mount(line)
+        for old in list(said.children)[:-KEPT]:
+            old.remove()
+        said.scroll_end(animate=False)
+        return line
+
+    # -------------------------------------------------------------- the line
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self.choices()
+        self.draw_hints()
+
+    def choices(self) -> None:
+        if self.prompt.value != self.opts_for:
+            self.opts_for, self.at = self.prompt.value, 0
+        self.opts = commands.options(self.opts_for, self.seen)
+        self.at = min(self.at, max(0, len(self.opts) - 1))
+        self.query_one(Options).show(self.opts, self.at, self.size.width, self.size.height)
+
+    def fill_in(self, text: str) -> None:
+        self.prompt.value = text
+        self.prompt.cursor_position = len(text)
+
+    def choose(self, o: commands.Option) -> None:
+        if o.more:
+            self.fill_in(o.fill)
+        else:
+            self.run_typed(o.fill)
+
+    def key(self, key: str, char: str | None) -> bool:
+        """What a key does here, before the line has it. True when it was used."""
+        typed = self.prompt.value
+        if typed != self.opts_for:       # keys come faster than the word that the line changed
+            self.choices()
+        if self.asking and not typed and char and char.lower() in "yn":
+            self.answer(char.lower() == "y")
+        elif key == "escape":
+            if self.asking:
+                self.answer(False)
+            self.fill_in("")
+            self.picked = None
+        elif self.opts and key in ("up", "down"):
+            self.at = (self.at + (1 if key == "down" else -1)) % len(self.opts)
+            self.choices()
+        elif key == "tab":
+            if self.opts:
+                self.fill_in(self.opts[self.at].fill)
+        elif key == "enter":
+            if self.opts:
+                self.choose(self.opts[self.at])
+            elif typed.strip():
+                self.run_typed(typed)
+            elif self.picked is not None:
+                self.action_act("stop" if self.seen[SERVERS[self.picked].id].running else "start")
+        elif key in ("up", "down"):
+            self.back = max(0, min(len(self.past), self.back + (1 if key == "up" else -1)))
+            # Without its slash, so the list of commands does not open over it.
+            self.fill_in(self.past[-self.back].removeprefix("/") if self.back else "")
+        elif not typed and key in ("left", "right"):
+            n = len(SERVERS)
+            self.picked = (0 if key == "right" else n - 1) if self.picked is None else (self.picked + (1 if key == "right" else -1)) % n
+        elif not typed and self.picked is not None and char in [k for _, k, _ in self.actions()]:
+            self.action_act(next(verb for _, k, verb in self.actions() if k == char))
+        else:
+            return False
+        self.draw()
+        return True
+
+    # -------------------------------------------------------------- the mouse
+
+    def on_name_picked(self, event: Name.Picked) -> None:
+        if event.at == len(SERVERS):         # the U: the user
+            self.picked = None
+            self.fill_in("/")
+        else:
+            self.picked = None if self.picked == event.at else event.at
+            self.fill_in("")
+        self.prompt.focus()
+        self.draw()
+
+    def on_options_chosen(self, event: Options.Chosen) -> None:
+        if event.at < len(self.opts):
+            self.choose(self.opts[event.at])
+        self.prompt.focus()
+
+    def on_options_over(self, event: Options.Over) -> None:
+        if event.at < len(self.opts) and event.at != self.at:
+            self.at = event.at
+            self.choices()
+
+    def action_act(self, verb: str) -> None:
+        if self.picked is not None:
+            self.run_typed(f"/{verb} {SERVERS[self.picked].id}")
+        self.prompt.focus()
+
+    def action_answer(self, yes: bool) -> None:
+        self.answer(yes)
+        self.prompt.focus()
+
+    def action_leave(self) -> None:
+        """Ctrl+C copies what is marked with the mouse; with nothing marked it closes the terminal."""
+        if marked := self.screen.get_selected_text():
+            self.copy_to_clipboard(marked)
+            self.screen.clear_selection()
+        else:
+            self.exit()
+
+    # -------------------------------------------------------------- running
+
+    def run_typed(self, text: str) -> None:
+        name, words = commands.parse(text)
+        text = "/" + " ".join([name, *words])
+        self.fill_in("")
+        self.back = 0
+        if not self.past or self.past[-1] != text:
+            self.past.append(text)
+        if self.asking:
+            self.answer(False)
+        if name == "quit":
+            self.exit()
+            return
+        if name == "clear":
+            self.query_one("#said").remove_children()
+            return
+        self.write(Text("> " + text), "command")
+        said = Said(self)
+        if self.working and name in ("start", "stop", "restart"):
+            said._line("wait", "off", "", "Still working on the last one. Try again in a moment.")
+            return
+        changes = name in ("start", "stop", "restart")
+        self.working = self.working or changes
+
+        def work() -> None:
+            try:
+                commands.run(text, said)
+            finally:
+                if changes and self.is_running:
+                    self.call_from_thread(self.done)
+        threading.Thread(target=work, daemon=True, name=text).start()
+
+    def done(self) -> None:
+        self.working = False
+        self.busy.clear()
+        self.look_now()
+        self.draw()
+
+    def question(self, said: Said, question: str) -> None:
+        said._line("question", "busy", "", question)
+        self.asking = said
+        self.asked = self.write(Text(""), "ask")
+        self.asked.update(f"[@click=app.answer(True)] Yes [{ACCENT}]y[/] [/]  [@click=app.answer(False)] No [{ACCENT}]n[/] [/]")
+        self.draw()
+
+    def answer(self, yes: bool) -> None:
+        said, self.asking = self.asking, None
+        if self.asked:
+            self.asked.remove()
+            self.asked = None
+        if said:
+            said.yes = yes
+            said.answered.set()
+        self.draw()
+
+
+_ports: dict[str, int] = {}
+
+
+def servers_port(id: str) -> int:
+    """A port as the settings gave it when the terminal opened: asked for each
+    time the name is drawn, and read from a file."""
+    if id not in _ports:
+        _ports[id] = servers.port(id)
+    return _ports[id]

@@ -1,5 +1,12 @@
 """automatu - the command line.
 
+  automatu                        the terminal: the servers, started and stopped by /commands,
+                                  the keyboard or the mouse
+  automatu start|stop|restart [SERVER ...]
+                                  one server, or all of them; --yes answers its questions
+  automatu status                 every server and its port
+  automatu open SERVER            its page in the browser
+  automatu logs SERVER            what it last said
   automatu bind <repo> <canvas> [--totem NAME] [--plan NAME] [--replace]
                                   bind a repository to the canvas that plans it,
                                   naming the totem that is the plan, and the plan
@@ -47,6 +54,25 @@ try:
     from .store import DB_URL, close, migrate
 except settings.Unreadable as e:   # said in words, before anything is started on the defaults
     sys.exit(f"automatu: {e}")
+
+
+def _terminal(a) -> None:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise RuntimeError("the terminal needs a window to draw in; automatu -h lists what can be typed instead")
+    try:
+        from .terminal import Terminal
+    except ModuleNotFoundError as e:
+        raise RuntimeError(f"the terminal needs {e.name}: pip install \"automatu[terminal]\"") from None
+    Terminal().run()
+
+
+def _command(a) -> None:
+    """One of the terminal's own commands, typed without it."""
+    from . import commands
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")      # into a file or a pipe, Windows' own letters have no ■
+    if not commands.run(" ".join([a.cmd, *getattr(a, "servers", [])]), commands.Lines(yes=getattr(a, "yes", False))):
+        sys.exit(1)
 
 
 def _bind(a) -> None:
@@ -299,7 +325,18 @@ def _cards(a) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="automatu", description="Brings a project's sources together and aligns its code under its plan.")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.set_defaults(fn=_terminal)
+    sub = p.add_subparsers(dest="cmd")
+    for name, does in (("start", "start a server, or all of them"), ("stop", "stop a server, or all of them"),
+                       ("restart", "stop a server and start it again"), ("open", "open its page in your browser"),
+                       ("logs", "show what a server last said"), ("status", "list every server and its port")):
+        t = sub.add_parser(name, help=does)
+        if name != "status":
+            t.add_argument("servers", nargs="*", metavar="server",
+                           help="database, ollama, automatu, studio, notex, ragx or canvasx" + ("; all when none is named" if name[0] in "sr" else ""))
+        if name in ("stop", "restart"):
+            t.add_argument("--yes", action="store_true", help="answer its questions with yes")
+        t.set_defaults(fn=_command)
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")
     b.add_argument("--totem", help="the totem on the canvas that is the plan")
@@ -373,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     ih.set_defaults(fn=_install_hooks)
     a = p.parse_args(argv)
     try:
-        if a.fn not in (_mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
+        if a.fn not in (_terminal, _command, _mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
             migrate()
         a.fn(a)
         return 0

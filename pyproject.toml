@@ -18,17 +18,21 @@ dependencies = [
     "uvicorn>=0.30",
     "httpx>=0.27",
     "agent-client-protocol>=1.0,<2",
+    "psutil>=5.9",
     # AutomatU's own Postgres 18 with pgvector (localdb.py). Only its programs are
     # used, so the version is pinned (t-3609e85ad5). On Windows it comes with
     # AutomatU; elsewhere, the cloud image included, only with [local] (t-ca92f3357c).
     "pixeltable-pgserver==0.7.2; sys_platform == 'win32'",
+    # The terminal (terminal.py), on Windows too; elsewhere with [terminal].
+    "textual>=8.2,<9; sys_platform == 'win32'",
     # The agents at the desks (box 30) use Work Desks' occupant, guard and
     # policy: pip install -e "<Project WorkDesk folder>" (not on PyPI).
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27"]
+dev = ["pytest>=8", "httpx>=0.27", "textual>=8.2,<9"]
 local = ["pixeltable-pgserver==0.7.2"]
+terminal = ["textual>=8.2,<9"]
 gcp = [
     "google-genai>=1.0",
     "opentelemetry-sdk>=1.27",

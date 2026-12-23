@@ -58,6 +58,22 @@ py -3.12 -m venv .venv
 node --test "web/*.test.js"                map view tests
 ```
 
+`automatu` alone opens the terminal: the name drawn large, where each letter is
+one server, solid while it runs. Type `/` for the commands, move with the arrow
+keys, or click a letter. The same commands work without it:
+
+```
+automatu status                            every server and its port
+automatu start | stop | restart [server]   one, or all when none is named
+automatu open studio                       its page in the browser
+automatu logs automatu                     what it last said
+```
+
+The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and
+`canvasx`. They go on when the terminal closes. Stopping one that others need,
+or that something else started, asks first. On Linux and macOS the terminal is
+installed with `".[terminal]"`.
+
 Where things are on a PC is in one file, `.automatu\settings.json` in your own
 folder. Every line in it can be left out:
 
