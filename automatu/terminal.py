@@ -25,7 +25,7 @@ from .servers import SERVERS, Seen
 
 GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"
 MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": (" ", SOFT)}
-SHOWN = 7            # options shown at once, fewer in a low window
+SHOWN = 7            # options shown at once: more where a tall window has room, fewer in a low one
 KEPT = 400           # lines kept above the prompt
 BAR = 24             # characters of a bar
 
@@ -90,13 +90,14 @@ class Options(Static):
     class Over(Chosen):
         pass
 
-    first = 0
+    first = below = 0
 
     def show(self, options: list[commands.Option], at: int, width: int, height: int) -> None:
         self.display = bool(options)
-        rows = max(3, min(SHOWN, height - 9))
+        rows = max(3, min(max(SHOWN, height - 27), height - 9))     # 27: the largest name, the line, and a few of the last answers
         self.first = max(0, min(at - rows + 2, len(options) - rows))
         shown = options[self.first:self.first + rows]
+        self.below = len(options) - self.first - len(shown)
         t = Text(no_wrap=True)
         for n, o in enumerate(shown):
             here = self.first + n == at
@@ -380,7 +381,8 @@ class Terminal(App):
         if self.asking:
             keys = [("y", "yes"), ("n", "no")]
         elif self.opts:
-            keys = [("↑ ↓", "choose"), ("Tab", "fill in"), ("Enter", "run"), ("Esc", "close")]
+            below = self.query_one(Options).below
+            keys = [("↑ ↓", f"choose, {below} more below" if below else "choose"), ("Tab", "fill in"), ("Enter", "run"), ("Esc", "close")]
         elif self.picked is not None:
             keys = [("← →", "next letter"), ("Enter", "stop" if self.seen[SERVERS[self.picked].id].running else "start"), ("Esc", "back")]
         else:
@@ -411,7 +413,6 @@ class Terminal(App):
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self.choices()
-        self.draw_hints()
 
     def choices(self) -> None:
         if self.prompt.value != self.opts_for:
@@ -419,6 +420,7 @@ class Terminal(App):
         self.opts = commands.options(self.opts_for, self.seen)
         self.at = min(self.at, max(0, len(self.opts) - 1))
         self.query_one(Options).show(self.opts, self.at, self.size.width, self.size.height)
+        self.draw_hints()
 
     def fill_in(self, text: str) -> None:
         self.prompt.value = text

@@ -350,9 +350,21 @@ async def test_a_small_window_has_the_small_name_and_every_command_in_reach(app,
     await pilot.pause()
     options, line = app.query_one(Options).region, app.query_one(Prompt).region
     assert options.height == 7 and options.bottom <= line.y and line.bottom <= 24
+    assert f"{len(app.opts) - 7} more below" in str(app.query_one("#hints").render())
     for _ in range(len(app.opts) - 1):
         await pilot.press("down")
     assert app.opts[app.at].name == "/quit" and "/quit" in str(app.query_one(Options).render())
+    assert "more below" not in str(app.query_one("#hints").render())
+
+
+@shown((130, 44))
+async def test_a_tall_window_shows_every_command_at_once(app, pilot, w):
+    assert app.query_one(Name).spans == lettering.fitting(130, 44).spans()
+    await pilot.press("slash")
+    await pilot.pause()
+    options, said = app.query_one(Options).region, app.query_one("#said").region
+    assert options.height == len(app.opts) == len(commands.COMMANDS) and "/quit" in str(app.query_one(Options).render())
+    assert options.bottom <= app.query_one(Prompt).region.y and said.height >= 3, "and the last answers stay in sight"
 
 
 @shown((60, 14))
