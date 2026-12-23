@@ -51,7 +51,9 @@ py -3.12 -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 .venv\Scripts\automatu setup               once: what is missing, the database too
 
-.venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"
+.venv\Scripts\automatu init sample         a small finished project, to see a map in a minute
+.venv\Scripts\automatu init <folder>       the workflow in your own: rules for agents, a canvas with a plan
+.venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"      a canvas you have already
 .venv\Scripts\automatu align <repo>        make a map
 .venv\Scripts\automatu serve               map view on http://127.0.0.1:7790
 
@@ -70,6 +72,7 @@ automatu open studio                       its page in the browser
 automatu logs automatu                     what it last said
 automatu model [name]                      the search models, or choose RAGX's
 automatu connect claude | antigravity      give the agent AutomatU, GitX and NoteX
+automatu doctor                            check that every part works
 ```
 
 The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and

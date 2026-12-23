@@ -41,7 +41,7 @@ class Command:
     name: str
     does: str
     run: Callable[[list[str], Out], bool] | None = None    # None: the terminal's own
-    about: str = ""                                        # what it is told: server, model, agent or nothing
+    about: str = ""                                        # what it is told: server, model, agent, folder or nothing
     alone: bool = False                                    # it changes things, so never beside another such
     typed: str = ""                                        # its name without the terminal, where automatu has another by that name
 
@@ -70,6 +70,9 @@ def _under(id: str, seen: dict[str, Seen]) -> list[str]:
 
 
 # ------------------------------------------------------------------ start, stop, restart
+
+CHOOSE = "CanvasX Studio is new here: /open studio, and choose the folder your canvases are kept in."
+
 
 def _one(id: str, how: str, do: Callable[[str], None], done: Callable[[], str], out: Out) -> bool:
     """One server started or stopped, said as it goes."""
@@ -119,7 +122,11 @@ def start(words: list[str], out: Out) -> bool:
         everything = not words or "all" in words
         out.line("done", "on", text="Everything is already running." if everything else f"{names(words)} {'is' if len(words) == 1 else 'are'} already running.")
         return True
-    return _start_these(todo, out)
+    done = _start_these(todo, out)
+    if "studio" in todo and servers.canvases_have_no_folder():
+        out.line("first", "off", text=CHOOSE)
+        out.next("/open studio")
+    return done
 
 
 def _going(want: list[str], seen: dict[str, Seen]) -> list[str]:
@@ -353,6 +360,69 @@ def agents(words: list[str], out: Out) -> bool:
     return True
 
 
+# ------------------------------------------------------------------ a project, and whether all of it works
+
+def init(words: list[str], out: Out) -> bool:
+    """The workflow put into a project, or the sample project made."""
+    from . import project, sample
+    if servers.canvases_have_no_folder():
+        out.line("wrong", "off", text=CHOOSE)
+        out.next("/open studio")
+        return False
+    if not servers.look()["notex"].running:
+        out.line("wrong", "off", text="The project's canvas is made through notex, and it is stopped. /start notex first.")
+        return False
+    say = lambda key, mark, text: out.line(key, mark, key, text)
+    if words == ["sample"]:
+        if not servers.look()["ollama"].running:
+            out.line("wrong", "off", text="The sample's map needs ollama, and it is stopped. /start ollama first.")
+            return False
+        made = sample.make(say)
+        behind = " One box is behind its code, as it would be after a change nobody wrote down." if made["map"] and made["map"]["behind"] else ""
+        out.line("end", "on", text=f"{sample.NAME} is {'in' if made['map'] else 'there already, in'} {made['folder']}. /open automatu shows its map.{behind}")
+        out.next("/open automatu")
+        return True
+    folder = project.place(" ".join(words))
+    todo = project.lacking(folder)
+    if not todo:
+        out.line("end", "on", text=f"{folder} has it all already.")
+        return True
+    if not out.ask(f"Put the workflow into {folder}? It adds {names([s.said for s in todo])}. What is there already stays as it is."):
+        out.line("end", "off", text="Nothing was added.")
+        return False
+    for step in todo:
+        say(step.id, "busy", "adding")
+        try:
+            say(step.id, "on", step.do())
+        except FAILS as e:
+            say(step.id, "off", " ".join(str(e).split()))
+            out.line("end", "off", text="Not all of it was added. The same command again adds the rest.")
+            return False
+    out.line("end", "on", text="Ready. Tell your agent in that folder: read AGENTS.md, then plan the first part on the canvas.")
+    return True
+
+
+def doctor(words: list[str], out: Out) -> bool:
+    """Whether each part works, one line each as it is known."""
+    from . import doctor as doctors
+    if words:
+        out.line("wrong", "off", text="/doctor takes no words: it looks at every part.")
+        return False
+    bad, stopped = [], []
+    out.line("end", "busy", text="Looking at each part.")
+    for name, works, said in doctors.checks():
+        out.line(name, "on" if works else "off", name, said)
+        if works is False:
+            bad.append(name)
+        elif works is None:
+            stopped.append(name)
+    if bad:
+        out.line("sum", "off", text=f"{names(bad)} {'needs' if len(bad) == 1 else 'need'} a look: what to do is beside {'it' if len(bad) == 1 else 'each'}.")
+    else:
+        out.line("sum", "on", text="Everything that runs works." + (f" Not in use: {names(stopped)}." if stopped else ""))
+    return not bad
+
+
 COMMANDS = (
     Command("start", "start a server, or all of them", start, "server", True),
     Command("stop", "stop a server, or all of them", stop, "server", True),
@@ -363,6 +433,8 @@ COMMANDS = (
     Command("setup", "check and install what AutomatU needs", set_up, alone=True),
     Command("model", "choose the search model", model, "model", True),
     Command("agents", "connect Claude Code or Antigravity", agents, "agent", True, "connect"),
+    Command("init", "put the workflow into a project", init, "folder", True),
+    Command("doctor", "check that every part works", doctor),
     Command("clear", "empty this screen"),
     Command("quit", "close this window; the servers keep running"),
 )
@@ -370,8 +442,10 @@ BY_NAME = {c.name: c for c in COMMANDS}
 
 
 def parse(text: str) -> tuple[str, list[str]]:
-    words = text.strip().removeprefix("/").lower().split()
-    return (words[0], words[1:]) if words else ("", [])
+    words = text.strip().removeprefix("/").split()
+    name = words[0].lower() if words else ""
+    asked = BY_NAME.get(name)
+    return name, words[1:] if asked and asked.about == "folder" else [w.lower() for w in words[1:]]
 
 
 def run(text: str, out: Out) -> bool:
@@ -411,6 +485,8 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return []
     if c.about == "model":
         return [Option(name, f"{does}, {_size(mb)}", f"/model {name}") for name, does, mb in setup.MODELS if name.startswith(rest.strip().lower())]
+    if c.about == "folder":
+        return [Option("sample", "make a small finished project to look at", "/init sample")] if "sample".startswith(rest.strip().lower()) else []
     if c.about == "agent":
         return [Option(a.id, f"connect {a.name}", f"/agents {a.id}") for a in connect.AGENTS if a.id.startswith(rest.strip().lower())]
     fit = {"start": lambda s: not seen[s.id].running, "open": lambda s: s.page and seen[s.id].running, "logs": lambda s: s.id != "canvasx"}

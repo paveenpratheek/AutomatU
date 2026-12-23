@@ -137,8 +137,15 @@ def test_a_start_that_met_another_ones_waits_for_it(own, monkeypatch):
 def test_a_start_that_fails_gives_its_own_reason_not_an_old_line_of_the_log(own, monkeypatch):
     store.close()
     localdb.stop()
-    with localdb.log().open("a", encoding="utf-8") as f:
-        f.write('2026-12-22 13:45:03.211 IST [3640] FATAL:  database "long_gone" does not exist\n')
+    for tries in range(50):                 # Windows can hold the log a moment after the last program using it has ended
+        try:
+            with localdb.log().open("a", encoding="utf-8") as f:
+                f.write('2026-12-22 13:45:03.211 IST [3640] FATAL:  database "long_gone" does not exist\n')
+            break
+        except PermissionError:
+            if tries == 49:
+                raise
+            time.sleep(0.2)
     real = localdb._run
     monkeypatch.setattr(localdb, "START_TIMEOUT", 2)
     monkeypatch.setattr(localdb, "_run", lambda program, *args, **how:

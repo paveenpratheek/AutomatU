@@ -9,6 +9,8 @@
   automatu logs SERVER            what it last said
   automatu setup                  look for everything AutomatU needs, and install what is missing
   automatu model [NAME]           the search models, or choose one for RAGX
+  automatu init [FOLDER | sample]  put the workflow into a project, or make a small finished one to look at
+  automatu doctor                 check that every part works
   automatu connect [claude|antigravity]
                                   what each is connected to, or connect one to AutomatU, GitX and NoteX
   automatu bind <repo> <canvas> [--totem NAME] [--plan NAME] [--replace]
@@ -338,7 +340,8 @@ def main(argv: list[str] | None = None) -> int:
         t = sub.add_parser(c.typed or c.name, help=c.does)
         if c.about:
             t.add_argument("about", nargs="*", metavar=c.about,
-                           help=", ".join(commands.IDS) + ("; all when none is named" if c.alone else "") if c.about == "server" else "one of those it lists when none is named")
+                           help=", ".join(commands.IDS) + ("; all when none is named" if c.alone else "") if c.about == "server" else
+                           "the project's folder, this one when none is named, or sample for a small finished project" if c.about == "folder" else "one of those it lists when none is named")
         if c.alone:
             t.add_argument("--yes", action="store_true", help="answer its questions with yes")
         t.set_defaults(fn=_command, command=c.name)

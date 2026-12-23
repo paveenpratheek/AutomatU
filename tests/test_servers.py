@@ -34,7 +34,7 @@ def free_ports(n: int) -> list[int]:
 
 class Said:
     def __init__(self):
-        self.lines, self.asked = {}, []
+        self.lines, self.asked, self.typed = {}, [], ""
 
     def line(self, key, mark="", name="", text="", bar=None):
         self.lines[key] = (mark, text)
@@ -45,6 +45,9 @@ class Said:
 
     def moving(self, id, how):
         pass
+
+    def next(self, typed):
+        self.typed = typed
 
 
 @pytest.fixture
@@ -100,6 +103,7 @@ def test_on_canvasx_studios_first_run_its_engines_wait_and_are_not_waited_for(pc
     (pc.root / "studio folder" / "first-run").write_text("")
     out = Said()
     assert commands.run("/start studio", out) and running() == {"studio", "canvasx"} and "ragx" not in out.lines
+    assert out.lines["first"][-1] == commands.CHOOSE and out.typed == "/open studio"
     assert commands.run("/start ragx", out) and "ragx" in running()
 
 

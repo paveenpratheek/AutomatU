@@ -332,6 +332,19 @@ def comes_with_studio(id: str) -> bool:
     return id == "canvasx" or _engine(id).get("state") in ("starting", "running")
 
 
+def canvases_have_no_folder() -> bool:
+    """Whether CanvasX Studio still waits for the user to choose, on its own page, where canvases are kept."""
+    seen = look()
+    if not seen["studio"].running:
+        return False
+    if not seen["notex"].running:
+        return not comes_with_studio("notex")
+    try:
+        return not engine_api("notex", "GET", "/api/state").get("workspace", True)
+    except RuntimeError:
+        return False
+
+
 # ------------------------------------------------------------------ CanvasX Studio's own controls
 
 def _studio(method: str, route: str) -> dict:
@@ -374,6 +387,7 @@ def engine_api(id: str, method: str, route: str, body: dict | None = None) -> di
         try:
             why = json.loads(e.read().decode("utf-8"))
             why = why.get("message") or why.get("error") or e.reason
+            why = why.get("message") if isinstance(why, dict) else why       # NoteX puts it one deeper
         except (ValueError, AttributeError):
             why = e.reason
         raise RuntimeError(f"{id} said no: {why}") from None

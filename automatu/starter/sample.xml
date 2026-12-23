@@ -1,0 +1,28 @@
+<Canvas name="{canvas}">
+  <Totem name="{plan}">
+    <Text>A small finished project, to see how AutomatU works: a timer for tea. Made by automatu init sample. Look for it on AutomatU's map: the code lies under these boxes, and one box is behind its code.</Text>
+    <Row>
+      <Area name="1. The list of teas">
+        <Note name="What">- A table of teas: green, black, oolong, white and peppermint, each with how hot its water is and how long the leaves steep
+- Find a tea in the table by the first letters of its name, and suggest teas with a name like it when none fits</Note>
+        <Note name="Steps">- [ ] The table of teas, with the water's degrees and the steeping minutes of each
+- [ ] Find a tea by the first letters of its name, and suggest names like it</Note>
+        <Note name="Test by hand">- Look up "gre" in the table: green tea, water of 80 degrees, 3 minutes</Note>
+      </Area>
+      <Area name="2. The countdown and the bell">
+        <Note name="What">- A countdown shows the time left, second by second, and rings a bell when it reaches zero
+- The countdown sleeps one second at a time and takes one off the time left each time</Note>
+        <Note name="Steps">- [ ] The countdown, showing the time left every second
+- [ ] Ring the terminal's bell when the countdown reaches zero</Note>
+        <Note name="Test by hand">- Run a countdown of one minute beside a clock: the bell rings when the clock says so</Note>
+      </Area>
+      <Area name="3. The diary of cups">
+        <Note name="What">- A diary file keeps every cup that was poured, one line for each cup, with its tea and the date
+- Count how many cups the diary has for a day</Note>
+        <Note name="Steps">- [ ] Write each cup poured as a new line at the end of the diary file
+- [ ] Read the diary file and count the cups of a day</Note>
+        <Note name="Test by hand">- Pour two cups, close the program and open it again: the diary still has two cups</Note>
+      </Area>
+    </Row>
+  </Totem>
+</Canvas>

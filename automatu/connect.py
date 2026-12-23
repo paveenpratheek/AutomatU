@@ -122,6 +122,18 @@ def has(agent: Agent) -> list[str]:
     return [n for n in GIVEN if n in there]
 
 
+def gone(agent: Agent) -> str:
+    """A program or script an agent is told to run for one of the three that is no longer there, or nothing."""
+    there = _read(agent.file()).get("mcpServers") or {}
+    for name in GIVEN:
+        s = there.get(name)
+        if isinstance(s, dict) and isinstance(s.get("command"), str):
+            for part in (s["command"], *(s.get("args") or [])[:1]):
+                if isinstance(part, str) and Path(part).is_absolute() and not Path(part).exists():
+                    return part
+    return ""
+
+
 def connect(agent: Agent) -> list[str]:
     """Gives an agent those of the three it does not have, and says which."""
     todo = [(n, command(n)) for n in GIVEN if n not in has(agent)]      # all known before the first is written

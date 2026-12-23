@@ -109,3 +109,10 @@ def test_an_agent_that_is_not_here_is_said_with_where_to_get_it(pc):
     assert commands.run("/agents", out) and out.lines["claude"] == ("off", "not on this PC: claude.com/claude-code")
     assert not commands.run("/agents antigravity", out) and "antigravity.google and sign in there" in out.lines["antigravity"][1]
     assert not commands.run("/agents gpt", out) and out.lines["wrong"][1] == "There is no agent called gpt. They are claude and antigravity."
+
+
+def test_a_connection_to_something_that_was_moved_away_is_found(pc):
+    antigravity(json.dumps({"mcpServers": {"automatu": {"command": "node", "args": [str(Path(settings.get("gitx")) / "mcp" / "server.js")]}}}))
+    assert connect.gone(connect.BY_ID["antigravity"]) == ""
+    antigravity(json.dumps({"mcpServers": {"gitx": {"command": "node", "args": [str(settings.notex() / "gone.js")]}}}))
+    assert connect.gone(connect.BY_ID["antigravity"]).endswith("gone.js")

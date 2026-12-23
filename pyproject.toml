@@ -52,7 +52,7 @@ automatu = "automatu"
 "automatu.web" = "web"
 
 [tool.setuptools.package-data]
-automatu = ["calibration.json", "gitx_bridge.mjs", "migrations/*.sql"]
+automatu = ["calibration.json", "gitx_bridge.mjs", "migrations/*.sql", "starter/*"]
 "automatu.web" = ["*.html", "*.css", "*.js"]
 
 [tool.setuptools.exclude-package-data]
