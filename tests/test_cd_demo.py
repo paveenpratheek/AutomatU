@@ -15,6 +15,10 @@ def test_demo_cd_workflow_uses_keyless_oidc_branch_lock_rollback_and_ci_range_sc
     txt = cd_demo.read_text(encoding="utf-8")
     assert "environment: demo" in txt
     assert "github.ref == 'refs/heads/main'" in txt, "must block feature-branch manual deploys (t-50716ff6ff)"
+    begun_by = txt.split("\non:\n", 1)[1].split("\npermissions:", 1)[0].split()
+    assert begun_by == ["workflow_dispatch:"], "a push to main must leave the demo as it is"
+    assert "workflow_run" not in txt
+    assert txt.index("--workflow ci.yml") < txt.index("google-github-actions/auth@v2"), "untested code must stop before Google Cloud"
     assert "id-token: write" in txt
     assert "google-github-actions/auth@v2" in txt
     assert "workload_identity_provider:" in txt
