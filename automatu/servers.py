@@ -215,26 +215,55 @@ def _note(id: str, pid: int) -> None:
     (d / f"{id}.json").write_text(json.dumps({"pid": pid, "made": made}), encoding="utf-8")
 
 
-def _launch(id: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[subprocess.Popen, int]:
-    """A server with no window, outside this program's job and console on
-    Windows, so closing the terminal does not close it; what it says goes to its
-    log. Gives back where its first new line in the log is."""
+class _Started:
+    """A server that was started: its number, and whether it still runs."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        try:
+            self._is = psutil.Process(pid)
+        except psutil.Error:
+            self._is = None
+
+    def ended(self) -> bool:
+        return self._is is None or not self._is.is_running()
+
+
+# Run between this program and a server on Windows, and over once it has started
+# it: some programs that show terminals, when a tab is closed, end all that was
+# started from it, child by child, and there the server must not be found.
+_BETWEEN = """import json, subprocess, sys
+cmd, log = json.load(sys.stdin)
+quiet = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+with open(log, "ab") as out:
+    how = {"stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT}
+    try:
+        p = subprocess.Popen(cmd, creationflags=quiet | subprocess.CREATE_BREAKAWAY_FROM_JOB, **how)
+    except PermissionError:                  # a job that lets nothing out: started inside it
+        p = subprocess.Popen(cmd, creationflags=quiet, **how)
+print(p.pid)
+"""
+
+
+def _launch(id: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[_Started, int]:
+    """A server with no window that nothing ties to this program, so closing the
+    terminal does not close it; what it says goes to its log. Gives back where
+    its first new line in the log is."""
     f = settings.home() / "logs" / f"{id}.log"
     f.parent.mkdir(parents=True, exist_ok=True)
     if f.exists() and f.stat().st_size > 2_000_000:       # an old log makes room for a new one
         os.replace(f, f.with_suffix(".old.log"))
-    with f.open("ab") as out:
-        start = f.stat().st_size
-        how: dict = {"cwd": str(cwd), "stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
-                     "env": with_programs(env)}
-        if sys.platform == "win32":
-            quiet = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-            try:
-                p = subprocess.Popen(cmd, creationflags=quiet | subprocess.CREATE_BREAKAWAY_FROM_JOB, **how)
-            except PermissionError:          # a job that lets nothing out: started inside it
-                p = subprocess.Popen(cmd, creationflags=quiet, **how)
-        else:
-            p = subprocess.Popen(cmd, start_new_session=True, **how)
+    f.touch()
+    start, how = f.stat().st_size, {"cwd": str(cwd), "env": with_programs(env)}
+    if sys.platform == "win32":
+        r = subprocess.run([sys.executable, "-I", "-c", _BETWEEN], input=json.dumps([cmd, str(f)]), capture_output=True, text=True, timeout=60,
+                           creationflags=subprocess.CREATE_NO_WINDOW, **how)
+        if r.returncode:
+            raise RuntimeError(f"{id} could not be started: {(r.stderr.strip().splitlines() or ['no reason was given'])[-1]}")
+        p = _Started(int(r.stdout))
+    else:
+        with f.open("ab") as out:
+            p = _Started(subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **how).pid)
     _note(id, p.pid)
     return p, start
 
@@ -250,10 +279,10 @@ def _said_since(id: str, start: int) -> str:
     return " ".join(lines[-2:])[-400:]
 
 
-def _wait_up(id: str, p: subprocess.Popen | None = None, start: int = 0, longest: float = LONGEST) -> None:
+def _wait_up(id: str, p: _Started | None = None, start: int = 0, longest: float = LONGEST) -> None:
     until = time.monotonic() + longest
     while port(id) not in _listening():
-        if p is not None and p.poll() is not None:
+        if p is not None and p.ended():
             raise RuntimeError(f"{id} ended as it started: {_said_since(id, start) or 'it said nothing'}")
         if time.monotonic() > until:
             raise RuntimeError(f"{id} did not answer on port {port(id)} in {longest:.0f} seconds; /logs {id} shows what it said")

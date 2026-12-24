@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import psutil
 import pytest
 
 from automatu import commands, localdb, servers, store
@@ -96,6 +97,24 @@ def test_canvasx_studio_and_its_engines_started_from_the_command_line_go_on_afte
     assert commands.run("/restart notex", out) and "ragx" in running() and "notex" in running()
     assert commands.run("/stop studio", out) and out.asked == ["notex, ragx and canvasx need studio. Stop all 4?"]
     assert running() == set() and not list((pc.root / "home" / "run").glob("*.json"))
+
+
+@needs_node
+@pytest.mark.skipif(sys.platform != "win32", reason="how a closed tab ends what it held on Windows")
+def test_servers_go_on_when_a_closed_tab_ends_all_that_was_started_from_it(pc):
+    tab = subprocess.Popen([sys.executable, "-c", "import time; from automatu import servers; servers.start('studio'); print('up', flush=True); time.sleep(60)"],
+                           stdout=subprocess.PIPE, text=True)
+    assert tab.stdout.readline().strip() == "up"
+    for p in [*psutil.Process(tab.pid).children(recursive=True), psutil.Process(tab.pid)]:
+        p.kill()
+    tab.communicate(timeout=10)
+    servers._wait_up("ragx", longest=20)
+    assert running() == {"studio", "notex", "ragx", "canvasx"} and servers.look()["studio"].ours
+
+
+def test_a_program_that_cannot_be_started_says_so(pc):
+    with pytest.raises((RuntimeError, OSError), match="(?i)cannot find|no such file"):
+        servers._launch("studio", [str(pc.root / "nothing.exe")], pc.root)
 
 
 @needs_node
