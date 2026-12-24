@@ -217,3 +217,12 @@ def test_reviewed_history_exempts_only_the_named_commit_rule_and_file(tmp_path: 
     (repo / ".security-wall-reviewed").write_text(f"{leaked[:8]} real-pass-code page.js\n", encoding="utf-8")
     with pytest.raises(RuntimeError):
         scan_repo(repo, mode="range", rev_range="HEAD")
+
+
+def test_antigravitys_signature_passes_and_every_other_google_address_is_refused():
+    at = "@" + "google.com"           # put together here, so the wall does not find them in this file
+    assert not scan_text(f"Co-Authored-By: Gemini (Antigravity) <noreply{at}>", "message")
+    for who in ("a.person", "not-noreply", "noreply.person", "noreply+1"):
+        assert [f.rule for f in scan_text(f"Co-Authored-By: Someone <{who}{at}>", "message")] == ["personal-email"], who
+    assert [f.rule for f in scan_text(f"<noreply{at}> and <a.person{at}>", "message")] == ["personal-email"], "one that passes hides no other"
+    assert scan_text(f"<noreply{at}.example.co>", "message")

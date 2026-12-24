@@ -60,6 +60,8 @@ _SAFE_EMAIL_DOMAINS = frozenset({
     "anthropic.com",
     "users.noreply.github.com",
 })
+# Antigravity signs its commits with it. Only this one: anybody may have an address at google.com.
+_SAFE_EMAILS = frozenset({"noreply@google.com"})
 _SAFE_PHONES = frozenset({"9876543210", "0000000000"})
 _SAFE_OS_USERS = frozenset({"me", "someone", "user", "example", "public", "default", "runner"})
 _SAFE_DB_PASSWORDS = frozenset({"automatu", "postgres", "test", "password", "pass"})
@@ -127,6 +129,8 @@ def scan_text(text: str, where: str) -> list[Finding]:
             domain = m.group(2).lower()
             # Exempt SSH git clone URLs like git@github.com:owner/repo.git (t-50716ff6ff).
             if user == "git" and m.end() < len(line) and line[m.end()] == ":":
+                continue
+            if f"{user}@{domain}" in _SAFE_EMAILS:
                 continue
             if domain not in _SAFE_EMAIL_DOMAINS and not domain.endswith(".gserviceaccount.com"):
                 out.append(Finding(where, idx, "personal-email", f"non-fixture email address (*@{domain})"))
