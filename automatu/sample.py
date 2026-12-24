@@ -211,9 +211,10 @@ def make(say: Callable[[str, str, str], None]) -> dict:
     say("commits", "on", "four, with the reasons behind them")
     say("map", "busy", "placing the code under the plan")
     from .maps import make_map
-    from .notices import refresh
+    from .notices import notices, refresh
     m = make_map(str(folder))
-    m["behind"] = refresh(m["repo"])["added"]
+    refresh(m["repo"])
+    m["behind"] = notices(m["repo"])["count"]            # not what this added: an AutomatU that is running may have found it first
     say("map", "on", f"{m['placed']} of {m['regions']} pieces of code are placed under the plan")
     return {"folder": folder, "map": m}
 

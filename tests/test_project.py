@@ -153,6 +153,19 @@ def test_the_samples_code_does_what_its_boxes_say(tmp_path):
         assert run.stdout.split()[0] == "0:01", run.stderr
 
 
+def test_the_box_left_behind_is_told_also_when_a_running_automatu_found_it_first(pc, tmp_path):
+    folder = tmp_path / "home" / "sample" / sample.NAME
+    pc.patch.setattr(project, "lacking", lambda folder, texts: [])
+    pc.patch.setattr(project, "bound", lambda folder: {"canvas": sample.NAME})
+    pc.patch.setattr(project, "git", lambda *a: "")
+    pc.patch.setattr(sample, "_commit", lambda *a: "aaaaaaa")
+    pc.patch.setattr(sample, "_tick", lambda *a: None)
+    pc.patch.setattr("automatu.maps.make_map", lambda f: {"repo": f, "placed": 12, "regions": 12})
+    pc.patch.setattr("automatu.notices.refresh", lambda repo: {"added": 0, "closed": 0})
+    pc.patch.setattr("automatu.notices.notices", lambda repo: {"count": 1})
+    assert sample.make(lambda *a: None) == {"folder": folder, "map": {"repo": str(folder), "placed": 12, "regions": 12, "behind": 1}}
+
+
 def test_the_samples_steps_are_ticked_with_the_commit_of_each_box(monkeypatch, tmp_path):
     names, wrote = project.names_for(tmp_path / sample.NAME), []
     whole = project.filled("sample.xml", names).replace("</Canvas>", "") + project.filled("works.xml", names).split("\n", 1)[1]
