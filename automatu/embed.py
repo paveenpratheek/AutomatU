@@ -13,15 +13,13 @@ import urllib.request
 
 import numpy as np
 
+from . import settings
 from .store import db
 
-MODEL = os.environ.get("AUTOMATU_EMBED_MODEL", "bge-m3")
 # EmbeddingGemma reads a text differently by what it is for, and is told so, as
 # its makers ask: here every text - a box's words, a commit, a decision - is
 # compared with others for likeness (t-ca3943cad2). bge-m3 takes plain text.
 PROMPTS = {"embeddinggemma": "task: sentence similarity | query: "}
-PROMPT = next((p for k, p in PROMPTS.items() if MODEL.startswith(k)), "")
-OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 BATCH = 16
 
 
@@ -42,7 +40,7 @@ def embed_model() -> str:
     override = (os.environ.get("AUTOMATU_EMBED_MODEL") or "").strip()
     if override:
         return override
-    return "text-embedding-005" if embed_backend() == "vertex" else MODEL
+    return "text-embedding-005" if embed_backend() == "vertex" else settings.get("model")
 
 
 def model_key() -> str:
@@ -75,17 +73,17 @@ def embed_texts(texts: list[str], *, vertex_client=None) -> list[np.ndarray]:
     """Texts to vectors, in order, through Ollama (default) or Vertex AI."""
     if embed_backend() == "vertex":
         return vertex_embed_texts(texts, client=vertex_client)
-    model = embed_model()
+    model, at = embed_model(), settings.ollama()
     prompt = next((p for k, p in PROMPTS.items() if model.startswith(k)), "")
     out: list[np.ndarray] = []
     for i in range(0, len(texts), BATCH):
         body = json.dumps({"model": model, "input": [prompt + t for t in texts[i:i + BATCH]], "truncate": True}).encode("utf-8")
-        req = urllib.request.Request(OLLAMA + "/api/embed", data=body, headers={"content-type": "application/json"})
+        req = urllib.request.Request(at + "/api/embed", data=body, headers={"content-type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=300) as res:
                 j = json.loads(res.read().decode("utf-8"))
         except urllib.error.URLError as e:
-            raise RuntimeError("Ollama is not answering at " + OLLAMA + ": start it, with " + model + " pulled") from e
+            raise RuntimeError("Ollama is not answering at " + at + ": start it, with " + model + " pulled") from e
         if not isinstance(j.get("embeddings"), list):
             raise RuntimeError("Ollama could not embed: " + str(j.get("error")))
         out += [np.asarray(v, dtype=np.float32) for v in j["embeddings"]]

@@ -1,5 +1,18 @@
 """automatu - the command line.
 
+  automatu                        the terminal: the servers, started and stopped by /commands,
+                                  the keyboard or the mouse
+  automatu start|stop|restart [SERVER ...]
+                                  one server, or all of them; --yes answers its questions
+  automatu status                 every server and its port
+  automatu open SERVER            its page in the browser
+  automatu logs SERVER            what it last said
+  automatu setup                  look for everything AutomatU needs, and install what is missing
+  automatu model [NAME]           the search models, or choose one for RAGX
+  automatu init [FOLDER | sample]  put the workflow into a project, or make a small finished one to look at
+  automatu doctor                 check that every part works
+  automatu connect [claude|antigravity]
+                                  what each is connected to, or connect one to AutomatU, GitX and NoteX
   automatu bind <repo> <canvas> [--totem NAME] [--plan NAME] [--replace]
                                   bind a repository to the canvas that plans it,
                                   naming the totem that is the plan, and the plan
@@ -41,7 +54,32 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .store import DB_URL, close, migrate
+from . import servers, settings
+from .store import close, migrate
+
+try:
+    settings.read()
+except settings.Unreadable as e:   # said in words, before anything is started on the defaults
+    sys.exit(f"automatu: {e}")
+
+
+def _terminal(a) -> None:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise RuntimeError("the terminal needs a window to draw in; automatu -h lists what can be typed instead")
+    try:
+        from .terminal import Terminal
+    except ModuleNotFoundError as e:
+        raise RuntimeError(f"the terminal needs {e.name}: pip install \"automatu[terminal]\"") from None
+    Terminal().run()
+
+
+def _command(a) -> None:
+    """One of the terminal's own commands, typed without it."""
+    from . import commands
+    if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")      # into a file or a pipe, Windows' own letters have no ■
+    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(yes=getattr(a, "yes", False))):
+        sys.exit(1)
 
 
 def _bind(a) -> None:
@@ -251,10 +289,8 @@ def _mcp(a) -> None:
 
 
 def _db(a) -> None:
-    import os
-
     from . import localdb
-    url = os.environ.get("AUTOMATU_DB_URL", DB_URL)
+    url = settings.get("database")
     if a.action == "create":
         print(f"made AutomatU's own database in {localdb.create(url)}, running on 127.0.0.1:{localdb.port()}")
     elif not localdb.made():
@@ -294,7 +330,20 @@ def _cards(a) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="automatu", description="Brings a project's sources together and aligns its code under its plan.")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p.set_defaults(fn=_terminal)
+    sub = p.add_subparsers(dest="cmd")
+    from . import commands
+    for c in commands.COMMANDS:
+        if c.run is None:
+            continue
+        t = sub.add_parser(c.typed or c.name, help=c.does)
+        if c.about:
+            t.add_argument("about", nargs="*", metavar=c.about,
+                           help=", ".join(commands.IDS) + ("; all when none is named" if c.alone else "") if c.about == "server" else
+                           "the project's folder, this one when none is named, or sample for a small finished project" if c.about == "folder" else "one of those it lists when none is named")
+        if c.alone:
+            t.add_argument("--yes", action="store_true", help="answer its questions with yes")
+        t.set_defaults(fn=_command, command=c.name)
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")
     b.add_argument("--totem", help="the totem on the canvas that is the plan")
@@ -367,8 +416,9 @@ def main(argv: list[str] | None = None) -> int:
     ih.add_argument("--repo", default=".", help="repository folder (default: current directory)")
     ih.set_defaults(fn=_install_hooks)
     a = p.parse_args(argv)
+    servers.programs_in_path()
     try:
-        if a.fn not in (_mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
+        if a.fn not in (_terminal, _command, _mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
             migrate()
         a.fn(a)
         return 0

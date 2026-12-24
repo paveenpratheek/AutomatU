@@ -1,0 +1,424 @@
+"""AutomatU's terminal and its commands, against made-up servers: none of this
+PC's own is looked at, started or stopped."""
+from __future__ import annotations
+
+import asyncio
+import threading
+
+import pytest
+
+pytest.importorskip("textual")
+
+from textual import events       # noqa: E402
+
+from automatu import setup       # noqa: E402
+from automatu import commands, lettering, servers       # noqa: E402
+from automatu.servers import BY_ID, SERVERS, Seen       # noqa: E402
+from automatu.terminal import Name, Options, Prompt, Terminal       # noqa: E402
+
+PORTS = {"database": 5433, "ollama": 11434, "automatu": 7790, "studio": 7075, "notex": 7781, "ragx": 7780, "canvasx": 9075}
+
+
+class World:
+    """The servers as a test has them: which run, which were started elsewhere."""
+
+    def __init__(self, *up: str):
+        self.up, self.foreign, self.fails, self.others, self.did = set(up), set(), {}, 0, []
+
+    def look(self) -> dict[str, Seen]:
+        by_studio = {"notex", "ragx", "canvasx"} if "studio" in self.up else set()
+        return {s.id: Seen(s.id in self.up, 1000, s.id not in self.foreign, s.id in by_studio and s.id not in self.foreign) if s.id in self.up else Seen()
+                for s in SERVERS}
+
+    def start(self, id: str) -> None:
+        if id in self.fails:
+            raise self.fails[id]
+        need = BY_ID[id].needs
+        assert not need or need in self.up, f"{id} started before {need}"
+        self.did.append("+" + id)
+        self.up.add(id)
+        if id == "studio":
+            self.up |= {"canvasx", "notex", "ragx"}
+
+    def stop(self, id: str) -> None:
+        self.did.append("-" + id)
+        self.up.discard(id)
+        if id == "studio":
+            self.up.discard("canvasx")
+
+
+@pytest.fixture
+def world(monkeypatch):
+    def make(*up: str) -> World:
+        w = World(*up)
+        for name in ("look", "start", "stop"):
+            monkeypatch.setattr(servers, name, getattr(w, name))
+        monkeypatch.setattr(servers, "port", PORTS.__getitem__)
+        monkeypatch.setattr(servers, "comes_with_studio", lambda id: True)
+        monkeypatch.setattr(servers, "others_at_the_database", lambda: w.others)
+        monkeypatch.setattr(setup, "missing", lambda: [])
+        return w
+    return make
+
+
+class Told:
+    """An Out that keeps what it was told, and answers as the test says."""
+
+    def __init__(self, yes: bool = True):
+        self.yes, self.lines, self.asked = yes, {}, []
+
+    def line(self, key, mark="", name="", text="", bar=None):
+        self.lines[key] = (mark, name, text)
+
+    def ask(self, question):
+        self.asked.append(question)
+        return self.yes
+
+    def moving(self, id, how):
+        pass
+
+    def next(self, typed):
+        self.typed = typed
+
+
+ALL = tuple(PORTS)
+
+
+# ------------------------------------------------------------------ the commands
+
+def test_starting_one_starts_what_it_needs_first(world):
+    w, out = world(), Told()
+    assert commands.run("/start automatu", out)
+    assert w.did == ["+database", "+automatu"] and not out.asked
+    assert out.lines["automatu"] == ("on", "automatu", "running on port 7790")
+    assert commands.run("start automatu", out) and out.lines["done"][2] == "automatu is already running."
+
+
+def test_starting_canvasx_studio_says_what_it_brings_along(world):
+    w, out = world(), Told()
+    assert commands.run("/start ragx", out)
+    assert w.did[0] == "+studio" and {"studio", "notex", "ragx", "canvasx"} <= set(out.lines)
+    assert all(mark == "on" for mark, _, _ in out.lines.values())
+
+
+def test_one_that_fails_says_why_and_the_others_go_on(world):
+    w, out = world(), Told()
+    w.fails = {"database": servers.NotHere("the database has not been made yet"), "ollama": RuntimeError("ollama ended as it started: no memory")}
+    assert not commands.run("/start all", out)
+    assert out.lines["database"][2] == "cannot start: the database has not been made yet"
+    assert out.lines["automatu"] == ("off", "automatu", "waits for database")
+    assert out.lines["ollama"][2] == "ollama ended as it started: no memory"
+    assert out.lines["studio"][0] == "on", "what does not need them starts all the same"
+
+
+def test_stopping_one_that_nobody_needs_asks_nothing(world):
+    w, out = world(*ALL), Told()
+    assert commands.run("/stop ragx", out) and w.did == ["-ragx"] and not out.asked
+
+
+def test_stopping_one_that_others_need_asks_and_stops_them_first(world):
+    w, out = world(*ALL), Told(yes=False)
+    assert not commands.run("/stop studio", out)
+    assert out.asked == ["notex, ragx and canvasx need studio. Stop all 4?"]
+    assert not w.did and out.lines["left"][2] == "Left running."
+    out.yes = True
+    assert commands.run("/stop studio", out) and w.did == ["-ragx", "-notex", "-studio", "-canvasx"]
+    out.asked.clear()
+    assert commands.run("/stop database", out) and out.asked == ["automatu needs database. Stop both?"]
+
+
+def test_canvasx_and_the_studio_that_serves_it_stop_together(world):
+    w, out = world(*ALL), Told()
+    commands.run("/stop canvasx", out)
+    assert out.asked == ["CanvasX is served by studio, so they stop together. notex and ragx need studio. Stop all 4?"]
+    assert w.up == {"database", "ollama", "automatu"}
+
+
+def test_one_that_something_else_started_is_asked_about(world):
+    w, out = world("ollama", "studio", "notex"), Told(yes=False)
+    w.foreign = {"ollama", "notex"}
+    commands.run("/stop ollama", out)
+    assert out.asked == ["ollama was started by something else, not from here. Stop ollama?"] and not w.did
+    commands.run("/stop studio", out)
+    assert w.did == ["-studio"], "NoteX started elsewhere goes on without the studio, so nothing is asked"
+    commands.run("/restart notex", out)
+    assert "Restart anyway?" in out.asked[-1] and w.did == ["-studio"]
+
+
+def test_the_database_says_who_else_is_using_it(world):
+    w, out = world("database"), Told(yes=False)
+    w.others = 2
+    commands.run("/stop database", out)
+    assert out.asked == ["2 other programs are using the database. Stop database?"]
+
+
+def test_stopping_all_asks_once_and_goes_in_order(world):
+    w, out = world(*ALL), Told()
+    assert commands.run("/stop all", out) and out.asked == ["Stop all 7?"]
+    assert w.did == ["-ragx", "-notex", "-studio", "-canvasx", "-automatu", "-ollama", "-database"]
+    assert commands.run("/stop", out) and out.lines["done"][2] == "Nothing is running."
+
+
+def test_restarting_brings_back_what_went_with_it(world):
+    w, out = world(*ALL), Told()
+    assert commands.run("/restart database", out) and not out.asked
+    assert w.did == ["-automatu", "-database", "+database", "+automatu"]
+
+
+def test_words_that_mean_nothing_are_said_to(world):
+    world()
+    out = Told()
+    assert not commands.run("/stat", out) and out.lines["wrong"][2] == "/stat is not a command. Type / to see them all."
+    assert not commands.run("/start rag", out) and out.lines["wrong"][2].startswith("There is no server called rag. They are database,")
+    assert not commands.run("/open", out) and out.lines["which"][2] == "Say which one: automatu, studio or canvasx."
+    assert not commands.run("/open ragx", out) and out.lines["which"][2] == "ragx has no page of its own."
+    assert not commands.run("/open studio", out) and "/start studio first" in out.lines["which"][2]
+
+
+def test_what_can_be_typed_next_follows_what_runs(world):
+    w = world("database", "studio", "canvasx")
+    names = lambda typed: [o.name for o in commands.options(typed, w.look())]
+    assert names("/")[:3] == ["/start", "/stop", "/restart"] and names("/st") == ["/start", "/stop", "/status"]
+    assert names("/start ") == ["all", "ollama", "automatu", "notex", "ragx"] and names("/stop ") == ["database", "studio", "canvasx", "all"]
+    assert names("/open ") == ["studio", "canvasx"] and names("/start r") == ["ragx"] and names("start") == [] and names("/status ") == []
+    assert {c.name for c in commands.COMMANDS if c.run is None} == {"clear", "quit"}
+
+
+# ------------------------------------------------------------------ the lettering
+
+def test_the_name_is_solid_where_a_server_runs_and_dotted_where_not():
+    for size in (lettering.BIG, lettering.SMALL):
+        lit = lettering.draw(size, [1] * 7)
+        dark = lettering.draw(size, [0] * 7)
+        assert len(lit) == size.rows and all(len(r.plain) == size.width for r in lit + dark)
+        a, b = size.spans()[-1]
+        assert [r.plain[a:b] for r in lit] == [r.plain[a:b] for r in dark], "the U is the user, always lit"
+        assert sum(r.plain[:a].count("█") for r in dark) == 0 < sum(r.plain[:a].count("█") for r in lit)
+        half = lettering.draw(size, [0.5] * 7)
+        assert "█" not in half[1].plain[:a] and "█" in half[-2].plain[:a], "it fills from the bottom"
+
+
+def test_every_name_fits_under_its_letter():
+    for size in (lettering.BIG, lettering.SMALL):
+        starts = [a for a, _ in size.spans()]
+        for s, a, b in zip(SERVERS, starts, starts[1:]):
+            assert len(s.id) < b - a and len("starting") < b - a, s.id
+
+
+def test_the_size_follows_the_window():
+    assert lettering.fitting(130, 40) is lettering.BIG and lettering.fitting(80, 24) is lettering.SMALL
+    assert lettering.fitting(130, 24) is lettering.SMALL and lettering.fitting(60, 40) is None and lettering.fitting(130, 12) is None
+
+
+# ------------------------------------------------------------------ the terminal
+
+def text(app) -> str:
+    return "\n".join(str(s.render()) for s in app.query("#said Static"))
+
+
+async def until(pilot, true, what=""):
+    for _ in range(100):
+        await pilot.pause(0.03)
+        if true():
+            return
+    raise AssertionError(f"never: {what}\n{text(pilot.app)}")
+
+
+def shown(size=(130, 40)):
+    """Runs a test's own steps in a terminal of this size."""
+    def wrap(steps):
+        def test(world):
+            async def go():
+                w = world("database", "ollama", "automatu")
+                app = Terminal()
+                async with app.run_test(size=size) as pilot:
+                    await until(pilot, lambda: app.welcomed, "the servers were never looked at")
+                    await steps(app, pilot, w)
+            asyncio.run(go())
+        test.__name__, test.__doc__ = steps.__name__, steps.__doc__
+        return test
+    return wrap
+
+
+@shown()
+async def test_it_opens_saying_what_runs(app, pilot, w):
+    assert "3 servers are running." in text(app) and "studio, notex, ragx and canvasx are stopped" in text(app)
+    assert "3 of 7 running" in str(app.query_one("#lead").render())
+
+
+def test_on_a_pc_where_something_is_missing_it_says_what_and_setup_is_on_the_line(world, monkeypatch):
+    done = []
+    git = setup.Part("git", 75, lambda: (True, "2.56.1"), None)
+    gitx = setup.Part("gitx", 5, lambda: (bool(done), ""), lambda say: (say("fetching", 0.5), done.append(1)))
+
+    async def go():
+        world()
+        monkeypatch.setattr(setup, "missing", lambda: [(git, True, "2.56.1"), (gitx, False, "")])
+        monkeypatch.setattr(setup, "parts", lambda: (git, gitx))
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: app.query_one(Prompt).value == "/setup", "setup is offered")
+            said = " ".join(text(app).split())
+            assert "■ git 2.56.1 □ gitx not on this PC" in said and "/start all" not in said, "nothing can start yet"
+            await pilot.press("enter")
+            await until(pilot, lambda: app.asking is not None, "it asked")
+            assert "Install gitx? That downloads about 5 MB." in text(app)
+            await pilot.press("y")
+            await until(pilot, lambda: app.query_one(Prompt).value == "/start all", "and then the servers")
+            assert done and "Everything is here." in text(app)
+    asyncio.run(go())
+
+
+def test_what_is_missing_is_not_said_into_the_middle_of_a_command(world, monkeypatch):
+    git = setup.Part("git", 75, lambda: (False, ""), None)
+
+    async def go():
+        world()
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: app.welcomed)
+            app.run_typed("status")
+            app.first_time([(git, False, "")])
+            await pilot.pause()
+            assert "not on this PC" not in text(app)
+    asyncio.run(go())
+
+
+@shown()
+async def test_a_command_that_breaks_in_an_unknown_way_says_so_and_the_next_one_runs(app, pilot, w):
+    w.fails["studio"] = KeyError("surprise")
+    app.run_typed("start studio")
+    await until(pilot, lambda: "/start studio stopped at something unexpected: KeyError" in " ".join(text(app).split()), "it said what broke")
+    await until(pilot, lambda: not app.working, "it is free again")
+
+
+def test_closing_while_a_command_works_is_asked_for_twice(world, monkeypatch):
+    for closing in ("ctrl+c", "ctrl+q", "/quit"):
+        asyncio.run(_closed_twice(world, monkeypatch, closing))
+
+
+async def _closed_twice(world, monkeypatch, closing):
+    world("database")
+    go_on, begun = threading.Event(), threading.Event()
+    monkeypatch.setattr(servers, "start", lambda id: (begun.set(), go_on.wait(20)))
+
+    async def close(app, pilot):
+        app.run_typed(closing) if closing == "/quit" else await pilot.press(closing)
+        await pilot.pause()
+    app = Terminal()
+    async with app.run_test(size=(130, 40)) as pilot:
+        await until(pilot, lambda: app.welcomed)
+        app.run_typed("start ollama")
+        await until(pilot, begun.is_set, "it is under way")
+        await close(app, pilot)
+        assert app.is_running and "/start ollama is still working" in text(app)
+        await close(app, pilot)
+        assert not app.is_running
+        go_on.set()
+
+
+@shown()
+async def test_a_slash_opens_the_commands_and_keys_choose_and_run_one(app, pilot, w):
+    await pilot.press("slash")
+    assert app.query_one(Options).display and app.opts[0].name == "/start"
+    await pilot.press("s", "t", "a", "r", "t", "tab")
+    assert app.query_one(Prompt).value == "/start " and app.opts[0].name == "all"
+    await pilot.press("down", "enter")
+    await until(pilot, lambda: "studio" in w.up and not app.working, "studio started")
+    assert w.did == ["+studio", "+notex", "+ragx", "+canvasx"] and "> /start studio" in text(app)
+    assert not app.query_one(Options).display and app.query_one(Prompt).value == ""
+    await until(pilot, lambda: "7 of 7 running" in str(app.query_one("#lead").render()), "the count followed")
+    await pilot.press("up")
+    assert app.query_one(Prompt).value == "start studio", "the last command, and no list over it"
+
+
+@shown()
+async def test_a_command_typed_faster_than_the_list_follows_is_the_one_that_runs(app, pilot, w):
+    for ch in "/start studio":
+        app.post_message(events.Key({"/": "slash", " ": "space"}.get(ch, ch), ch))
+    app.post_message(events.Key("enter", "\r"))
+    await until(pilot, lambda: "> /start studio" in text(app) and "studio" in w.up and not app.working, "studio started")
+
+
+@shown()
+async def test_with_keys_alone_a_letter_is_picked_and_its_server_worked(app, pilot, w):
+    await pilot.press("right", "right")
+    assert SERVERS[app.picked].id == "ollama" and "Restart" in str(app.query_one("#acts").render())
+    await pilot.press("x")
+    await until(pilot, lambda: "ollama" not in w.up and not app.working, "ollama stopped")
+    await until(pilot, lambda: not app.seen["ollama"].running, "the letter followed")
+    await pilot.press("enter")
+    await until(pilot, lambda: "ollama" in w.up and not app.working, "Enter starts one that is stopped")
+    await pilot.press("escape")
+    assert app.picked is None
+
+
+@shown()
+async def test_a_question_is_answered_by_a_key_and_no_is_no(app, pilot, w):
+    await pilot.press(*"stop database", "enter")
+    await until(pilot, lambda: app.asking is not None, "it asked")
+    assert "automatu needs database. Stop both?" in text(app)
+    await pilot.press("n")
+    await until(pilot, lambda: "Left running." in text(app) and not app.working, "left running")
+    assert not w.did and app.query_one(Prompt).value == ""
+    await pilot.press(*"stop database", "enter")
+    await until(pilot, lambda: app.asking is not None, "it asked again")
+    await pilot.press("y")
+    await until(pilot, lambda: w.did == ["-automatu", "-database"], "both stopped")
+
+
+@shown()
+async def test_the_mouse_picks_a_letter_runs_a_command_and_answers(app, pilot, w):
+    a, _ = app.query_one(Name).spans[2]
+    await pilot.click(Name, offset=(a + 4, 5))
+    assert SERVERS[app.picked].id == "automatu"
+    a, _ = app.query_one(Name).spans[7]
+    await pilot.click(Name, offset=(a + 4, 5))
+    assert app.picked is None and app.query_one(Prompt).value == "/", "the U is the user: it shows the commands"
+    await pilot.pause()
+    await pilot.click(Options, offset=(6, 5))
+    await until(pilot, lambda: "> /status" in text(app) and "running on port 11434" in text(app), "the sixth command ran")
+    await pilot.press(*"stop database", "enter")
+    await until(pilot, lambda: app.asking is not None, "it asked")
+    await pilot.pause()
+    await pilot.click(".ask", offset=(4, 0))
+    await until(pilot, lambda: "database" not in w.up, "a click on Yes")
+
+
+@shown()
+async def test_leaving_stops_nothing(app, pilot, w):
+    await pilot.press("ctrl+c")
+    await pilot.pause()
+    assert not app.is_running and not w.did
+
+
+@shown((80, 24))
+async def test_a_small_window_has_the_small_name_and_every_command_in_reach(app, pilot, w):
+    assert app.query_one(Name).spans == lettering.SMALL.spans()
+    await pilot.press("slash")
+    await pilot.pause()
+    options, line = app.query_one(Options).region, app.query_one(Prompt).region
+    assert options.height == 7 and options.bottom <= line.y and line.bottom <= 24
+    assert f"{len(app.opts) - 7} more below" in str(app.query_one("#hints").render())
+    for _ in range(len(app.opts) - 1):
+        await pilot.press("down")
+    assert app.opts[app.at].name == "/quit" and "/quit" in str(app.query_one(Options).render())
+    assert "more below" not in str(app.query_one("#hints").render())
+
+
+@shown((130, 44))
+async def test_a_tall_window_shows_every_command_at_once(app, pilot, w):
+    assert app.query_one(Name).spans == lettering.fitting(130, 44).spans()
+    await pilot.press("slash")
+    await pilot.pause()
+    options, said = app.query_one(Options).region, app.query_one("#said").region
+    assert options.height == len(app.opts) == len(commands.COMMANDS) and "/quit" in str(app.query_one(Options).render())
+    assert options.bottom <= app.query_one(Prompt).region.y and said.height >= 3, "and the last answers stay in sight"
+
+
+@shown((60, 14))
+async def test_in_a_window_too_small_for_letters_the_servers_are_words(app, pilot, w):
+    assert "■ database" in str(app.query_one(Name).render()) and "□ studio" in str(app.query_one(Name).render())
+    await pilot.press("right")
+    await pilot.press("slash")
+    assert app.query_one(Prompt).region.bottom <= 14

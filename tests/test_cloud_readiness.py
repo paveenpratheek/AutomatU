@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from automatu import desks, embed
+from automatu import desks, embed, settings
 from automatu.serve import app
 
 
@@ -42,7 +42,7 @@ def test_embed_backend_switches_between_ollama_and_vertex(monkeypatch):
     monkeypatch.delenv("AUTOMATU_EMBED_BACKEND", raising=False)
     monkeypatch.delenv("AUTOMATU_EMBED_MODEL", raising=False)
     assert embed.embed_backend() == "ollama"
-    assert embed.model_key() == embed.MODEL
+    assert embed.model_key() == settings.get("model")
 
     monkeypatch.setenv("AUTOMATU_EMBED_BACKEND", "vertex")
     assert embed.embed_backend() == "vertex"

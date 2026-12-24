@@ -11,7 +11,6 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY automatu ./automatu
 COPY web ./web
-COPY calibration.json ./
 
 RUN pip install --no-cache-dir ".[gcp]" \
     && useradd --create-home --shell /bin/bash appuser \

@@ -187,6 +187,9 @@ databases in it too. Never delete that folder, and never copy or move it while
 Postgres with pgvector instead, such as the container in `docker-compose.yml`.
 
 ```
+.venv\Scripts\automatu                   the terminal (needs a real window: an agent uses the next line)
+.venv\Scripts\automatu status | start|stop|restart [server ...] | open|logs <server>
+.venv\Scripts\automatu setup | model [name] | connect [claude|antigravity] | doctor | init [folder|sample]
 .venv\Scripts\automatu db create|start|stop|status   AutomatU's own database
 .venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>" [--replace]
 .venv\Scripts\automatu sources <repo>      what AutomatU reads for a repository
@@ -196,8 +199,23 @@ Postgres with pgvector instead, such as the container in `docker-compose.yml`.
 .venv\Scripts\automatu cards add <file>  the Build Planner's cards, from a JSON list (cards list gives it back)
 ```
 
-Settings: `AUTOMATU_DB_URL`, `OLLAMA_URL`, `AUTOMATU_EMBED_MODEL`, `GITX_DIR`,
-`NOTEX_RUNTIME`.
+The terminal (t-5699bcc7de) is `automatu/terminal.py` over `automatu/commands.py`, which
+the typed commands share, and `automatu/servers.py`, which finds, starts and stops the
+seven servers. `automatu/setup.py` holds what is installed and the commits of GitX and
+CanvasX Studio it fetches: move those only after trying the new ones with AutomatU.
+`automatu/connect.py` writes the agents' own settings: never run it or `automatu setup`
+for the user unasked. `automatu/project.py` puts the workflow into a project from the
+texts in `automatu/starter`: when the workflow above changes, change `agents.md` there
+too. `automatu/sample.py` is the sample and `automatu/doctor.py` the checks.
+
+Tests use made-up servers and free ports. Never stop the user's own servers, never
+answer a question of `automatu stop` with `--yes` for them, and never try anything with
+`stop all` while a setting still names one of theirs, such as their Ollama.
+
+Settings: `.automatu\settings.json` in the user's own folder (`automatu/settings.py`,
+t-1e639e506b); no folder of a PC is written in the code. The environment goes
+before it: `AUTOMATU_HOME`, `GITX_DIR`, `AUTOMATU_STUDIO`, `NOTEX_RUNTIME`,
+`AUTOMATU_DB_URL`, `OLLAMA_URL`, `AUTOMATU_EMBED_MODEL`.
 
 **Only the canvases the user adds are in AutomatU** (box 24, t-4fb5a8ff46): the
 Canvases button on the page lists NoteX's canvases to add or remove; the list

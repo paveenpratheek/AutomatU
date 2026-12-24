@@ -257,7 +257,7 @@ def test_find_keeps_only_the_state_asked_for(monkeypatch):
 def test_find_and_box_say_notex_is_down_instead_of_finding_nothing(monkeypatch, tmp_path):
     # Drift rerun: with NoteX off, find answered "boxes: []" for every question (t-868586c01b).
     from automatu.sources import canvas as cv
-    monkeypatch.setattr(cv, "NOTEX_RUNTIME", str(tmp_path / "no-runtime.json"))
+    monkeypatch.setenv("NOTEX_RUNTIME", str(tmp_path / "no-runtime.json"))
     with pytest.raises(cv.NoteXDown, match="NoteX's engine is not running"):
         cv.read_canvas_script("C")
     _find_canvas(monkeypatch, {"40. Settings": 0.66, "The guard": 0.63, "30. Agents": 0.57, "31. Reads": 0.50})

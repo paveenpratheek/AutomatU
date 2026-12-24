@@ -15,7 +15,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GITX_DIR = os.environ.get("GITX_DIR", "E:/Coding CLI/Project GitX")
+from .. import settings
+
 BRIDGE = Path(__file__).resolve().parent.parent / "gitx_bridge.mjs"
 
 # Agent workflow scaffolding, not the project's own code or docs.
@@ -143,7 +144,7 @@ def read_thoughts(dir: str) -> dict[str, Thought]:
 def gitx_read(dir: str) -> dict:
     """GitX's own regions at HEAD through the Node bridge (t-3dc4ff4d62), with
     the uses between them: [user region id, declaring region id] pairs."""
-    res = subprocess.run(["node", str(BRIDGE), dir, GITX_DIR], capture_output=True, text=True, encoding="utf-8")
+    res = subprocess.run(["node", str(BRIDGE), dir, settings.get("gitx")], capture_output=True, text=True, encoding="utf-8")
     if res.returncode != 0:
         raise RuntimeError("GitX could not read the regions of " + dir + ": " + res.stderr.strip()[-500:])
     return json.loads(res.stdout)

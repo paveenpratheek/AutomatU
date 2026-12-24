@@ -1,0 +1,10 @@
+<Canvas name="{canvas}">
+  <Totem name="{works}">
+    <Text>How each built part of {name} works: what it does, why it is made that way, the problems met and the commits that fixed them. Written once a part is built, and linked to its box in the plan.</Text>
+    <Area name="Where things are">
+      <Note name="Kept in one place each">- The plan: the totem {plan} on this canvas
+- Decisions and their reasons: GitX, in the project's .gitx folder
+- The rules agents follow: AGENTS.md in the project</Note>
+    </Area>
+  </Totem>
+</Canvas>

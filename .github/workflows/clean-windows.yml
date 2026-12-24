@@ -1,0 +1,67 @@
+# AutomatU installed with its one line on a Windows PC that has none of what it
+# needs, and used as a new user does it. It downloads about 4 GB, so it runs only
+# when asked for and on the branches that change how AutomatU is installed.
+name: Clean Windows
+
+on:
+  push:
+    branches: [terminal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Git and Node.js taken away, which GitHub's machine comes with
+        run: |
+          $listed = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+          Get-ItemProperty $listed | Where-Object DisplayName -like 'Node.js*' | ForEach-Object {
+            Start-Process msiexec -ArgumentList "/x $($_.PSChildName) /quiet /norestart" -Wait
+          }
+          Start-Process "$env:ProgramFiles\Git\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait
+          foreach ($n in 1..60) { if (-not (Get-Command git, node -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }
+          Get-Command git, node, ollama, uv, automatu -ErrorAction SilentlyContinue | Format-Table Name, Source
+          if (Get-Command git, node, ollama, uv, automatu -ErrorAction SilentlyContinue) { throw 'This PC still has one of them' }
+
+      # In the PowerShell every Windows has, as the README gives it - only from this commit instead of main.
+      - name: The one line that installs AutomatU
+        shell: powershell
+        env:
+          AUTOMATU_FROM: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          automatu status
+
+      # A terminal opened afterwards knows only the folders Windows was told of, so those are all this one gets.
+      - name: automatu typed in another folder - set up, started, tried and stopped
+        run: |
+          $told = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          # GitHub's machine keeps naming the folders of the Git and Node.js taken away, which a new PC does not.
+          $env:Path = ($told -split ';' | Where-Object { $_ -notmatch '\\(Git|nodejs|Ollama)(\\|$)' }) -join ';'
+          $test = "$PWD\tests\clean_pc.py"
+          Set-Location (New-Item -ItemType Directory "$env:RUNNER_TEMP\any folder")
+          (Get-Command automatu).Source
+          & "$env:pythonLocation\python.exe" $test
+
+      - name: What the servers said, when it failed
+        if: failure()
+        run: Get-ChildItem "$HOME\.automatu\logs\*.log", "$HOME\.automatu\db.log", "$HOME\CanvasX Studio\logs\*.log" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }

@@ -17,7 +17,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-NOTEX_RUNTIME = os.environ.get("NOTEX_RUNTIME", "E:/Coding CLI/Project NoteX/plugin/runtime.json")
+from .. import settings
+
 NOTEX_DOWN = "NoteX's engine is not running: open CanvasX Studio, which starts it."
 
 
@@ -111,11 +112,11 @@ def canvas_file(ref: str) -> dict:
 
 def _notex_get(path: str) -> dict:
     try:
-        with open(NOTEX_RUNTIME, encoding="utf-8") as f:
+        with open(settings.get("notex_runtime"), encoding="utf-8") as f:
             rt = json.load(f)
     except (OSError, ValueError):
         raise NoteXDown(NOTEX_DOWN)
-    req = urllib.request.Request(rt["url"] + path, headers={"x-notex-token": rt["token"]})
+    req = urllib.request.Request(settings.on_this_pc(rt["url"]) + path, headers={"x-notex-token": rt["token"]})
     try:
         with urllib.request.urlopen(req, timeout=60) as res:
             return json.loads(res.read().decode("utf-8"))
@@ -357,7 +358,7 @@ def _canvas_dir(name: str) -> str:
     """Where File Fabric keeps a canvas: NoteX's workspace, read at each call
     and never stored (t-8c6a4dcf47)."""
     try:
-        with open(NOTEX_RUNTIME, encoding="utf-8") as f:
+        with open(settings.get("notex_runtime"), encoding="utf-8") as f:
             data_dir = json.load(f)["dataDir"]
         with open(os.path.join(data_dir, "config.json"), encoding="utf-8") as f:
             workspace = json.load(f).get("workspace")

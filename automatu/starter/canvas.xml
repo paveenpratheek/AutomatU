@@ -1,0 +1,14 @@
+<Canvas name="{canvas}">
+  <Totem name="{plan}">
+    <Text>What {name} will do and how it is being built. Every part gets a box here before any code, and nothing is built until you say go. Made by automatu init; change any of it.</Text>
+    <Row>
+      <Area name="1. The first part">
+        <Note name="What">- What this part does, in whole sentences: AutomatU finds its code by these words
+- Why it is needed</Note>
+        <Note name="Steps">- [ ] The first step
+- [ ] The next one</Note>
+        <Note name="Test by hand">- What to do, and what should happen</Note>
+      </Area>
+    </Row>
+  </Totem>
+</Canvas>

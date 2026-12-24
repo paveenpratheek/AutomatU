@@ -13,6 +13,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import json
 import os
+import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -20,13 +21,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
+from . import settings
 from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
                      InterruptAsk, NoticesAnswer, SaveAnswer, Timeline, DeskAgentAnswer, DeskAgentChoose, DeskAgentItem,
                      DeskAgentSend, DeskAgentView, CiteChange, DesignCopy, DesignMake, DesignRemove, DesignSave, RepoCheck, RepoServers, GroupAdd, GroupClose, GroupCode, GroupMake, GroupPost, GroupRemove)
 
-WEB = Path(__file__).resolve().parent.parent / "web"
+# The page is packaged as automatu/web; in a checkout it is the web folder beside it (t-5b67732c70).
+WEB = next((w for w in (Path(__file__).resolve().parent / "web", Path(__file__).resolve().parent.parent / "web") if w.is_dir()),
+           Path(__file__).resolve().parent / "web")
 _cloud_mcp = CloudMcpAsgi()
 
 
@@ -986,6 +990,20 @@ def planner_repo_check(ask: RepoCheck, request: Request) -> dict:
         raise HTTPException(404, str(e))
 
 
+_stops: dict = {"token": "", "server": None}
+
+
+@app.post("/api/stop", include_in_schema=False)
+def stop_here(request: Request) -> dict:
+    """AutomatU ends as Ctrl+C ends it, for automatu stop. Taken only with the
+    word this run left in AutomatU's own folder, which no web page can read."""
+    _local_only("stop AutomatU")
+    if not _stops["token"] or not secrets.compare_digest(request.headers.get("x-automatu-stop", ""), _stops["token"]):
+        raise HTTPException(403, "only a program on this PC that can read AutomatU's own folder may stop it")
+    _stops["server"].should_exit = True
+    return {"stopping": True}
+
+
 # Remote Showcase MCP (cloud mode, pass-gated Streamable HTTP, t-1c7ca5ec95) MUST sit before StaticFiles("/").
 app.router.routes.append(Route("/mcp", endpoint=_cloud_mcp, methods=["GET", "POST", "DELETE"]))
 app.mount("/a2a", A2AMount(), name="a2a")
@@ -1046,9 +1064,30 @@ def serve(port: int = 7790, watch: bool = True, every: float = 4.0) -> None:
     desk_agents.PORT = port
     if not is_cloud:
         _restore_agents()
+    word = None
+
+    class Server(uvicorn.Server):
+        async def startup(self, sockets=None) -> None:
+            await super().startup(sockets=sockets)
+            nonlocal word
+            if self.started and not is_cloud:      # only once the port is its own: another AutomatU there keeps its word
+                from .servers import stop_file
+                _stops.update(token=secrets.token_hex(24), server=self)
+                word = stop_file(port)
+                settings.put(word, json.dumps({"pid": os.getpid(), "token": _stops["token"]}))
+
+    # A question still being answered as it ends is given 5 seconds.
+    server = Server(uvicorn.Config(app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=5))
     try:
-        uvicorn.run(app, host=host, port=port, log_level="warning")
+        server.run()
+        if not server.started:       # its port is taken, or it failed as it loaded: said in the log
+            raise RuntimeError(f"the map view did not start on port {port}")
+    except KeyboardInterrupt:
+        pass
     finally:
+        _stops.update(token="", server=None)
+        if word:
+            word.unlink(missing_ok=True)
         # Closing AutomatU takes every desk's agent off, with what it started (t-232d5f3a9a).
         desk_agents.MANAGER.close_all()
         if watcher:

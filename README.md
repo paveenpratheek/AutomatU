@@ -39,30 +39,83 @@ Python 3.12 · PostgreSQL + pgvector (its own, or yours) · psycopg 3 · numpy �
 FastAPI + uvicorn · Ollama (bge-m3, local) · pytest · a small Node bridge to
 GitX · the map view in plain browser JavaScript.
 
-## Running it
+## Installing it
 
-Needs Ollama with `bge-m3`, Node, a GitX checkout and NoteX running. No
-Docker: AutomatU runs its own Postgres, on this PC only, and starts it when it
-is needed.
+On Windows, in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/paveenpratheek/AutomatU/main/install.ps1 | iex
+```
+
+The line needs no administrator, no Python and no Git: it uses
+[uv](https://docs.astral.sh/uv/), and gets it when it is not there. Then, in any
+folder of any terminal:
+
+```
+automatu                                   opens the terminal; /setup is on its line
+```
+
+AutomatU works with Git, Node.js 24 or newer, Ollama with `bge-m3`, GitX and
+CanvasX Studio, which brings NoteX: setup finds them and installs what is
+missing. No Docker: AutomatU runs its own Postgres, on this PC only, and starts
+it when it is needed. `uv tool uninstall automatu` takes the program away and
+leaves your data, in `.automatu` in your own folder.
+
+## Using it
+
+`automatu` alone opens the terminal: the name drawn large, where each letter is
+one server, solid while it runs. Type `/` for the commands, move with the arrow
+keys, or click a letter. The same commands work without it:
+
+```
+automatu setup                             what is missing, installed; the database too
+automatu init sample                       a small finished project, to see a map in a minute
+automatu init                              the workflow in the project you are in: rules for agents, a canvas with a plan
+automatu bind <repo> <canvas> --totem "<plan totem>"      a canvas you have already
+automatu align <repo>                      make a map
+automatu status                            every server and its port
+automatu start | stop | restart [server]   one, or all when none is named
+automatu open studio                       its page in the browser
+automatu logs automatu                     what it last said
+automatu model [name]                      the search models, or choose RAGX's
+automatu connect claude | antigravity      give the agent AutomatU, GitX and NoteX
+automatu doctor                            check that every part works
+```
+
+The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and
+`canvasx`. They go on when the terminal closes. Stopping one that others need,
+or that something else started, asks first. AutomatU is made for Windows. On
+Linux the terminal is installed with `".[terminal]"`, and `setup` leaves Git,
+Node.js and Ollama to you. It does not run on macOS yet.
+
+Where things are on a PC is in one file, `.automatu\settings.json` in your own
+folder. Every line in it can be left out:
+
+```
+{
+  "home": "D:/AutomatU",                    where the database and the rest are kept
+  "gitx": "D:/Project GitX",                GitX's folder
+  "studio": "D:/CanvasX Studio",            CanvasX Studio's, which brings NoteX
+  "database": "postgresql://...",           another Postgres with pgvector
+  "ollama": "http://127.0.0.1:11434"
+}
+```
+
+The environment goes before the file: `AUTOMATU_HOME`, `GITX_DIR`,
+`AUTOMATU_STUDIO`, `NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`. With
+another Postgres, such as the container in `docker-compose.yml`, leave out
+`automatu db create`. On Linux, AutomatU's own Postgres is installed with
+`".[dev,local]"`.
+
+### Working on AutomatU itself
 
 ```
 py -3.12 -m venv .venv
-.venv\Scripts\pip install -e ".[dev,local]"
-.venv\Scripts\automatu db create           once: makes the database
-
-.venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"
-.venv\Scripts\automatu align <repo>        make a map
-.venv\Scripts\automatu serve               map view on http://127.0.0.1:7790
-
+.venv\Scripts\pip install -e ".[dev]"
 .venv\Scripts\python -m pytest             Python tests
 node --test "web/*.test.js"                map view tests
+Copy-Item .venv\Scripts\automatu.exe ~\.local\bin      this copy is then the automatu of every folder
 ```
-
-Paths to GitX and NoteX default to this machine's and are set with `GITX_DIR`,
-`NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`. The database is kept in the
-`db` folder under `AUTOMATU_HOME`. To use another Postgres with pgvector, such as
-the container in `docker-compose.yml`, name it in `AUTOMATU_DB_URL` and leave out
-`local` and `automatu db create`.
 
 ### Agents at the desks
 
@@ -78,8 +131,8 @@ guard and policy, so Work Desks is installed beside AutomatU:
 .venv\Scripts\pip install -e "<Project WorkDesk folder>"
 ```
 
-Each agent keeps its folder under `AUTOMATU_DESK_AGENTS`
-(default `E:\ter-manager\plugins\automatu\desk-agents`).
+Then name Work Desks' tokens file in the settings, as `workdesks_tokens`. Each
+agent keeps its folder in `desk-agents`, where AutomatU keeps everything else.
 
 ### A cloud showcase
 

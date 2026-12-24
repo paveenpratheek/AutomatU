@@ -1,6 +1,7 @@
 """AutomatU's own Postgres (t-3609e85ad5), made for real in a temporary folder on
 a free port: never the user's own database, and never its port."""
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -22,10 +23,19 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def ordinary_path() -> str:
+    """The PATH of an ordinary window on Windows, which has none of Git's inner folders."""
+    if sys.platform != "win32":
+        return os.environ["PATH"]
+    return os.pathsep.join([r"C:\Windows\System32", r"C:\Windows", str(Path(shutil.which("node") or sys.executable).parent)])
+
+
 @pytest.fixture(scope="module")
 def own(tmp_path_factory):
-    """A database of its own under a folder with a space in its name, as the user's folders have."""
-    before = {k: os.environ.get(k) for k in ("AUTOMATU_HOME", "AUTOMATU_DB_URL")}
+    """A database of its own under a folder with a space in its name, as the
+    user's folders have, made and run with the PATH of an ordinary window."""
+    before = {k: os.environ.get(k) for k in ("AUTOMATU_HOME", "AUTOMATU_DB_URL", "PATH")}
+    os.environ["PATH"] = ordinary_path()
     store.close()
     os.environ["AUTOMATU_HOME"] = str(tmp_path_factory.mktemp("own db"))
     url = os.environ["AUTOMATU_DB_URL"] = f"postgresql://automatu:test@127.0.0.1:{free_port()}/automatu"
@@ -48,6 +58,38 @@ def test_it_is_made_with_a_password_and_takes_every_migration(own):
     kept = dict(store.db().execute("SELECT name, setting FROM pg_settings WHERE name IN "
                                    "('listen_addresses','wal_sync_method','io_method','fsync','TimeZone')").fetchall())
     assert kept == {"TimeZone": "UTC", "listen_addresses": "127.0.0.1", "wal_sync_method": "fsync", "io_method": "sync", "fsync": "on"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only its package for Windows lacks a file")
+def test_without_git_it_is_said_what_is_missing_and_nothing_is_made(own, monkeypatch, tmp_path):
+    from automatu import servers
+    monkeypatch.setattr(servers, "program", lambda name: None)
+    monkeypatch.setenv("AUTOMATU_HOME", str(tmp_path / "new"))
+    with pytest.raises(RuntimeError, match="comes with Git for Windows"):
+        localdb.create(own)
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("reached", ["PG_VERSION", "postmaster.opts"])       # as its files are written, and as its server first runs
+def test_interrupted_it_never_looks_finished_and_the_next_try_begins_again(monkeypatch, tmp_path, reached):
+    home, url = tmp_path / "a home", f"postgresql://automatu:test@127.0.0.1:{free_port()}/automatu"
+    monkeypatch.setenv("AUTOMATU_HOME", str(home))
+    monkeypatch.setenv("PATH", ordinary_path())
+    window = subprocess.Popen([sys.executable, "-c", "import sys; from automatu import localdb; localdb.create(sys.argv[1])", url])
+    until = time.monotonic() + 60
+    while not (home / "db.part" / reached).exists():
+        assert window.poll() is None and time.monotonic() < until
+        time.sleep(0.02)
+    window.kill()                    # as the X of its window does: what Postgres had begun goes on by itself
+    window.wait()
+    assert not localdb.made() and not (home / "db").exists()
+    try:
+        localdb.create(url)
+        with psycopg.connect(url, connect_timeout=5) as c:
+            assert c.execute("SELECT current_database()").fetchone() == ("automatu",)
+        assert sorted(f.name for f in home.iterdir()) == ["db", "db.log", "db.starting"], "nothing is left of the first try"
+    finally:
+        localdb.stop()
 
 
 def test_a_folder_that_holds_anything_is_never_made_over(own):
@@ -137,8 +179,15 @@ def test_a_start_that_met_another_ones_waits_for_it(own, monkeypatch):
 def test_a_start_that_fails_gives_its_own_reason_not_an_old_line_of_the_log(own, monkeypatch):
     store.close()
     localdb.stop()
-    with localdb.log().open("a", encoding="utf-8") as f:
-        f.write('2026-12-22 13:45:03.211 IST [3640] FATAL:  database "long_gone" does not exist\n')
+    for tries in range(50):                 # Windows can hold the log a moment after the last program using it has ended
+        try:
+            with localdb.log().open("a", encoding="utf-8") as f:
+                f.write('2026-12-22 13:45:03.211 IST [3640] FATAL:  database "long_gone" does not exist\n')
+            break
+        except PermissionError:
+            if tries == 49:
+                raise
+            time.sleep(0.2)
     real = localdb._run
     monkeypatch.setattr(localdb, "START_TIMEOUT", 2)
     monkeypatch.setattr(localdb, "_run", lambda program, *args, **how:

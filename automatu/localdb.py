@@ -27,7 +27,10 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+from . import settings
+
 LOCAL = ("127.0.0.1", "localhost", "::1")
+LEFT_OUT = "libwinpthread-1.dll"      # postgres.exe asks Windows for it, and its package comes without it (t-ae60cda173)
 START_TIMEOUT = 40  # seconds: a start after a crash reads its log back first
 
 # Added to the settings initdb writes. Times come back in UTC, as from any other
@@ -48,12 +51,8 @@ io_method = sync
 
 
 def home() -> Path:
-    """Where AutomatU keeps what it makes on this PC: AUTOMATU_HOME, else the
-    folder ter-manager gives it (t-c5358a6982), else one in the user's own."""
-    if h := (os.environ.get("AUTOMATU_HOME") or "").strip():
-        return Path(h)
-    given = Path(r"E:\ter-manager\plugins\automatu")
-    return given if given.is_dir() else Path.home() / ".automatu"
+    """Where AutomatU keeps what it makes on this PC."""
+    return settings.home()
 
 
 def data() -> Path:
@@ -95,7 +94,28 @@ def serves(url: str) -> bool:
     return at.get("host") in LOCAL and int(at.get("port") or 5432) == port()
 
 
-def _run(program: str, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
+def _env() -> dict[str, str] | None:
+    """The environment that makes or starts the server. On Windows it names the
+    folder where Git keeps the file postgres.exe lacks, which no ordinary
+    window has in its PATH: AutomatU needs Git anyway (t-6700895569)."""
+    if sys.platform != "win32" or (programs() or Path()).joinpath(LEFT_OUT).is_file():
+        return None
+    from . import servers
+    if git := servers.program("git"):
+        try:
+            said = subprocess.run([git, "--exec-path"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                                  creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()        # Git/mingw64/libexec/git-core
+        except (OSError, subprocess.SubprocessError):
+            said = ""
+        folder = Path(said).parent.parent / "bin"
+        if (folder / LEFT_OUT).is_file():
+            return {**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"}
+    if any((Path(p) / LEFT_OUT).is_file() for p in os.get_exec_path()):
+        return None
+    raise RuntimeError(f"AutomatU's own database needs a file that comes with Git for Windows ({LEFT_OUT}), and it was not found: /setup installs Git")
+
+
+def _run(program: str, *args: str, timeout: float = 60, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One of Postgres's programs, with no window, holding none of this
     program's handles, and outside its job on Windows: a server started by an
     agent's MCP server must neither keep the agent's pipes open nor end with it."""
@@ -104,7 +124,7 @@ def _run(program: str, *args: str, timeout: float = 60) -> subprocess.CompletedP
         raise RuntimeError('Postgres is not installed with AutomatU: pip install "automatu[local]"')
     exe = b / (program + (".exe" if sys.platform == "win32" else ""))
     with tempfile.TemporaryFile() as said:   # a file, not a pipe: the server would hold a pipe open
-        how: dict = {"stdin": subprocess.DEVNULL, "stdout": said, "stderr": subprocess.STDOUT, "timeout": timeout}
+        how: dict = {"stdin": subprocess.DEVNULL, "stdout": said, "stderr": subprocess.STDOUT, "timeout": timeout, "env": env}
         if sys.platform == "win32":
             quiet = subprocess.CREATE_NO_WINDOW
             try:
@@ -152,7 +172,7 @@ def start() -> None:
     Started by several programs at once, it is started once."""
     if not made():
         raise RuntimeError("AutomatU has no database of its own on this PC yet: make it with 'automatu db create'")
-    until = time.monotonic() + START_TIMEOUT
+    env, until = _env(), time.monotonic() + START_TIMEOUT
     with _alone(until + START_TIMEOUT):
         since = log().stat().st_size if log().exists() else 0
         why, final = "", False
@@ -163,7 +183,7 @@ def start() -> None:
             if final or time.monotonic() > until and (why or running()):
                 why = why[-300:] or "it is running but takes no connections"
                 raise RuntimeError(f"AutomatU's own database would not start: {why} - its log is {log()}")
-            r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20)
+            r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20, env=env)
             said = _last_error(since)
             why = said or " ".join(r.stdout.split()) or f"pg_ctl ended with {r.returncode}"
             # Tried again when the server itself said nothing - another start of
@@ -245,35 +265,85 @@ def check(conn: psycopg.Connection, url: str) -> None:
 
 def create(url: str) -> Path:
     """Makes the database once, for the user, password, port and name in url,
-    and starts it. Refuses a folder that already holds anything."""
+    and starts it. Refuses a folder that already holds anything. It is made
+    whole in db.part, beside its place, and only then renamed: a try that was
+    interrupted never leaves half of one that looks finished (t-b70a1f3a9a)."""
+    from .setup import patiently
     at = conninfo_to_dict(url)
     user, password, name = at.get("user"), at.get("password"), at.get("dbname")
     if at.get("host") not in LOCAL:
         raise ValueError("AutomatU's own database is only for this PC: AUTOMATU_DB_URL must name 127.0.0.1")
     if not (user and password and name):
         raise ValueError("AUTOMATU_DB_URL must name a user, a password and a database")
-    d = data()
-    if d.exists() and any(d.iterdir()):
-        raise ValueError(f"there is already something in {d}, so nothing was made")
+    env, d = _env(), data()
+    part, secret = d.with_name(d.name + ".part"), d.with_name(d.name + ".part.key")
     d.parent.mkdir(parents=True, exist_ok=True)
-    fd, secret = tempfile.mkstemp(dir=d.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(password)
-        r = _run("initdb", "-D", str(d), "-U", user, "--pwfile", secret, "--auth", "scram-sha-256", "--encoding", "UTF8",
-                 "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180)
-    finally:
-        os.unlink(secret)
-    if r.returncode:
-        raise RuntimeError("the database could not be made: " + r.stdout[-400:])
-    with (d / "postgresql.conf").open("a", encoding="utf-8") as f:
-        f.write(SETTINGS.format(port=int(at.get("port") or 5432)))
+    with _alone(time.monotonic() + 2 * START_TIMEOUT):
+        if d.exists() and any(d.iterdir()):
+            raise ValueError(f"there is already something in {d}, so nothing was made")
+        _clear(part)
+        try:
+            with open(os.open(secret, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                f.write(password)
+            r = _run("initdb", "-D", str(part), "-U", user, "--pwfile", str(secret), "--auth", "scram-sha-256", "--encoding", "UTF8",
+                     "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180, env=env)
+        finally:
+            secret.unlink(missing_ok=True)
+        if r.returncode:
+            raise RuntimeError("the database could not be made: " + r.stdout[-400:])
+        with (part / "postgresql.conf").open("a", encoding="utf-8") as f:
+            f.write(SETTINGS.format(port=int(at.get("port") or 5432)))
+        if name != "postgres":
+            _add_database(part, url, name, env)
+        if d.exists():
+            d.rmdir()                           # empty, as looked at above
+        patiently(lambda: os.replace(part, d))
     start()
-    with psycopg.connect(url, dbname="postgres", autocommit=True, connect_timeout=5) as c:
+    with psycopg.connect(url, autocommit=True, connect_timeout=5) as c:
         check(c, url)
-        if c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone() is None:
-            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     return d
+
+
+def _add_database(part: Path, url: str, name: str, env: dict[str, str] | None) -> None:
+    """The database by its name, in the server still being made. That server
+    runs on a port of its own for the moment this takes: on the one in url it
+    would look like the finished one."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        free = s.getsockname()[1]
+    since = log().stat().st_size if log().exists() else 0
+    r = _run("pg_ctl", "-D", str(part), "-l", str(log()), "-o", f"-p {free}", "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20, env=env)
+    if r.returncode:
+        raise RuntimeError("the database could not be made: " + (_last_error(since) or " ".join(r.stdout.split()))[-400:])
+    try:
+        with psycopg.connect(url, dbname="postgres", port=free, autocommit=True, connect_timeout=5) as c:
+            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    finally:
+        r = _run("pg_ctl", "-D", str(part), "-m", "fast", "-w", "stop", timeout=90)
+    if r.returncode:
+        raise RuntimeError("the database was made, but would not stop to be put in its place: " + r.stdout[-300:])
+
+
+def _clear(part: Path) -> None:
+    """Takes away what an interrupted try left. Postgres's programs go on for a
+    while after the window they were begun in is closed: they are waited for,
+    and a server one of them started is stopped."""
+    import psutil
+
+    from .setup import patiently, remove
+    until, here = time.monotonic() + START_TIMEOUT, os.path.normcase(str(part))
+
+    def busy() -> bool:
+        return any((p.info["name"] or "").lower().split(".")[0] in ("initdb", "pg_ctl")
+                   and here in (os.path.normcase(a) for a in p.info["cmdline"] or ()) for p in psutil.process_iter(["name", "cmdline"]))
+    while busy():
+        if time.monotonic() > until:
+            raise RuntimeError(f"Postgres is still at work in {part}, from a try that was interrupted: try again in a moment")
+        time.sleep(0.3)
+    if (part / "postmaster.pid").exists():
+        _run("pg_ctl", "-D", str(part), "-m", "immediate", "-w", "stop")
+    patiently(lambda: remove(part))
+    part.with_name(part.name + ".key").unlink(missing_ok=True)
 
 
 def how_to_start(url: str) -> str:
