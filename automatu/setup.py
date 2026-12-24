@@ -155,13 +155,25 @@ def _npm(folder: Path, say: Say, doing: str) -> None:
     _run([*npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], say, doing, cwd=folder)
 
 
-def _remove(folder: Path) -> None:
-    """Takes away a folder of a fetch that did not finish; Git's own files in it cannot be written to."""
+def remove(folder: Path) -> None:
+    """Takes away a folder that was not finished; Git's own files in it cannot be written to."""
     def allow(do, path, _):
         os.chmod(path, stat.S_IWRITE)
         do(path)
     if folder.exists():
         shutil.rmtree(folder, onexc=allow)
+
+
+def patiently(do: Callable[[], None]) -> None:
+    """Done as soon as Windows lets it: a virus scanner may still be reading what
+    was just written, or a program that has ended may still hold it."""
+    for tries in range(20):
+        try:
+            return do()
+        except PermissionError:
+            if tries == 19:
+                raise
+            time.sleep(0.5)
 
 
 def _fetch(place: Path, repo: tuple[str, str], say: Say, ready: Callable[[Path], None]) -> None:
@@ -170,7 +182,7 @@ def _fetch(place: Path, repo: tuple[str, str], say: Say, ready: Callable[[Path],
         raise RuntimeError(f"{place} holds something else, so nothing was put there")
     git, (url, commit) = servers.program("git"), repo
     part = place.with_name(place.name + ".part")
-    _remove(part)
+    patiently(lambda: remove(part))
     part.mkdir(parents=True)
     _run([git, "init", "--quiet"], say, "fetching", cwd=part)
     _run([git, "config", "core.longpaths", "true"], say, "fetching", cwd=part)
@@ -180,14 +192,7 @@ def _fetch(place: Path, repo: tuple[str, str], say: Say, ready: Callable[[Path],
     ready(part)
     if place.exists():
         place.rmdir()                       # empty, as looked at above
-    for tries in range(20):                 # a virus scanner may still be reading what was just written
-        try:
-            os.replace(part, place)
-            return
-        except PermissionError:
-            if tries == 19:
-                raise
-            time.sleep(0.5)
+    patiently(lambda: os.replace(part, place))
 
 
 def _gitx() -> tuple[bool, str]:

@@ -84,8 +84,9 @@ automatu doctor                            check that every part works
 
 The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and
 `canvasx`. They go on when the terminal closes. Stopping one that others need,
-or that something else started, asks first. On Linux and macOS the terminal is
-installed with `".[terminal]"`.
+or that something else started, asks first. AutomatU is made for Windows. On
+Linux the terminal is installed with `".[terminal]"`, and `setup` leaves Git,
+Node.js and Ollama to you. It does not run on macOS yet.
 
 Where things are on a PC is in one file, `.automatu\settings.json` in your own
 folder. Every line in it can be left out:
@@ -103,8 +104,8 @@ folder. Every line in it can be left out:
 The environment goes before the file: `AUTOMATU_HOME`, `GITX_DIR`,
 `AUTOMATU_STUDIO`, `NOTEX_RUNTIME`, `AUTOMATU_DB_URL` and `OLLAMA_URL`. With
 another Postgres, such as the container in `docker-compose.yml`, leave out
-`automatu db create`. On Linux and macOS, AutomatU's own Postgres is installed
-with `".[dev,local]"`.
+`automatu db create`. On Linux, AutomatU's own Postgres is installed with
+`".[dev,local]"`.
 
 ### Working on AutomatU itself
 

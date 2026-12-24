@@ -23,14 +23,19 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def ordinary_path() -> str:
+    """The PATH of an ordinary window on Windows, which has none of Git's inner folders."""
+    if sys.platform != "win32":
+        return os.environ["PATH"]
+    return os.pathsep.join([r"C:\Windows\System32", r"C:\Windows", str(Path(shutil.which("node") or sys.executable).parent)])
+
+
 @pytest.fixture(scope="module")
 def own(tmp_path_factory):
     """A database of its own under a folder with a space in its name, as the
-    user's folders have, and on Windows with the PATH of an ordinary window,
-    which has none of Git's inner folders."""
+    user's folders have, made and run with the PATH of an ordinary window."""
     before = {k: os.environ.get(k) for k in ("AUTOMATU_HOME", "AUTOMATU_DB_URL", "PATH")}
-    if sys.platform == "win32":
-        os.environ["PATH"] = os.pathsep.join([r"C:\Windows\System32", r"C:\Windows", str(Path(shutil.which("node") or sys.executable).parent)])
+    os.environ["PATH"] = ordinary_path()
     store.close()
     os.environ["AUTOMATU_HOME"] = str(tmp_path_factory.mktemp("own db"))
     url = os.environ["AUTOMATU_DB_URL"] = f"postgresql://automatu:test@127.0.0.1:{free_port()}/automatu"
@@ -63,6 +68,28 @@ def test_without_git_it_is_said_what_is_missing_and_nothing_is_made(own, monkeyp
     with pytest.raises(RuntimeError, match="comes with Git for Windows"):
         localdb.create(own)
     assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("reached", ["PG_VERSION", "postmaster.opts"])       # as its files are written, and as its server first runs
+def test_interrupted_it_never_looks_finished_and_the_next_try_begins_again(monkeypatch, tmp_path, reached):
+    home, url = tmp_path / "a home", f"postgresql://automatu:test@127.0.0.1:{free_port()}/automatu"
+    monkeypatch.setenv("AUTOMATU_HOME", str(home))
+    monkeypatch.setenv("PATH", ordinary_path())
+    window = subprocess.Popen([sys.executable, "-c", "import sys; from automatu import localdb; localdb.create(sys.argv[1])", url])
+    until = time.monotonic() + 60
+    while not (home / "db.part" / reached).exists():
+        assert window.poll() is None and time.monotonic() < until
+        time.sleep(0.02)
+    window.kill()                    # as the X of its window does: what Postgres had begun goes on by itself
+    window.wait()
+    assert not localdb.made() and not (home / "db").exists()
+    try:
+        localdb.create(url)
+        with psycopg.connect(url, connect_timeout=5) as c:
+            assert c.execute("SELECT current_database()").fetchone() == ("automatu",)
+        assert sorted(f.name for f in home.iterdir()) == ["db", "db.log", "db.starting"], "nothing is left of the first try"
+    finally:
+        localdb.stop()
 
 
 def test_a_folder_that_holds_anything_is_never_made_over(own):

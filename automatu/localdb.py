@@ -265,36 +265,85 @@ def check(conn: psycopg.Connection, url: str) -> None:
 
 def create(url: str) -> Path:
     """Makes the database once, for the user, password, port and name in url,
-    and starts it. Refuses a folder that already holds anything."""
+    and starts it. Refuses a folder that already holds anything. It is made
+    whole in db.part, beside its place, and only then renamed: a try that was
+    interrupted never leaves half of one that looks finished (t-b70a1f3a9a)."""
+    from .setup import patiently
     at = conninfo_to_dict(url)
     user, password, name = at.get("user"), at.get("password"), at.get("dbname")
     if at.get("host") not in LOCAL:
         raise ValueError("AutomatU's own database is only for this PC: AUTOMATU_DB_URL must name 127.0.0.1")
     if not (user and password and name):
         raise ValueError("AUTOMATU_DB_URL must name a user, a password and a database")
-    d = data()
-    if d.exists() and any(d.iterdir()):
-        raise ValueError(f"there is already something in {d}, so nothing was made")
-    env = _env()
+    env, d = _env(), data()
+    part, secret = d.with_name(d.name + ".part"), d.with_name(d.name + ".part.key")
     d.parent.mkdir(parents=True, exist_ok=True)
-    fd, secret = tempfile.mkstemp(dir=d.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(password)
-        r = _run("initdb", "-D", str(d), "-U", user, "--pwfile", secret, "--auth", "scram-sha-256", "--encoding", "UTF8",
-                 "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180, env=env)
-    finally:
-        os.unlink(secret)
-    if r.returncode:
-        raise RuntimeError("the database could not be made: " + r.stdout[-400:])
-    with (d / "postgresql.conf").open("a", encoding="utf-8") as f:
-        f.write(SETTINGS.format(port=int(at.get("port") or 5432)))
+    with _alone(time.monotonic() + 2 * START_TIMEOUT):
+        if d.exists() and any(d.iterdir()):
+            raise ValueError(f"there is already something in {d}, so nothing was made")
+        _clear(part)
+        try:
+            with open(os.open(secret, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                f.write(password)
+            r = _run("initdb", "-D", str(part), "-U", user, "--pwfile", str(secret), "--auth", "scram-sha-256", "--encoding", "UTF8",
+                     "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180, env=env)
+        finally:
+            secret.unlink(missing_ok=True)
+        if r.returncode:
+            raise RuntimeError("the database could not be made: " + r.stdout[-400:])
+        with (part / "postgresql.conf").open("a", encoding="utf-8") as f:
+            f.write(SETTINGS.format(port=int(at.get("port") or 5432)))
+        if name != "postgres":
+            _add_database(part, url, name, env)
+        if d.exists():
+            d.rmdir()                           # empty, as looked at above
+        patiently(lambda: os.replace(part, d))
     start()
-    with psycopg.connect(url, dbname="postgres", autocommit=True, connect_timeout=5) as c:
+    with psycopg.connect(url, autocommit=True, connect_timeout=5) as c:
         check(c, url)
-        if c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone() is None:
-            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     return d
+
+
+def _add_database(part: Path, url: str, name: str, env: dict[str, str] | None) -> None:
+    """The database by its name, in the server still being made. That server
+    runs on a port of its own for the moment this takes: on the one in url it
+    would look like the finished one."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        free = s.getsockname()[1]
+    since = log().stat().st_size if log().exists() else 0
+    r = _run("pg_ctl", "-D", str(part), "-l", str(log()), "-o", f"-p {free}", "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20, env=env)
+    if r.returncode:
+        raise RuntimeError("the database could not be made: " + (_last_error(since) or " ".join(r.stdout.split()))[-400:])
+    try:
+        with psycopg.connect(url, dbname="postgres", port=free, autocommit=True, connect_timeout=5) as c:
+            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    finally:
+        r = _run("pg_ctl", "-D", str(part), "-m", "fast", "-w", "stop", timeout=90)
+    if r.returncode:
+        raise RuntimeError("the database was made, but would not stop to be put in its place: " + r.stdout[-300:])
+
+
+def _clear(part: Path) -> None:
+    """Takes away what an interrupted try left. Postgres's programs go on for a
+    while after the window they were begun in is closed: they are waited for,
+    and a server one of them started is stopped."""
+    import psutil
+
+    from .setup import patiently, remove
+    until, here = time.monotonic() + START_TIMEOUT, os.path.normcase(str(part))
+
+    def busy() -> bool:
+        return any((p.info["name"] or "").lower().split(".")[0] in ("initdb", "pg_ctl")
+                   and here in (os.path.normcase(a) for a in p.info["cmdline"] or ()) for p in psutil.process_iter(["name", "cmdline"]))
+    while busy():
+        if time.monotonic() > until:
+            raise RuntimeError(f"Postgres is still at work in {part}, from a try that was interrupted: try again in a moment")
+        time.sleep(0.3)
+    if (part / "postmaster.pid").exists():
+        _run("pg_ctl", "-D", str(part), "-m", "immediate", "-w", "stop")
+    patiently(lambda: remove(part))
+    part.with_name(part.name + ".key").unlink(missing_ok=True)
 
 
 def how_to_start(url: str) -> str:
