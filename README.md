@@ -1,5 +1,6 @@
 # AutomatU
 [![CI](https://github.com/paveenpratheek/AutomatU/actions/workflows/ci.yml/badge.svg)](https://github.com/paveenpratheek/AutomatU/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/paveenpratheek/AutomatU)](https://github.com/paveenpratheek/AutomatU/releases/latest)
 
 **Keeps a project's plan and its code lined up.** AutomatU reads a repository's
 code regions with the commits and recorded decisions behind them (through
@@ -7,37 +8,6 @@ GitX), reads the canvas that plans the project (through NoteX), and places each
 piece of code under the plan box it does - or leaves it waiting when the plan
 has not caught up. It shows the result as hexagon maps: what was planned, what
 was built where, and what was built that the plan does not explain yet.
-
-## Architecture
-
-[![AutomatU, Knowledge Desk and Work Desks: what each part is and how they talk](docs/architecture.svg)](docs/architecture.svg)
-
-AutomatU is box 2. It reads GitX and NoteX live, never copying the code or
-the canvas, and keeps its own state (maps, placements, embeddings, desk chats)
-in its own Postgres database. Knowledge Desk (box 3) and Work Desks (box 4)
-live in a separate repository, Project WorkDesk: they reach AutomatU only
-through its MCP server, its API and its A2A agents, never its database. Click
-the diagram to open it full size.
-
-## Where everything is explained
-
-This README is only the front page. The plan, how every part works (algorithms,
-architecture, tests, measurements, problems met and the commits that fixed
-them) and the rules agents build it by all live on the **AutomatU canvas** in
-File Fabric, read through NoteX:
-
-- **AutomatU Build Plan** - the plan, box by box
-- **AutomatU: how it works** - each built part explained, linked to its plan box
-- **Rules and Criteria for Building Agents** - the workflow and the rules
-
-The decisions behind the code are in this repository's GitX record, cited on
-the canvas by id.
-
-## Stack
-
-Python 3.12 · PostgreSQL + pgvector (its own, or yours) · psycopg 3 · numpy ·
-FastAPI + uvicorn · Ollama (bge-m3, local) · pytest · a small Node bridge to
-GitX · the map view in plain browser JavaScript.
 
 ## Installing it
 
@@ -48,18 +18,48 @@ irm https://raw.githubusercontent.com/paveenpratheek/AutomatU/main/install.ps1 |
 ```
 
 The line needs no administrator, no Python and no Git: it uses
-[uv](https://docs.astral.sh/uv/), and gets it when it is not there. Then, in any
-folder of any terminal:
+[uv](https://docs.astral.sh/uv/), and gets it when it is not there. From then on
+`automatu`, typed in any folder of any terminal, opens AutomatU's own terminal.
+The first time, type there:
 
-```
-automatu                                   opens the terminal; /setup is on its line
-```
+1. `/setup` - finds what AutomatU works with and installs what is missing, after
+   asking once. Windows may ask you to allow some of it.
+2. `/start all` - starts the servers.
+3. `/open studio` - choose the folder your canvases are kept in. NoteX and RAGX
+   wait for it.
+4. `/init sample` - makes a small finished project; `/open automatu` shows its map.
+5. `/agents claude` or `/agents antigravity` - gives your agent AutomatU, GitX and
+   NoteX.
+6. `/doctor` - checks that every part works.
 
-AutomatU works with Git, Node.js 24 or newer, Ollama with `bge-m3`, GitX and
-CanvasX Studio, which brings NoteX: setup finds them and installs what is
-missing. No Docker: AutomatU runs its own Postgres, on this PC only, and starts
-it when it is needed. `uv tool uninstall automatu` takes the program away and
-leaves your data, in `.automatu` in your own folder.
+| What setup installs | Why |
+|---|---|
+| Git, and Node.js 24 or newer | GitX and CanvasX Studio run on them |
+| Ollama, with `bge-m3` and `embeddinggemma-2` | the search models, on your PC |
+| [GitX](https://github.com/paveenpratheek/Project-GitX) | the commits and the decisions behind them |
+| [CanvasX Studio](https://github.com/paveenpratheek/CanvasX-Studio) | the canvases: it brings NoteX, RAGX and CanvasX |
+| a Postgres of AutomatU's own | where the maps are kept, on this PC only; no Docker |
+
+That is about 4 GB to download on a PC that has none of it.
+
+AutomatU is made for Windows. It does not run on macOS yet. Knowledge Desk, chat
+groups and agents at desks need Work Desks, which is not public yet, so they are
+not in this version.
+
+### A newer version, a fixed one, and taking it away
+
+Type `automatu stop all`, and then:
+
+- **The newest:** run the install line again. Your data stays.
+- **One [release](https://github.com/paveenpratheek/AutomatU/releases), such as 0.1.0:**
+
+  ```
+  $env:AUTOMATU_FROM = 'https://github.com/paveenpratheek/AutomatU/archive/refs/tags/v0.1.0.zip'
+  irm https://raw.githubusercontent.com/paveenpratheek/AutomatU/v0.1.0/install.ps1 | iex
+  ```
+
+- **Taking it away:** `uv tool uninstall automatu`. It leaves your data, in
+  `.automatu` in your own folder, and the programs setup installed.
 
 ## Using it
 
@@ -84,9 +84,9 @@ automatu doctor                            check that every part works
 
 The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and
 `canvasx`. They go on when the terminal closes. Stopping one that others need,
-or that something else started, asks first. AutomatU is made for Windows. On
-Linux the terminal is installed with `".[terminal]"`, and `setup` leaves Git,
-Node.js and Ollama to you. It does not run on macOS yet.
+or that something else started, asks first. On Linux, where only the tests are run,
+the terminal is installed with `".[terminal]"`, and `setup` leaves Git, Node.js
+and Ollama to you.
 
 Where things are on a PC is in one file, `.automatu\settings.json` in your own
 folder. Every line in it can be left out:
@@ -125,7 +125,8 @@ starts it with no app window over ACP and keeps it until it is detached or
 AutomatU stops; its chat, its permission asks and its queue are on the hex, and
 each desk's agent is an A2A agent at `http://127.0.0.1:7790/a2a/<desk>/` that
 Work Desks' `ask_desk` reaches by the desk's name. It uses Work Desks' occupant,
-guard and policy, so Work Desks is installed beside AutomatU:
+guard and policy, so Work Desks, which is not public yet, is installed beside
+AutomatU:
 
 ```
 .venv\Scripts\pip install -e "<Project WorkDesk folder>"
@@ -149,6 +150,35 @@ automatu ingest-showcase showcase.json     with AUTOMATU_DB_URL set to the cloud
 
 It keeps every earlier map for the timeline's replay and the plan at each
 version (`--newest-only` keeps just the newest maps). Read it at `/api/showcase`.
+
+## Architecture
+
+[![AutomatU, Knowledge Desk and Work Desks: what each part is and how they talk](docs/architecture.svg)](docs/architecture.svg)
+
+AutomatU is box 2. It reads GitX and NoteX live, never copying the code or
+the canvas, and keeps its own state (maps, placements, embeddings, desk chats)
+in its own Postgres database. Knowledge Desk (box 3) and Work Desks (box 4)
+live in a separate repository, Project WorkDesk, which is not public yet: they
+reach AutomatU only through its MCP server, its API and its A2A agents, never
+its database. Click the diagram to open it full size.
+
+## Where everything is explained
+
+AutomatU is built with its own workflow. The plan, how every part works
+(algorithms, architecture, tests, measurements, problems met) and the rules
+agents build it by live on the **AutomatU canvas** in File Fabric, and the
+decisions behind the code in its GitX record. Both are kept on the author's PC
+and are not in this repository.
+
+What is here is each commit's message: why the change was made, what was turned
+down and how it was checked, with the decisions it rests on named by their ids
+(`t-...`). The code names the same ids where a decision explains it.
+
+## Stack
+
+Python 3.12 · PostgreSQL + pgvector (its own, or yours) · psycopg 3 · numpy ·
+FastAPI + uvicorn · Textual (the terminal) · Ollama (bge-m3, local) · pytest · a small Node bridge to
+GitX · the map view in plain browser JavaScript.
 
 ## License
 
