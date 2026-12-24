@@ -112,6 +112,13 @@ def test_servers_go_on_when_a_closed_tab_ends_all_that_was_started_from_it(pc):
     assert running() == {"studio", "notex", "ragx", "canvasx"} and servers.look()["studio"].ours
 
 
+def test_a_program_that_has_ended_but_is_still_listed_does_not_count_as_running(monkeypatch):
+    here = servers._Program(os.getpid())
+    assert not here.ended() and servers._Program(2 ** 22 + 1).ended()
+    monkeypatch.setattr(psutil.Process, "status", lambda self: psutil.STATUS_ZOMBIE)
+    assert here.ended()
+
+
 def test_a_program_that_cannot_be_started_says_so(pc):
     with pytest.raises((RuntimeError, OSError), match="(?i)cannot find|no such file"):
         servers._launch("studio", [str(pc.root / "nothing.exe")], pc.root)

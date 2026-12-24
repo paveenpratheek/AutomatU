@@ -215,8 +215,10 @@ def _note(id: str, pid: int) -> None:
     (d / f"{id}.json").write_text(json.dumps({"pid": pid, "made": made}), encoding="utf-8")
 
 
-class _Started:
-    """A server that was started: its number, and whether it still runs."""
+class _Program:
+    """One program by its number, and whether it has ended. On Linux one that
+    has ended stays listed until what started it takes note, so being listed
+    is not running."""
 
     def __init__(self, pid: int):
         self.pid = pid
@@ -226,7 +228,12 @@ class _Started:
             self._is = None
 
     def ended(self) -> bool:
-        return self._is is None or not self._is.is_running()
+        try:
+            return self._is is None or not self._is.is_running() or self._is.status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return True
+        except psutil.Error:
+            return False
 
 
 # Run between this program and a server on Windows, and over once it has started
@@ -245,7 +252,7 @@ print(p.pid)
 """
 
 
-def _launch(id: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[_Started, int]:
+def _launch(id: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[_Program, int]:
     """A server with no window that nothing ties to this program, so closing the
     terminal does not close it; what it says goes to its log. Gives back where
     its first new line in the log is."""
@@ -260,10 +267,10 @@ def _launch(id: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = Non
                            creationflags=subprocess.CREATE_NO_WINDOW, **how)
         if r.returncode:
             raise RuntimeError(f"{id} could not be started: {(r.stderr.strip().splitlines() or ['no reason was given'])[-1]}")
-        p = _Started(int(r.stdout))
+        p = _Program(int(r.stdout))
     else:
         with f.open("ab") as out:
-            p = _Started(subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **how).pid)
+            p = _Program(subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **how).pid)
     _note(id, p.pid)
     return p, start
 
@@ -279,7 +286,7 @@ def _said_since(id: str, start: int) -> str:
     return " ".join(lines[-2:])[-400:]
 
 
-def _wait_up(id: str, p: _Started | None = None, start: int = 0, longest: float = LONGEST) -> None:
+def _wait_up(id: str, p: _Program | None = None, start: int = 0, longest: float = LONGEST) -> None:
     until = time.monotonic() + longest
     while port(id) not in _listening():
         if p is not None and p.ended():
@@ -429,8 +436,8 @@ def engine_api(id: str, method: str, route: str, body: dict | None = None) -> di
 def _wait_down(id: str, longest: float, pid: int | None = None) -> bool:
     """Whether a server is gone in time: its port, and with pid the program
     itself, which lets go of its port first and then puts its things away."""
-    until = time.monotonic() + longest
-    while port(id) in _listening() or (pid is not None and psutil.pid_exists(pid)):
+    until, program_ = time.monotonic() + longest, _Program(pid) if pid else None
+    while port(id) in _listening() or (program_ and not program_.ended()):
         if time.monotonic() > until:
             return False
         time.sleep(0.2)
