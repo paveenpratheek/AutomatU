@@ -1,6 +1,6 @@
-"""AutomatU installed and used on a Windows PC that has nothing of it, by typing
-what a new user types: setup, start, choose the canvas folder, the sample, the
-doctor, stop. Run by .github/workflows/clean-windows.yml.
+"""AutomatU used on a Windows PC that has nothing it needs, by typing what a new
+user types after the one line that installs it, in a folder of no project: setup,
+start, choose the canvas folder, the sample, the doctor, stop. Run by .github/workflows/clean-windows.yml.
 
 It installs programs, downloads the search models and stops every server, so it
 runs only on a machine of GitHub's, which is thrown away afterwards - never on
@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,7 +27,7 @@ def typed(*words: str, minutes: float = 3, says: str = "") -> str:
     line, began = "automatu " + " ".join(words), time.monotonic()
     print(f"\n> {line}", flush=True)
     said, late = [], threading.Event()
-    p = subprocess.Popen([str(Path(sys.executable).with_name("automatu.exe")), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    p = subprocess.Popen([shutil.which("automatu") or sys.exit("automatu is not a command here"), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
     clock = threading.Timer(minutes * 60, lambda: (late.set(), p.kill()))
     clock.start()
@@ -45,8 +46,7 @@ def typed(*words: str, minutes: float = 3, says: str = "") -> str:
 
 def choose_canvas_folder(folder: Path) -> str:
     """What the button on CanvasX Studio's first page does, with the word that page carries."""
-    from automatu import servers
-    base = f"http://127.0.0.1:{servers.port('studio')}"
+    base = "http://127.0.0.1:" + re.search(r"studio +running on port (\d+)", typed("status"))[1]
     with urllib.request.urlopen(base + "/", timeout=30) as r:
         word = re.search(r'name="studio-token" content="([^"]+)"', r.read().decode("utf-8"))[1]
     req = urllib.request.Request(base + "/api/host/setup/folders", method="POST", data=json.dumps({"canvas": str(folder)}).encode(),

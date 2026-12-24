@@ -39,33 +39,40 @@ Python 3.12 · PostgreSQL + pgvector (its own, or yours) · psycopg 3 · numpy �
 FastAPI + uvicorn · Ollama (bge-m3, local) · pytest · a small Node bridge to
 GitX · the map view in plain browser JavaScript.
 
-## Running it
+## Installing it
 
-Needs Git, Node.js 24 or newer, Ollama with `bge-m3`, GitX and CanvasX Studio,
-which brings NoteX: `automatu setup` finds them and installs what is missing. No
-Docker: AutomatU runs its own Postgres, on this PC only, and starts it when it
-is needed.
+On Windows, in PowerShell:
 
 ```
-py -3.12 -m venv .venv
-.venv\Scripts\pip install -e ".[dev]"
-.venv\Scripts\automatu setup               once: what is missing, the database too
-
-.venv\Scripts\automatu init sample         a small finished project, to see a map in a minute
-.venv\Scripts\automatu init <folder>       the workflow in your own: rules for agents, a canvas with a plan
-.venv\Scripts\automatu bind <repo> <canvas> --totem "<plan totem>"      a canvas you have already
-.venv\Scripts\automatu align <repo>        make a map
-.venv\Scripts\automatu serve               map view on http://127.0.0.1:7790
-
-.venv\Scripts\python -m pytest             Python tests
-node --test "web/*.test.js"                map view tests
+irm https://raw.githubusercontent.com/paveenpratheek/AutomatU/main/install.ps1 | iex
 ```
+
+The line needs no administrator, no Python and no Git: it uses
+[uv](https://docs.astral.sh/uv/), and gets it when it is not there. Then, in any
+folder of any terminal:
+
+```
+automatu                                   opens the terminal; /setup is on its line
+```
+
+AutomatU works with Git, Node.js 24 or newer, Ollama with `bge-m3`, GitX and
+CanvasX Studio, which brings NoteX: setup finds them and installs what is
+missing. No Docker: AutomatU runs its own Postgres, on this PC only, and starts
+it when it is needed. `uv tool uninstall automatu` takes the program away and
+leaves your data, in `.automatu` in your own folder.
+
+## Using it
 
 `automatu` alone opens the terminal: the name drawn large, where each letter is
 one server, solid while it runs. Type `/` for the commands, move with the arrow
 keys, or click a letter. The same commands work without it:
 
 ```
+automatu setup                             what is missing, installed; the database too
+automatu init sample                       a small finished project, to see a map in a minute
+automatu init                              the workflow in the project you are in: rules for agents, a canvas with a plan
+automatu bind <repo> <canvas> --totem "<plan totem>"      a canvas you have already
+automatu align <repo>                      make a map
 automatu status                            every server and its port
 automatu start | stop | restart [server]   one, or all when none is named
 automatu open studio                       its page in the browser
@@ -98,6 +105,16 @@ The environment goes before the file: `AUTOMATU_HOME`, `GITX_DIR`,
 another Postgres, such as the container in `docker-compose.yml`, leave out
 `automatu db create`. On Linux and macOS, AutomatU's own Postgres is installed
 with `".[dev,local]"`.
+
+### Working on AutomatU itself
+
+```
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\python -m pytest             Python tests
+node --test "web/*.test.js"                map view tests
+Copy-Item .venv\Scripts\automatu.exe ~\.local\bin      this copy is then the automatu of every folder
+```
 
 ### Agents at the desks
 
