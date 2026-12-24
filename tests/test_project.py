@@ -251,6 +251,15 @@ def test_the_doctor_tells_what_is_broken_from_what_is_only_stopped(pc):
     assert not commands.run("/doctor", out) and out.lines["sum"][1].startswith("notex needs a look")
 
 
+def test_a_program_that_is_missing_is_not_said_to_be_only_stopped(pc):
+    from automatu import connect, setup
+    pc.patch.setattr(connect, "AGENTS", ())
+    pc.patch.setattr(setup, "parts", lambda: (setup.Part("gitx", 5, lambda: (False, ""), None),))
+    pc.patch.setattr(doctor, "_tools", lambda name: name)
+    said = [f for f in doctor.checks() if f[0] == "gitx"]
+    assert said == [("gitx", False, "not on this PC: /setup")]
+
+
 def test_one_part_that_breaks_does_not_keep_the_doctor_from_the_others(pc):
     from automatu import connect, setup
     pc.up.add("database")

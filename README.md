@@ -64,7 +64,8 @@ Type `automatu stop all`, and then:
 ## Using it
 
 `automatu` alone opens the terminal: the name drawn large, where each letter is
-one server, solid while it runs. Type `/` for the commands, move with the arrow
+one server, solid while it runs: `automatu`, `ollama`, `gitx`, `studio`, `notex`,
+`ragx`, `canvasx`, and you, the U. Type `/` for the commands, move with the arrow
 keys, or click a letter. The same commands work without it:
 
 ```
@@ -82,11 +83,14 @@ automatu connect claude | antigravity      give the agent AutomatU, GitX and Not
 automatu doctor                            check that every part works
 ```
 
-The servers are `database`, `ollama`, `automatu`, `studio`, `notex`, `ragx` and
-`canvasx`. They go on when the terminal closes. Stopping one that others need,
-or that something else started, asks first. On Linux, where only the tests are run,
-the terminal is installed with `".[terminal]"`, and `setup` leaves Git, Node.js
-and Ollama to you.
+The servers are those seven and `database`, which has no letter: it starts with
+`automatu` and is seen in `automatu status`. They go on when the terminal closes.
+Stopping one that others need, or that something else started, asks first. `gitx`
+ties each decision to the commit that carries it out; agents read and record
+decisions without it.
+
+On Linux, where only the tests are run, the terminal is installed with
+`".[terminal]"`, and `setup` leaves Git, Node.js and Ollama to you.
 
 Where things are on a PC is in one file, `.automatu\settings.json` in your own
 folder. Every line in it can be left out:

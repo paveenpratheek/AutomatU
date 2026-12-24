@@ -4,6 +4,8 @@ changes nothing; what is stopped is said as stopped, not as broken.
 """
 from __future__ import annotations
 
+import json
+import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -28,6 +30,14 @@ def _database() -> str:
 def _model() -> str:
     from .embed import embed_model, embed_texts
     return f"{embed_model()} turned a sentence into {len(embed_texts(['does the search model work'])[0])} numbers"
+
+
+def _gitx() -> str:
+    with urllib.request.urlopen(servers.url("gitx") + "/health", timeout=10) as r:
+        said = json.load(r)
+    if said.get("service") != "gitx-broker":
+        raise RuntimeError(f"what answers on port {servers.port('gitx')} is not GitX")
+    return f"it watches the project {said['activeRepoName']}"
 
 
 def _notex() -> str:
@@ -86,15 +96,18 @@ def _projects(notex: bool) -> Iterator[Found]:
 
 def checks() -> Iterator[Found]:
     """Each part looked at in turn, so each can be said as it is known."""
+    lacking = set()
     for p in setup.parts():
         here, said = p.look()
         if not here:
+            lacking.add(p.id)
             yield p.id, False, f"{said or 'not on this PC'}: /setup"
     seen = servers.look()
-    asks = {"database": _database, "ollama": _model, "notex": _notex, "ragx": _ragx}
+    asks = {"database": _database, "ollama": _model, "gitx": _gitx, "notex": _notex, "ragx": _ragx}
     for s in servers.SERVERS:
         if not seen[s.id].running:
-            yield s.id, None, f"stopped: /start {s.id}"
+            if s.id not in lacking:            # it is said already, and starting it is not what helps
+                yield s.id, None, f"stopped: /start {s.id}"
         else:
             yield _asked(s.id, asks[s.id]) if s.id in asks else (s.id, True, f"answers on port {servers.port(s.id)}")
     for name in connect.GIVEN:
