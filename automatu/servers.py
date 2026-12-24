@@ -1,4 +1,4 @@
-"""The seven servers AutomatU runs on, each found, started and stopped from here -
+"""The servers AutomatU runs on, each found, started and stopped from here -
 for the terminal and for automatu start, stop and status (t-5699bcc7de).
 
 A server is running when something listens at its port, whoever started it. One
@@ -8,8 +8,8 @@ used as it is, and stopping it is asked about first (t-7af844deb5).
 
 Each is stopped the way it stops itself, so nothing it is writing is cut off:
 the database by Postgres's own program, AutomatU, NoteX and RAGX by asking them,
-and CanvasX Studio once its engines have ended. Only one that does not go in
-time is ended from outside.
+CanvasX Studio once its engines have ended, and GitX as it is, since it saves
+each thing as it changes. Only one that does not go in time is ended from outside.
 """
 from __future__ import annotations
 
@@ -45,12 +45,16 @@ SERVERS = (
     Server("database", "keeps the maps", usual=4),
     Server("ollama", "runs the search model", usual=3),
     Server("automatu", "draws the maps", needs="database", page=True, usual=12),
+    Server("gitx", "ties decisions to your commits", usual=3),
     Server("studio", "runs the canvas tools", page=True, usual=5),
     Server("notex", "lets agents read and write canvases", needs="studio", usual=6),
     Server("ragx", "answers from your documents", needs="studio", usual=8),
     Server("canvasx", "shows your canvases", needs="studio", page=True, usual=5),
 )
 BY_ID = {s.id: s for s in SERVERS}
+# The letters of the name before its U, in their order. The database has none: it
+# runs for AutomatU alone, which starts it, and is seen in /status (t-1073bed735).
+LETTERS = tuple(BY_ID[i] for i in ("automatu", "ollama", "gitx", "studio", "notex", "ragx", "canvasx"))
 STUDIO_PORTS = {"studio": 7075, "notex": 7781, "ragx": 7780, "canvasx": 9075}
 ENGINES = {"notex": "notex", "ragx": "rag"}      # what CanvasX Studio calls its two engines
 LONGEST = 90          # seconds a start is waited for
@@ -78,6 +82,8 @@ def port(id: str) -> int:
         return urllib.parse.urlsplit(settings.get("ollama")).port or 11434
     if id == "automatu":
         return int(os.environ.get("AUTOMATU_PORT") or 7790)
+    if id == "gitx":
+        return int(os.environ.get("GITX_BROKER_PORT") or 7771)       # the name GitX itself reads
     named = studio_config().get("ports")
     return int((named if isinstance(named, dict) else {}).get(id) or STUDIO_PORTS[id])
 
@@ -357,13 +363,14 @@ def start(id: str) -> None:
     elif id == "automatu":
         _wait_up(id, *_launch(id, [sys.executable, "-m", "automatu.cli", "serve", "--port", str(port(id))], settings.home(),
                               {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}))
-    elif id == "studio":
-        folder, node = Path(settings.get("studio")), program("node")
-        if not (folder / "studio" / "start.js").is_file():
-            raise NotHere("CanvasX Studio is not on this PC yet")
+    elif id in ("gitx", "studio"):
+        name, script, *words = {"gitx": ("GitX", "mcp/broker.js"), "studio": ("CanvasX Studio", "studio/start.js", "--no-open")}[id]
+        folder, node = Path(settings.get(id)), program("node")
+        if not (folder / script).is_file():
+            raise NotHere(f"{name} is not on this PC yet")
         if not node:
             raise NotHere("Node.js is not on this PC yet")
-        _wait_up(id, *_launch(id, [node, str(folder / "studio" / "start.js"), "--no-open"], folder))
+        _wait_up(id, *_launch(id, [node, str(folder / script), *words], folder))
     elif id == "canvasx":
         _wait_up(id, longest=15)       # CanvasX Studio serves it as it starts
     else:
@@ -543,8 +550,8 @@ def stop(id: str) -> None:
     elif id == "automatu":
         if not (_ask_automatu() and _wait_down(id, 20, seen.pid)):
             _end(seen.pid)
-    elif id == "studio":
-        _end(seen.pid, with_children=False)      # its engines are stopped by now; nothing it holds is unsaved
+    elif id in ("gitx", "studio"):
+        _end(seen.pid, with_children=False)      # nothing they hold is unsaved: the studio's engines are stopped by now, and a git GitX runs ends by itself
     elif id == "canvasx":
         if not seen.by_studio:     # another program's, on CanvasX's port
             _end(seen.pid, with_children=False)

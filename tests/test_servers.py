@@ -1,5 +1,5 @@
-"""Servers really started and stopped (t-7af844deb5): a stand-in for CanvasX
-Studio, a database and an AutomatU of the tests' own, and Ollama with an empty
+"""Servers really started and stopped (t-7af844deb5): stand-ins for CanvasX
+Studio and GitX, a database and an AutomatU of the tests' own, and Ollama with an empty
 folder, all on free ports. This PC's own are never touched."""
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
-from automatu import commands, localdb, servers, store
+from automatu import commands, doctor, localdb, servers, store
 
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
@@ -60,20 +60,25 @@ def pc(tmp_path, monkeypatch):
     (studio / "studio").mkdir(parents=True)
     (studio / "package.json").write_text('{"type": "module"}')
     shutil.copy(Path(__file__).parent / "stand_in_studio.js", studio / "studio" / "start.js")
-    names = ("database", "ollama", "automatu", "studio", "notex", "ragx", "canvasx")
-    at = dict(zip(names, free_ports(7)))
-    (studio / "studio.config.json").write_text(json.dumps({"ports": {k: at[k] for k in names[3:]}, "dataDir": str(root / "data")}))
-    (root / "settings.json").write_text(json.dumps({"studio": str(studio), "ollama": f"http://127.0.0.1:{at['ollama']}",
+    gitx = root / "gitx folder"
+    (gitx / "mcp").mkdir(parents=True)
+    (gitx / "package.json").write_text('{"type": "module"}')
+    shutil.copy(Path(__file__).parent / "stand_in_gitx.js", gitx / "mcp" / "broker.js")
+    names = ("database", "ollama", "automatu", "gitx", "studio", "notex", "ragx", "canvasx")
+    at = dict(zip(names, free_ports(8)))
+    (studio / "studio.config.json").write_text(json.dumps({"ports": {k: at[k] for k in names[4:]}, "dataDir": str(root / "data")}))
+    (root / "settings.json").write_text(json.dumps({"studio": str(studio), "gitx": str(gitx), "ollama": f"http://127.0.0.1:{at['ollama']}",
                                                     "database": f"postgresql://automatu:test@127.0.0.1:{at['database']}/automatu"}))
     monkeypatch.setenv("AUTOMATU_SETTINGS", str(root / "settings.json"))
     monkeypatch.setenv("AUTOMATU_HOME", str(root / "home"))
     monkeypatch.setenv("AUTOMATU_PORT", str(at["automatu"]))
-    for name in ("AUTOMATU_DB_URL", "OLLAMA_URL"):
+    monkeypatch.setenv("GITX_BROKER_PORT", str(at["gitx"]))
+    for name in ("AUTOMATU_DB_URL", "OLLAMA_URL", "GITX_DIR"):
         monkeypatch.delenv(name, raising=False)
     assert {k: servers.port(k) for k in names} == at, "the settings of this test, not of this PC"
     monkeypatch.root = root
     yield monkeypatch
-    for id in ("ragx", "notex", "studio", "automatu", "ollama"):
+    for id in ("ragx", "notex", "studio", "gitx", "automatu", "ollama"):
         servers._end(servers._listening().get(at[id]))
 
 
@@ -111,6 +116,27 @@ def test_servers_go_on_when_a_closed_tab_ends_all_that_was_started_from_it(pc):
     tab.communicate(timeout=10)
     servers._wait_up("ragx", longest=20)
     assert running() == {"studio", "notex", "ragx", "canvasx"} and servers.look()["studio"].ours
+
+
+@needs_node
+def test_gitxs_server_is_started_restarted_and_stopped(pc):
+    out = Said()
+    assert commands.run("/start gitx", out) and running() == {"gitx"}, out.lines
+    before = servers.look()["gitx"]
+    assert before.ours and servers.last_lines("gitx") == ["the stand-in for GitX is up"]
+    assert doctor._gitx() == "it watches the project a project"
+    assert commands.run("/restart gitx", out) and servers.look()["gitx"].pid != before.pid
+    assert commands.run("/stop gitx", out) and not out.asked and running() == set()
+
+
+@needs_node
+def test_gitxs_server_started_by_something_else_is_asked_about(pc):
+    p = subprocess.Popen([NODE, str(pc.root / "gitx folder" / "mcp" / "broker.js")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    servers._wait_up("gitx", longest=20)
+    out = Said()
+    assert commands.run("/stop gitx", out) and out.asked == ["gitx was started by something else, not from here. Stop gitx?"]
+    p.wait(5)
+    assert running() == set()
 
 
 def test_a_program_that_has_ended_but_is_still_listed_does_not_count_as_running(monkeypatch):
@@ -194,10 +220,12 @@ def test_one_that_ends_as_it_starts_says_why(pc):
 def test_a_program_that_is_not_on_this_pc_is_said_so(pc):
     pc.setattr(servers, "program", lambda name: None)
     shutil.rmtree(pc.root / "studio folder" / "studio")
+    shutil.rmtree(pc.root / "gitx folder" / "mcp")
     out = Said()
     assert not commands.run("/start all", out)
     assert out.lines["database"][1] == "cannot start: the database has not been made yet"
     assert out.lines["ollama"][1] == "cannot start: Ollama is not on this PC yet"
+    assert out.lines["gitx"][1] == "cannot start: GitX is not on this PC yet"
     assert out.lines["studio"][1] == "cannot start: CanvasX Studio is not on this PC yet"
     assert out.lines["automatu"][1] == "waits for database" and out.lines["ragx"][1] == "waits for studio"
 

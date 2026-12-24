@@ -21,7 +21,7 @@ from textual.widgets import Input, Static
 
 from . import commands, lettering, servers, setup
 from .lettering import ACCENT, INK, SOFT
-from .servers import SERVERS, Seen
+from .servers import LETTERS, SERVERS, Seen
 
 GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"
 MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": (" ", SOFT)}
@@ -42,7 +42,7 @@ class Name(Static):
 
     def compose_name(self, width: int, height: int, seen: dict[str, Seen], levels: list[float], under: list[str], picked: int | None) -> None:
         size = lettering.fitting(width, height)
-        ids = [s.id for s in SERVERS]
+        ids = [s.id for s in LETTERS]
         if size is None:            # no room for letters: the servers in a line of words
             t = Text()
             t.append("Automat", INK)
@@ -286,7 +286,7 @@ class Terminal(App):
         self.write(Text("> automatu"), "command first")
         on, off = self._split()
         t = Text("■ ", INK) if on else Text("□ ", SOFT)
-        t.append({0: "Nothing is running.", 1: f"{on[0]} is running." if on else ""}.get(len(on), f"{len(on)} servers are running."), WORDS)
+        t.append({0: "Only the database is running." if self.seen["database"].running else "Nothing is running.", 1: f"{on[0]} is running." if on else ""}.get(len(on), f"{len(on)} servers are running."), WORDS)
         if self.query_one(Name).spans:
             t.append(" Each letter above is one server; the U is you.", WORDS)
         self.write(t)
@@ -318,7 +318,7 @@ class Terminal(App):
         self.offer("/setup")
 
     def _split(self) -> tuple[list[str], list[str]]:
-        return [i for i in commands.IDS if self.seen[i].running], [i for i in commands.IDS if not self.seen[i].running]
+        return [s.id for s in LETTERS if self.seen[s.id].running], [s.id for s in LETTERS if not self.seen[s.id].running]
 
     def moves(self, id: str, how: str) -> None:
         if how:
@@ -351,20 +351,20 @@ class Terminal(App):
         self.draw_hints()
 
     def draw_name(self) -> None:
-        under = [self.busy[s.id][0] if s.id in self.busy else str(servers_port(s.id)) if self.seen[s.id].running else "stopped" for s in SERVERS]
-        self.query_one(Name).compose_name(self.size.width, self.size.height, self.seen, [self.level(s.id) for s in SERVERS], under, self.picked)
+        under = [self.busy[s.id][0] if s.id in self.busy else str(servers_port(s.id)) if self.seen[s.id].running else "stopped" for s in LETTERS]
+        self.query_one(Name).compose_name(self.size.width, self.size.height, self.seen, [self.level(s.id) for s in LETTERS], under, self.picked)
 
     def draw_strip(self) -> None:
         lead, acts = self.query_one("#lead", Static), self.query_one("#acts", Static)
         t = Text()
         if self.picked is None:
             on, off = self._split()
-            t.append(f"{len(on)} of {len(SERVERS)} running", Style(bold=True, color=INK))
+            t.append(f"{len(on)} of {len(LETTERS)} running", Style(bold=True, color=INK))
             t.append(" Everything is up." if not off else " Type /start to light the name." if not on
                      else f" {commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped.", "#B4B7BF")
             acts.update("")
         else:
-            s = SERVERS[self.picked]
+            s = LETTERS[self.picked]
             now = self.seen[s.id]
             t.append(s.id, Style(bold=True, color=INK))
             t.append(f" {s.does}" + (f", on port {servers_port(s.id)}" + ("" if now.ours else ", started by something else") if now.running else ", stopped"), "#B4B7BF")
@@ -375,7 +375,7 @@ class Terminal(App):
         """What can be done with the letter picked: the word, its key, the command."""
         if self.picked is None:
             return []
-        s = SERVERS[self.picked]
+        s = LETTERS[self.picked]
         if not self.seen[s.id].running:
             return [("Start", "s", "start"), ("Logs", "l", "logs")]
         return [("Restart", "r", "restart"), ("Stop", "x", "stop"), *([("Open", "o", "open")] if s.page else []), ("Logs", "l", "logs")]
@@ -387,7 +387,7 @@ class Terminal(App):
             below = self.query_one(Options).below
             keys = [("↑ ↓", f"choose, {below} more below" if below else "choose"), ("Tab", "fill in"), ("Enter", "run"), ("Esc", "close")]
         elif self.picked is not None:
-            keys = [("← →", "next letter"), ("Enter", "stop" if self.seen[SERVERS[self.picked].id].running else "start"), ("Esc", "back")]
+            keys = [("← →", "next letter"), ("Enter", "stop" if self.seen[LETTERS[self.picked].id].running else "start"), ("Esc", "back")]
         else:
             keys = [("/", "commands"), ("← →", "pick a server"), ("↑", "last command"), ("mouse", "click any letter"), ("Ctrl+C", "leave")]
         t = Text(no_wrap=True)
@@ -459,13 +459,13 @@ class Terminal(App):
             elif typed.strip():
                 self.run_typed(typed)
             elif self.picked is not None:
-                self.action_act("stop" if self.seen[SERVERS[self.picked].id].running else "start")
+                self.action_act("stop" if self.seen[LETTERS[self.picked].id].running else "start")
         elif key in ("up", "down"):
             self.back = max(0, min(len(self.past), self.back + (1 if key == "up" else -1)))
             # Without its slash, so the list of commands does not open over it.
             self.fill_in(self.past[-self.back].removeprefix("/") if self.back else "")
         elif not typed and key in ("left", "right"):
-            n = len(SERVERS)
+            n = len(LETTERS)
             self.picked = (0 if key == "right" else n - 1) if self.picked is None else (self.picked + (1 if key == "right" else -1)) % n
         elif not typed and self.picked is not None and char in [k for _, k, _ in self.actions()]:
             self.action_act(next(verb for _, k, verb in self.actions() if k == char))
@@ -477,7 +477,7 @@ class Terminal(App):
     # -------------------------------------------------------------- the mouse
 
     def on_name_picked(self, event: Name.Picked) -> None:
-        if event.at == len(SERVERS):         # the U: the user
+        if event.at == len(LETTERS):         # the U: the user
             self.picked = None
             self.fill_in("/")
         else:
@@ -498,7 +498,7 @@ class Terminal(App):
 
     def action_act(self, verb: str) -> None:
         if self.picked is not None:
-            self.run_typed(f"/{verb} {SERVERS[self.picked].id}")
+            self.run_typed(f"/{verb} {LETTERS[self.picked].id}")
         self.prompt.focus()
 
     def action_answer(self, yes: bool) -> None:

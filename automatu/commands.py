@@ -135,7 +135,7 @@ def _going(want: list[str], seen: dict[str, Seen]) -> list[str]:
     if "canvasx" in want and seen["canvasx"].by_studio and "studio" not in want:
         want = [*want, "studio"]
     all_ = {i for w in want for i in (w, *_under(w, seen)) if seen[i].running}
-    return [i for i in ("ragx", "notex", "studio", "canvasx", "automatu", "ollama", "database") if i in all_]
+    return [i for i in ("ragx", "notex", "studio", "canvasx", "gitx", "automatu", "ollama", "database") if i in all_]
 
 
 def _question(want: list[str], going: list[str], seen: dict[str, Seen], everything: bool) -> str:
