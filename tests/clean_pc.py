@@ -12,30 +12,35 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
 
 DONE: list[str] = []
+sys.stdout.reconfigure(encoding="utf-8")            # GitHub's Windows gives a program an older alphabet, without the squares
 
 
 def typed(*words: str, minutes: float = 3, says: str = "") -> str:
     """One command as a user types it. Stops everything here when it fails, or does not say what it should."""
     line, began = "automatu " + " ".join(words), time.monotonic()
     print(f"\n> {line}", flush=True)
+    said, late = [], threading.Event()
     p = subprocess.Popen([str(Path(sys.executable).with_name("automatu.exe")), *words], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
-    try:
-        said = p.communicate(timeout=minutes * 60)[0].decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        p.kill()
-        print(p.communicate()[0].decode("utf-8", "replace"))
+    clock = threading.Timer(minutes * 60, lambda: (late.set(), p.kill()))
+    clock.start()
+    for part in p.stdout:                             # shown as it comes, so a run that hangs shows where
+        said.append(part.decode("utf-8", "replace").rstrip())
+        print(said[-1], flush=True)
+    p.wait()
+    clock.cancel()
+    if late.is_set():
         raise SystemExit(f"{line} did not end in {minutes:g} minutes")
-    print(said, flush=True)
-    if p.returncode or says not in said:
+    if p.returncode or says not in "\n".join(said):
         raise SystemExit(f"{line} ended with {p.returncode}" + (f", and should say: {says}" if says else ""))
     DONE.append(f"| `{line}` | {time.monotonic() - began:.0f} s |")
-    return said
+    return "\n".join(said)
 
 
 def choose_canvas_folder(folder: Path) -> str:
