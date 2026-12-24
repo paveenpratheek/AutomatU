@@ -1,6 +1,7 @@
 """AutomatU's own Postgres (t-3609e85ad5), made for real in a temporary folder on
 a free port: never the user's own database, and never its port."""
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,8 +25,12 @@ def free_port() -> int:
 
 @pytest.fixture(scope="module")
 def own(tmp_path_factory):
-    """A database of its own under a folder with a space in its name, as the user's folders have."""
-    before = {k: os.environ.get(k) for k in ("AUTOMATU_HOME", "AUTOMATU_DB_URL")}
+    """A database of its own under a folder with a space in its name, as the
+    user's folders have, and on Windows with the PATH of an ordinary window,
+    which has none of Git's inner folders."""
+    before = {k: os.environ.get(k) for k in ("AUTOMATU_HOME", "AUTOMATU_DB_URL", "PATH")}
+    if sys.platform == "win32":
+        os.environ["PATH"] = os.pathsep.join([r"C:\Windows\System32", r"C:\Windows", str(Path(shutil.which("node") or sys.executable).parent)])
     store.close()
     os.environ["AUTOMATU_HOME"] = str(tmp_path_factory.mktemp("own db"))
     url = os.environ["AUTOMATU_DB_URL"] = f"postgresql://automatu:test@127.0.0.1:{free_port()}/automatu"
@@ -48,6 +53,16 @@ def test_it_is_made_with_a_password_and_takes_every_migration(own):
     kept = dict(store.db().execute("SELECT name, setting FROM pg_settings WHERE name IN "
                                    "('listen_addresses','wal_sync_method','io_method','fsync','TimeZone')").fetchall())
     assert kept == {"TimeZone": "UTC", "listen_addresses": "127.0.0.1", "wal_sync_method": "fsync", "io_method": "sync", "fsync": "on"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only its package for Windows lacks a file")
+def test_without_git_it_is_said_what_is_missing_and_nothing_is_made(own, monkeypatch, tmp_path):
+    from automatu import servers
+    monkeypatch.setattr(servers, "program", lambda name: None)
+    monkeypatch.setenv("AUTOMATU_HOME", str(tmp_path / "new"))
+    with pytest.raises(RuntimeError, match="comes with Git for Windows"):
+        localdb.create(own)
+    assert not (tmp_path / "new").exists()
 
 
 def test_a_folder_that_holds_anything_is_never_made_over(own):

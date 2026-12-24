@@ -30,6 +30,7 @@ from psycopg.conninfo import conninfo_to_dict
 from . import settings
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
+LEFT_OUT = "libwinpthread-1.dll"      # postgres.exe asks Windows for it, and its package comes without it (t-ae60cda173)
 START_TIMEOUT = 40  # seconds: a start after a crash reads its log back first
 
 # Added to the settings initdb writes. Times come back in UTC, as from any other
@@ -93,7 +94,28 @@ def serves(url: str) -> bool:
     return at.get("host") in LOCAL and int(at.get("port") or 5432) == port()
 
 
-def _run(program: str, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
+def _env() -> dict[str, str] | None:
+    """The environment that makes or starts the server. On Windows it names the
+    folder where Git keeps the file postgres.exe lacks, which no ordinary
+    window has in its PATH: AutomatU needs Git anyway (t-6700895569)."""
+    if sys.platform != "win32" or (programs() or Path()).joinpath(LEFT_OUT).is_file():
+        return None
+    from . import servers
+    if git := servers.program("git"):
+        try:
+            said = subprocess.run([git, "--exec-path"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                                  creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()        # Git/mingw64/libexec/git-core
+        except (OSError, subprocess.SubprocessError):
+            said = ""
+        folder = Path(said).parent.parent / "bin"
+        if (folder / LEFT_OUT).is_file():
+            return {**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"}
+    if any((Path(p) / LEFT_OUT).is_file() for p in os.get_exec_path()):
+        return None
+    raise RuntimeError(f"AutomatU's own database needs a file that comes with Git for Windows ({LEFT_OUT}), and it was not found: /setup installs Git")
+
+
+def _run(program: str, *args: str, timeout: float = 60, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One of Postgres's programs, with no window, holding none of this
     program's handles, and outside its job on Windows: a server started by an
     agent's MCP server must neither keep the agent's pipes open nor end with it."""
@@ -102,7 +124,7 @@ def _run(program: str, *args: str, timeout: float = 60) -> subprocess.CompletedP
         raise RuntimeError('Postgres is not installed with AutomatU: pip install "automatu[local]"')
     exe = b / (program + (".exe" if sys.platform == "win32" else ""))
     with tempfile.TemporaryFile() as said:   # a file, not a pipe: the server would hold a pipe open
-        how: dict = {"stdin": subprocess.DEVNULL, "stdout": said, "stderr": subprocess.STDOUT, "timeout": timeout}
+        how: dict = {"stdin": subprocess.DEVNULL, "stdout": said, "stderr": subprocess.STDOUT, "timeout": timeout, "env": env}
         if sys.platform == "win32":
             quiet = subprocess.CREATE_NO_WINDOW
             try:
@@ -150,7 +172,7 @@ def start() -> None:
     Started by several programs at once, it is started once."""
     if not made():
         raise RuntimeError("AutomatU has no database of its own on this PC yet: make it with 'automatu db create'")
-    until = time.monotonic() + START_TIMEOUT
+    env, until = _env(), time.monotonic() + START_TIMEOUT
     with _alone(until + START_TIMEOUT):
         since = log().stat().st_size if log().exists() else 0
         why, final = "", False
@@ -161,7 +183,7 @@ def start() -> None:
             if final or time.monotonic() > until and (why or running()):
                 why = why[-300:] or "it is running but takes no connections"
                 raise RuntimeError(f"AutomatU's own database would not start: {why} - its log is {log()}")
-            r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20)
+            r = _run("pg_ctl", "-D", str(data()), "-l", str(log()), "-w", "-t", str(START_TIMEOUT), "start", timeout=START_TIMEOUT + 20, env=env)
             said = _last_error(since)
             why = said or " ".join(r.stdout.split()) or f"pg_ctl ended with {r.returncode}"
             # Tried again when the server itself said nothing - another start of
@@ -253,13 +275,14 @@ def create(url: str) -> Path:
     d = data()
     if d.exists() and any(d.iterdir()):
         raise ValueError(f"there is already something in {d}, so nothing was made")
+    env = _env()
     d.parent.mkdir(parents=True, exist_ok=True)
     fd, secret = tempfile.mkstemp(dir=d.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(password)
         r = _run("initdb", "-D", str(d), "-U", user, "--pwfile", secret, "--auth", "scram-sha-256", "--encoding", "UTF8",
-                 "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180)
+                 "--locale", "C", "--locale-provider", "builtin", "--builtin-locale", "C.UTF-8", timeout=180, env=env)
     finally:
         os.unlink(secret)
     if r.returncode:

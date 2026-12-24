@@ -319,7 +319,7 @@ def parts() -> tuple[Part, ...]:
         Part("ollama", 2109, _ollama, _winget("Ollama.Ollama", "ollama.com/download"), winget=True),
         Part("gitx", 5, _gitx, _get_gitx, ("git", "node.js")),
         Part("canvasx studio", 80, _studio, _get_studio, ("git", "node.js")),
-        Part("database", 0, _database, _make_database),
+        Part("database", 0, _database, _make_database, ("git",)),
         Part(OWN_MODEL, MB[OWN_MODEL], _model(lambda: OWN_MODEL), lambda say: download(OWN_MODEL, say), ("ollama",)),
     ]
     if ragx != OWN_MODEL:
