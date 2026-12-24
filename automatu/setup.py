@@ -263,7 +263,7 @@ def _tagged(name: str) -> str:
 
 
 def _ask_ollama(route: str, body: dict | None = None, timeout: float = 10):
-    req = urllib.request.Request(settings.get("ollama").rstrip("/") + route, data=None if body is None else json.dumps(body).encode(),
+    req = urllib.request.Request(settings.ollama() + route, data=None if body is None else json.dumps(body).encode(),
                                  headers={"content-type": "application/json"})
     return urllib.request.urlopen(req, timeout=timeout)
 

@@ -628,8 +628,7 @@ class Manager:
             if self._hold is not None and not self._hold.closed:
                 return True
             import psycopg
-            from .store import DB_URL
-            conn = psycopg.connect(os.environ.get("AUTOMATU_DB_URL", DB_URL), autocommit=True, connect_timeout=5)
+            conn = psycopg.connect(settings.get("database"), autocommit=True, connect_timeout=5)
             if conn.execute("SELECT pg_try_advisory_lock(hashtext('automatu-desk-agents'))").fetchone()[0]:
                 self._hold = conn
                 return True

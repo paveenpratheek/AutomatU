@@ -166,6 +166,58 @@ def test_the_box_left_behind_is_told_also_when_a_running_automatu_found_it_first
     assert sample.make(lambda *a: None) == {"folder": folder, "map": {"repo": str(folder), "placed": 12, "regions": 12, "behind": 1}}
 
 
+def test_a_sample_that_stopped_half_way_goes_on_from_there(pc, tmp_path):
+    folder, maps, breaks = tmp_path / "home" / "sample" / sample.NAME, [], ["GitX", "Ollama"]
+
+    def lacking(folder, scripts):
+        def begin():
+            project.git(folder, "init", "--quiet")
+            (folder / "AGENTS.md").write_text("rules")
+            pc.bound[str(folder)] = {"canvas": sample.NAME, "totem": "Tea Timer Build Plan"}
+            return "made"
+        return [] if str(folder) in pc.bound else [project.Step("canvas", "", begin)]
+
+    def node(script, *a, given=None):
+        if sample.BUILT[1].thoughts[0]["text"] in (given or "") and "GitX" in breaks:
+            breaks.remove("GitX")
+            raise RuntimeError("GitX did not take it")
+        return '{"ok": true, "thoughts": [{"id": "t-1"}]}'
+
+    def make_map(f):
+        if "Ollama" in breaks:
+            breaks.remove("Ollama")
+            raise RuntimeError("Ollama is not answering")
+        maps.append(f)
+        return {"repo": f, "placed": 12, "regions": 12}
+    pc.patch.setattr(project, "lacking", lacking)
+    pc.patch.setattr(sample, "_node", node)
+    pc.patch.setattr(sample, "_tick", lambda *a: None)
+    pc.patch.setattr(sample.time, "sleep", lambda s: None)
+    pc.patch.setattr("automatu.maps.make_map", make_map)
+    pc.patch.setattr("automatu.maps.latest_map", lambda f: maps[-1] if maps else None)
+    pc.patch.setattr("automatu.notices.refresh", lambda repo: None)
+    pc.patch.setattr("automatu.notices.notices", lambda repo: {"count": 1})
+    for said in ("GitX did not take it", "Ollama is not answering"):
+        out = Out()
+        assert not commands.run("/init sample", out) and out.lines["failed"][1] == said and "end" not in out.lines
+    out = Out()
+    assert commands.run("/init sample", out) and "One box is behind" in out.lines["end"][1]
+    subjects = project.git(folder, "log", "--reverse", "--format=%s").splitlines()
+    assert subjects == [sample.RULES, *(c.subject for c in (*sample.BUILT, sample.LATER))], "each once, in order"
+    out = Out()
+    assert commands.run("/init sample", out) and "there already" in out.lines["end"][1] and len(maps) == 1
+
+
+def test_a_canvas_stays_inside_the_folder_of_canvases(pc):
+    for name in ("..", "", "a/b", "..\\up", "C:x", "nul", "COM1.x", "Shop."):
+        with pytest.raises(ValueError, match="cannot be called"):
+            project.make_canvas(name)
+    assert not list(Path(pc.folder).iterdir())
+    project.make_canvas("Console")
+    assert "Console" in pc.canvases
+    assert project.names_for(Path("Shop .."))["canvas"] == "Shop"
+
+
 def test_the_samples_steps_are_ticked_with_the_commit_of_each_box(monkeypatch, tmp_path):
     names, wrote = project.names_for(tmp_path / sample.NAME), []
     whole = project.filled("sample.xml", names).replace("</Canvas>", "") + project.filled("works.xml", names).split("\n", 1)[1]

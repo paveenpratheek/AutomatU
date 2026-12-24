@@ -12,16 +12,15 @@ what each is for.
 from __future__ import annotations
 
 import functools
-import os
 import threading
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import cites as citing, context, drawing, localdb, planner
+from . import cites as citing, context, drawing, localdb, planner, settings
 from .models import AgentsAnswer, BoxContext, CanvasesAnswer, CardCites, CardsAnswer, CiteAnswer, DesignAnswer, DrawAnswer, DrawCard, DrawFlow, DrawLine, DrawRegion, DrawTunnel, FindAnswer, NoticesAnswer, OutlineAnswer, ShelfAnswer, SinceAnswer
-from .store import DB_URL, migrate
+from .store import migrate
 
 
 _ready = threading.Lock()
@@ -204,7 +203,7 @@ def _wake_database() -> None:
     the desks that keep theirs in it find it up too (t-24f6dcef86). What goes
     wrong here is said by the first question that needs it."""
     try:
-        localdb.wake(os.environ.get("AUTOMATU_DB_URL", DB_URL))
+        localdb.wake(settings.get("database"))
     except Exception:
         pass
 

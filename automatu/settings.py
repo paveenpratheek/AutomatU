@@ -16,12 +16,15 @@ not be there, and no folder of anyone's PC is written in the code.
   calibrate         {folder: totem on the Harness canvas}, for automatu calibrate
 
 An environment variable goes before the file, as it did before there was one.
+Ask here each time a setting is used and never keep one from when AutomatU
+started: /setup and /model write new ones while it runs (t-643a1eb771).
 """
 from __future__ import annotations
 
 import json
 import os
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 ENV = {"home": "AUTOMATU_HOME", "gitx": "GITX_DIR", "studio": "AUTOMATU_STUDIO", "notex_runtime": "NOTEX_RUNTIME",
@@ -70,6 +73,24 @@ def get(key: str):
     return _env(key) or read().get(key) or _default(key)
 
 
+def ollama() -> str:
+    """Ollama's address, which may be another PC's. Python would open a file as readily as a web address."""
+    at = get("ollama").rstrip("/")
+    if urllib.parse.urlsplit(at).scheme not in ("http", "https"):
+        raise Unreadable(f"Ollama's address in AutomatU's settings is {at}: it must begin with http:// or https://")
+    return at
+
+
+def on_this_pc(address: str) -> str:
+    """An address that a program here wrote down for itself, as NoteX does. A
+    word that opens it goes along with every question, so nothing is sent
+    when the address is not on this PC."""
+    at = urllib.parse.urlsplit(str(address))
+    if at.scheme != "http" or at.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError(f"{address} is not an address on this PC, so nothing was sent to it")
+    return str(address).rstrip("/")
+
+
 def named(key: str) -> bool:
     """Whether the environment or the file names it, rather than its default."""
     return bool(_env(key) or read().get(key))
@@ -107,17 +128,20 @@ def notex() -> Path:
 
 
 def save(**changes) -> None:
-    """Writes these settings into the file, keeping the others; None takes one
-    out. Written beside it first, so a stop halfway never leaves half a file."""
+    """Writes these settings into the file, keeping the others; None takes one out."""
     if unknown := set(changes) - set(ENV):
         raise ValueError(f"not a setting: {', '.join(sorted(unknown))}")
     now = {k: v for k, v in {**read(), **changes}.items() if v is not None}
-    f = file()
+    put(file(), json.dumps(now, indent=2, ensure_ascii=False) + "\n")
+
+
+def put(f: Path, text: str) -> None:
+    """A file that only this user can read, written beside its place first, so a stop halfway never leaves half of it."""
     f.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix="settings.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=f.stem + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
-            out.write(json.dumps(now, indent=2, ensure_ascii=False) + "\n")
+            out.write(text)
         os.replace(tmp, f)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

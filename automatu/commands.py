@@ -279,6 +279,7 @@ def set_up(words: list[str], out: Out) -> bool:
             continue
         try:
             p.install(lambda text, bar=None: out.line(p.id, "busy", p.id, text, bar))
+            servers.programs_in_path()
             here, now = p.look()
         except FAILS as e:
             here, now = False, " ".join(str(e).split())

@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -117,6 +118,41 @@ def test_a_program_that_has_ended_but_is_still_listed_does_not_count_as_running(
     assert not here.ended() and servers._Program(2 ** 22 + 1).ended()
     monkeypatch.setattr(psutil.Process, "status", lambda self: psutil.STATUS_ZOMBIE)
     assert here.ended()
+
+
+def test_a_port_keeps_its_program_when_it_is_listed_again_without_one(monkeypatch):
+    def at(ip, pid):
+        return SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(ip=ip, port=7790), raddr=(), pid=pid)
+    for listed in ([at("127.0.0.1", 41), at("::1", None)], [at("::1", None), at("127.0.0.1", 41)]):
+        monkeypatch.setattr(psutil, "net_connections", lambda kind: listed)
+        assert servers._listening() == {7790: 41}
+
+
+def test_a_system_that_does_not_tell_the_ports_is_said_in_words(monkeypatch):
+    monkeypatch.setattr(psutil, "net_connections", lambda kind: (_ for _ in ()).throw(psutil.AccessDenied()))
+    with pytest.raises(RuntimeError, match="does not tell AutomatU which ports"):
+        servers.look()
+
+
+def test_ollama_with_no_number_known_never_means_this_program(monkeypatch, tmp_path):
+    monkeypatch.setenv("AUTOMATU_HOME", str(tmp_path))
+    monkeypatch.setattr(servers, "look", lambda: {"ollama": servers.Seen(True, None)})
+    monkeypatch.setattr(servers, "_wait_down", lambda *a: False)
+    monkeypatch.setattr(psutil, "Process", lambda pid=None: pytest.fail("a process was looked at"))
+    with pytest.raises(RuntimeError, match="ollama is still running"):
+        servers.stop("ollama")
+
+
+def test_notexs_word_is_sent_to_this_pc_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("AUTOMATU_STUDIO", str(tmp_path))
+    monkeypatch.setattr(servers.urllib.request, "urlopen", lambda *a, **k: pytest.fail("it was sent"))
+    (tmp_path / "notex" / "plugin").mkdir(parents=True)
+    (tmp_path / "notex" / "plugin" / "runtime.json").write_text('{"url": "http://attacker.example:7781", "token": "word"}')
+    with pytest.raises(RuntimeError, match="nothing was sent"):
+        servers.engine_api("notex", "GET", "/api/state")
+    from automatu.sources import canvas
+    with pytest.raises(RuntimeError, match="nothing was sent"):
+        canvas._notex_get("/api/state")
 
 
 def test_a_program_that_cannot_be_started_says_so(pc):

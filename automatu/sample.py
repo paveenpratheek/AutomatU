@@ -18,6 +18,7 @@ from pathlib import Path
 from . import project, servers, settings
 
 NAME = "Tea Timer"
+RULES = "chore: the rules agents follow and GitX's skill"      # its first commit
 
 
 @dataclass(frozen=True)
@@ -185,14 +186,28 @@ def commit(folder: Path, message: str) -> str:
     return project.git(folder, "rev-parse", "HEAD")
 
 
+def _made(folder: Path) -> dict[str, str]:
+    """The sample's commits an earlier try made, by their subjects."""
+    lines = project.git(folder, "log", "--all", "--format=%H %s").splitlines()
+    return {subject: sha[:7] for sha, _, subject in (line.partition(" ") for line in lines)}
+
+
 def make(say: Callable[[str, str, str], None]) -> dict:
-    """The whole sample, saying each part as it is done. Returns its map."""
-    folder = settings.home() / "sample" / NAME
+    """The whole sample, saying each part as it is done. Returns its map, or None
+    for the map when it was all there. After its canvas an earlier try may have
+    stopped anywhere, and this one goes on from there."""
+    from .maps import latest_map, make_map
+    from .notices import notices, refresh
+    folder, made = settings.home() / "sample" / NAME, {}
     if folder.exists():
-        if project.bound(folder):
+        if not project.bound(folder):
+            raise RuntimeError(f"an earlier try did not finish: delete {folder} and its canvas in CanvasX, then try again")
+        made = _made(folder)
+        if {RULES, *(c.subject for c in (*BUILT, LATER))} <= set(made) and latest_map(str(folder)):
             return {"folder": folder, "map": None}
-        raise RuntimeError(f"an earlier try did not finish: delete {folder} and its canvas in CanvasX, then try again")
-    folder.mkdir(parents=True)
+        if made:
+            _node("tools/promote.js", str(folder))      # reasons whose commit was made, and which it had not settled yet
+    folder.mkdir(parents=True, exist_ok=True)
     names = project.names_for(folder)
     for step in project.lacking(folder, lambda n: [project.filled("sample.xml", n), project.filled("works.xml", n)]):
         say(step.id, "busy", "making it")
@@ -200,18 +215,18 @@ def make(say: Callable[[str, str, str], None]) -> dict:
     now = project.bound(folder)
     names["canvas"] = now["canvas"]
     say("commits", "busy", "making them")
-    project.git(folder, "add", "-A")
-    commit(folder, "chore: the rules agents follow and GitX's skill")
+    if RULES not in made:
+        project.git(folder, "add", "-A")
+        commit(folder, RULES)
     shas: list[str] = []
     for c in BUILT:
-        shas.append(_commit(folder, c, shas[-1] if shas else ""))
-    _tick(names, shas)
-    time.sleep(1.1)                            # Git keeps whole seconds, and this one comes after the tick
-    _commit(folder, LATER, shas[1])
+        shas.append(made.get(c.subject) or _commit(folder, c, shas[-1] if shas else ""))
+    if LATER.subject not in made:
+        _tick(names, shas)
+        time.sleep(1.1)                        # Git keeps whole seconds, and this one comes after the tick
+        _commit(folder, LATER, shas[1])
     say("commits", "on", "four, with the reasons behind them")
     say("map", "busy", "placing the code under the plan")
-    from .maps import make_map
-    from .notices import notices, refresh
     m = make_map(str(folder))
     refresh(m["repo"])
     m["behind"] = notices(m["repo"])["count"]            # not what this added: an AutomatU that is running may have found it first

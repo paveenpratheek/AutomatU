@@ -132,8 +132,19 @@ class Seen:
     by_studio: bool = False   # run by the CanvasX Studio that is running, and gone when it goes
 
 
+def _connections() -> list:
+    try:
+        return psutil.net_connections("tcp")
+    except psutil.Error as e:           # macOS tells them only to an administrator
+        raise RuntimeError(f"this system does not tell AutomatU which ports are in use: {e}") from None
+
+
 def _listening() -> dict[int, int | None]:
-    return {c.laddr.port: c.pid for c in psutil.net_connections("tcp") if c.status == psutil.CONN_LISTEN and c.laddr.ip in HERE}
+    at: dict[int, int | None] = {}
+    for c in _connections():
+        if c.status == psutil.CONN_LISTEN and c.laddr.ip in HERE:
+            at[c.laddr.port] = c.pid or at.get(c.laddr.port)       # a port is listed once for each kind of address, not always with its program
+    return at
 
 
 def look() -> dict[str, Seen]:
@@ -195,7 +206,7 @@ def others_at_the_database() -> int:
     if seen.pid:
         mine.add(seen.pid)
     server = _listening().get(p)
-    using = {c.pid for c in psutil.net_connections("tcp") if c.raddr and c.raddr.port == p and c.raddr.ip in HERE and c.pid}
+    using = {c.pid for c in _connections() if c.raddr and c.raddr.port == p and c.raddr.ip in HERE and c.pid}
     try:
         served = {server, *(x.pid for x in psutil.Process(server).children(recursive=True))} if server else set()
     except psutil.Error:
@@ -317,6 +328,12 @@ def with_programs(more: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def programs_in_path() -> None:
+    """From here on Git, Node.js and Ollama are found by their names in this
+    program too, also when they were installed after its window was opened."""
+    os.environ["PATH"] = next(v for k, v in with_programs().items() if k.upper() == "PATH")
+
+
 def start(id: str) -> None:
     """Starts one server and comes back once it answers. What it needs runs
     already: commands.py sees to that."""
@@ -413,9 +430,10 @@ def engine_api(id: str, method: str, route: str, body: dict | None = None) -> di
     folder = Path(projects.get(ENGINES[id]) or Path(settings.get("studio")) / id)
     try:
         rt = json.loads((folder / "plugin" / "runtime.json").read_text(encoding="utf-8"))
-        if urllib.parse.urlsplit(rt["url"]).port != port(id):
+        at = settings.on_this_pc(rt["url"])
+        if urllib.parse.urlsplit(at).port != port(id):
             raise ValueError("it runs from another folder than the settings name")
-        req = urllib.request.Request(rt["url"] + route, method=method, data=None if method == "GET" else json.dumps(body or {}).encode(),
+        req = urllib.request.Request(at + route, method=method, data=None if method == "GET" else json.dumps(body or {}).encode(),
                                      headers={"content-type": "application/json", "x-notex-token" if id == "notex" else "x-rag-token": rt["token"]})
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.loads(r.read().decode("utf-8") or "{}")
@@ -516,7 +534,7 @@ def stop(id: str) -> None:
     elif id == "ollama":
         # Its tray program starts it again as soon as it ends, so that one goes first.
         try:
-            for p in psutil.Process(seen.pid).parents():
+            for p in psutil.Process(seen.pid).parents() if seen.pid else ():       # with no number psutil takes this program itself
                 if p.name().lower() == "ollama app.exe":
                     _end(p.pid, with_children=False)
         except psutil.Error:

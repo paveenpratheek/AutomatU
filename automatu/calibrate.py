@@ -22,7 +22,6 @@ from pathlib import Path
 
 from . import settings
 from .align import Numbers, Vote, decide, neighbours_of, rank_sections, vote
-from .embed import MODEL
 from .maps import CALIBRATION
 from .models import Calibration
 from .profile import region_vectors, section_vectors
@@ -219,7 +218,7 @@ def run(write: bool = False, log=print) -> dict:
     log(f"with Venn overlap: min_score {n.min_score}, min_margin {n.min_margin}, overlap {n.overlap} - {line(best)}")
 
     result = {
-        "made": date.today().isoformat(), "model": MODEL, "canvas": CANVAS, "repos": {Path(d).name: t for d, t in REPOS.items()}, "wrongCost": WRONG_COST,
+        "made": date.today().isoformat(), "model": settings.get("model"), "canvas": CANVAS, "repos": {Path(d).name: t for d, t in REPOS.items()}, "wrongCost": WRONG_COST,
         "minScore": n.min_score, "minMargin": n.min_margin, "overlap": n.overlap, "maxShared": MAX_SHARED,
         "result": {k: (round(best[k], 4) if isinstance(best[k], float) else best[k])
                    for k in ("known", "placed", "shared", "placements", "correct", "wrong", "precision", "coverage")} | {"top1": round(open_["top1"], 4)},

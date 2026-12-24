@@ -54,7 +54,9 @@ jobs:
       # A terminal opened afterwards knows only the folders Windows was told of, so those are all this one gets.
       - name: automatu typed in another folder - set up, started, tried and stopped
         run: |
-          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $told = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          # GitHub's machine keeps naming the folders of the Git and Node.js taken away, which a new PC does not.
+          $env:Path = ($told -split ';' | Where-Object { $_ -notmatch '\\(Git|nodejs|Ollama)(\\|$)' }) -join ';'
           $test = "$PWD\tests\clean_pc.py"
           Set-Location (New-Item -ItemType Directory "$env:RUNNER_TEMP\any folder")
           (Get-Command automatu).Source

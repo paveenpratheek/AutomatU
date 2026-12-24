@@ -18,6 +18,7 @@ def pc(tmp_path):
     uv = has / "uv.cmd"
     uv.write_text(f'''@echo off
 echo %*>> "{tmp_path}\\asked.txt"
+if "%2"=="dir" if exist "{tmp_path}\\old" exit /b 2
 if "%2"=="dir" echo {tmp_path}\\bin
 if "%2"=="install" if exist "{tmp_path}\\fails" exit /b 2
 exit /b 0
@@ -49,13 +50,24 @@ def test_run_again_it_leaves_the_path_as_it_is_and_installs_from_where_it_is_tol
     assert said.returncode == 0 and asked[0] == "tool dir --bin" and asked[1].endswith('"automatu @ https://example.com/a.zip"') and len(asked) == 2
 
 
+def test_a_folder_on_the_path_with_a_stroke_at_its_end_is_the_same_folder(pc, tmp_path):
+    said, asked = pc(on_path=f"{tmp_path}\\bin\\;")
+    assert said.returncode == 0 and "tool update-shell" not in asked
+
+
+def test_a_uv_that_does_not_say_where_it_puts_commands_stops_before_anything_changes(pc, tmp_path):
+    (tmp_path / "old").write_text("")
+    said, asked = pc()
+    assert asked == ["tool dir --bin"] and "uv did not say where it puts commands" in " ".join(said.stderr.split()) and "is installed" not in said.stdout
+
+
 def test_uv_is_fetched_from_its_makers_only_when_it_is_not_there(pc, tmp_path):
     fetched = tmp_path / "fetched.txt"
     assert pc()[0].returncode == 0 and not fetched.exists()
     (tmp_path / "asked.txt").unlink()
     said, asked = pc(here=False)
     assert said.returncode == 0 and asked[-1].startswith("tool install"), said.stderr
-    assert fetched.read_text().count("https://") == 1 and "irm https://astral.sh/uv/install.ps1 | iex" in fetched.read_text()
+    assert fetched.read_text().count("https://") == 1 and "irm https://astral.sh/uv/0.14.0/install.ps1 | iex" in fetched.read_text()
 
 
 def test_when_it_fails_it_says_so_and_the_users_window_stays_open(pc, tmp_path):

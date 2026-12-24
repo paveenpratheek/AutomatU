@@ -11,9 +11,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from . import settings
 from .align import Numbers, Vote, neighbours_of, place_regions
 from .binding import binding_of, plan_sections, remember_totem_id, repo_key
-from .embed import MODEL, text_hash
+from .embed import text_hash
 from .models import Calibration
 from .profile import region_vectors, section_vectors
 from .sources.canvas import Canvas, Section, read_canvas_script, sections
@@ -62,9 +63,9 @@ def calibrated() -> Numbers:
     except OSError:
         raise RuntimeError("no calibration.json yet: run the calibration before placing code")
     c = load_calibration(text)
-    if c.model != MODEL:
+    if c.model != (model := settings.get("model")):
         # Scores from two models live in different ranges: numbers from one never place another's vectors (t-ca3943cad2).
-        raise RuntimeError(f"calibration.json was calibrated on {c.model}, but AutomatU embeds with {MODEL}: "
+        raise RuntimeError(f"calibration.json was calibrated on {c.model}, but AutomatU embeds with {model}: "
                            "calibrate this model first (automatu calibrate --write)")
     v = Vote(top=c.vote.top, min_votes=c.vote.minVotes, share=c.vote.share) if c.vote else None
     return Numbers(min_score=c.minScore, min_margin=c.minMargin, overlap=c.overlap, max_shared=c.maxShared, vote=v)
@@ -105,7 +106,7 @@ def make_map(dir: str, numbers: Numbers | None = None) -> dict:
         run_id, made_at = conn.execute(
             "INSERT INTO map_run (repo, canvas, head, model, min_score, min_margin, overlap, regions, placed, sections, plan_hash) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id, made_at",
-            (key, b["canvas"], repo.head, MODEL, numbers.min_score, numbers.min_margin, numbers.overlap, len(places), placed, addresses,
+            (key, b["canvas"], repo.head, settings.get("model"), numbers.min_score, numbers.min_margin, numbers.overlap, len(places), placed, addresses,
              plan_hash(canvas.sections))).fetchone()
         with conn.cursor() as cur:
             cur.executemany(

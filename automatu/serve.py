@@ -21,6 +21,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
+from . import settings
 from .cloud_mcp import CloudMcpAsgi
 from .maps import latest_map, mapped_repos
 from .models import (AgentsAnswer, ArrangementSave, BindAsk, BindChange, CanvasAsk, CanvasChange, NearRepos, KdDeskAnswer, KdDeskChange, KdOverview, DeskRunDetail, DesksAnswer, GrantsSave, InterruptAnswer,
@@ -1073,8 +1074,7 @@ def serve(port: int = 7790, watch: bool = True, every: float = 4.0) -> None:
                 from .servers import stop_file
                 _stops.update(token=secrets.token_hex(24), server=self)
                 word = stop_file(port)
-                word.parent.mkdir(parents=True, exist_ok=True)
-                word.write_text(json.dumps({"pid": os.getpid(), "token": _stops["token"]}), encoding="utf-8")
+                settings.put(word, json.dumps({"pid": os.getpid(), "token": _stops["token"]}))
 
     # A question still being answered as it ends is given 5 seconds.
     server = Server(uvicorn.Config(app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=5))
@@ -1085,6 +1085,7 @@ def serve(port: int = 7790, watch: bool = True, every: float = 4.0) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        _stops.update(token="", server=None)
         if word:
             word.unlink(missing_ok=True)
         # Closing AutomatU takes every desk's agent off, with what it started (t-232d5f3a9a).

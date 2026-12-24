@@ -3,8 +3,8 @@
 #   irm https://raw.githubusercontent.com/paveenpratheek/AutomatU/main/install.ps1 | iex
 #
 # From then on automatu works in any folder. Run it again to get the newest version.
-# uv (docs.astral.sh/uv) does the installing and brings a Python of its own; it is
-# fetched from its makers when this PC has none. AUTOMATU_FROM names another place to
+# uv (docs.astral.sh/uv) does the installing and brings a Python of its own; when this
+# PC has none, the version AutomatU was tried with is fetched from its makers. AUTOMATU_FROM names another place to
 # install from, as the clean Windows test does.
 & {
     $ErrorActionPreference = 'Stop'
@@ -21,13 +21,14 @@
     $uv = Find-Uv
     if (-not $uv) {
         Write-Host 'Getting uv, which installs AutomatU ...'
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm https://astral.sh/uv/install.ps1 | iex"
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm https://astral.sh/uv/0.14.0/install.ps1 | iex"
         $uv = Find-Uv
         if (-not $uv) { throw 'uv could not be installed. See docs.astral.sh/uv, then run this line again.' }
     }
 
-    $bin = "$(& $uv tool dir --bin)".Trim()
-    if (($env:Path -split ';') -notcontains $bin) {
+    $bin = "$(& $uv tool dir --bin)".Trim().TrimEnd('\')
+    if ($LASTEXITCODE -or -not $bin) { throw 'uv did not say where it puts commands. Type: uv self update - then run this line again.' }
+    if (($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $bin) {
         & $uv tool update-shell                      # for every terminal opened from now on
         $env:Path = "$bin;$env:Path"                 # and for this one
     }

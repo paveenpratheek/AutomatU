@@ -54,10 +54,11 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import settings
+from . import servers, settings
+from .store import close, migrate
 
 try:
-    from .store import DB_URL, close, migrate
+    settings.read()
 except settings.Unreadable as e:   # said in words, before anything is started on the defaults
     sys.exit(f"automatu: {e}")
 
@@ -288,10 +289,8 @@ def _mcp(a) -> None:
 
 
 def _db(a) -> None:
-    import os
-
     from . import localdb
-    url = os.environ.get("AUTOMATU_DB_URL", DB_URL)
+    url = settings.get("database")
     if a.action == "create":
         print(f"made AutomatU's own database in {localdb.create(url)}, running on 127.0.0.1:{localdb.port()}")
     elif not localdb.made():
@@ -417,6 +416,7 @@ def main(argv: list[str] | None = None) -> int:
     ih.add_argument("--repo", default=".", help="repository folder (default: current directory)")
     ih.set_defaults(fn=_install_hooks)
     a = p.parse_args(argv)
+    servers.programs_in_path()
     try:
         if a.fn not in (_terminal, _command, _mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
             migrate()

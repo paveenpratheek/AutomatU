@@ -3,6 +3,7 @@ PC's own is looked at, started or stopped."""
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
@@ -266,6 +267,54 @@ def test_on_a_pc_where_something_is_missing_it_says_what_and_setup_is_on_the_lin
             await until(pilot, lambda: app.query_one(Prompt).value == "/start all", "and then the servers")
             assert done and "Everything is here." in text(app)
     asyncio.run(go())
+
+
+def test_what_is_missing_is_not_said_into_the_middle_of_a_command(world, monkeypatch):
+    git = setup.Part("git", 75, lambda: (False, ""), None)
+
+    async def go():
+        world()
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: app.welcomed)
+            app.run_typed("status")
+            app.first_time([(git, False, "")])
+            await pilot.pause()
+            assert "not on this PC" not in text(app)
+    asyncio.run(go())
+
+
+@shown()
+async def test_a_command_that_breaks_in_an_unknown_way_says_so_and_the_next_one_runs(app, pilot, w):
+    w.fails["studio"] = KeyError("surprise")
+    app.run_typed("start studio")
+    await until(pilot, lambda: "/start studio stopped at something unexpected: KeyError" in " ".join(text(app).split()), "it said what broke")
+    await until(pilot, lambda: not app.working, "it is free again")
+
+
+def test_closing_while_a_command_works_is_asked_for_twice(world, monkeypatch):
+    for closing in ("ctrl+c", "ctrl+q", "/quit"):
+        asyncio.run(_closed_twice(world, monkeypatch, closing))
+
+
+async def _closed_twice(world, monkeypatch, closing):
+    world("database")
+    go_on, begun = threading.Event(), threading.Event()
+    monkeypatch.setattr(servers, "start", lambda id: (begun.set(), go_on.wait(20)))
+
+    async def close(app, pilot):
+        app.run_typed(closing) if closing == "/quit" else await pilot.press(closing)
+        await pilot.pause()
+    app = Terminal()
+    async with app.run_test(size=(130, 40)) as pilot:
+        await until(pilot, lambda: app.welcomed)
+        app.run_typed("start ollama")
+        await until(pilot, begun.is_set, "it is under way")
+        await close(app, pilot)
+        assert app.is_running and "/start ollama is still working" in text(app)
+        await close(app, pilot)
+        assert not app.is_running
+        go_on.set()
 
 
 @shown()

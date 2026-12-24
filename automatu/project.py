@@ -26,6 +26,7 @@ MARK = "<!-- automatu: the workflow"
 OWNER = "automatu"
 SKILL = "gitx-workflow"
 SKILLS = (".claude/skills", ".agents/skills")          # Claude Code's folder, and Antigravity's
+NOT_NAMES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\.|$)", re.I)     # what Windows calls its own devices
 IGNORED = "# GitX: thoughts stay on this PC, the commit links are shared\n.gitx/*\n!.gitx/commits/\n"
 
 
@@ -78,6 +79,8 @@ def make_canvas(name: str) -> None:
     the code has moved past is found by when its words last changed. NoteX has
     no call that makes a canvas, so its folder is made as NoteX and CanvasX make
     theirs, and NoteX is asked to take it from there."""
+    if not name or name != name.strip(" .") or re.search(r'[\\/:*?"<>|]', name) or NOT_NAMES.match(name):
+        raise ValueError(f"a canvas cannot be called {name!r}: Windows gives no folder that name")
     at = Path(servers.engine_api("notex", "GET", "/api/state")["workspace"]) / name
     at.mkdir()                                         # one that is there already is somebody's
     (at / "fabric.json").write_text(json.dumps({"areas": [], "drawings": [], "files": [], "links": [], "totems": []}), encoding="utf-8")
@@ -86,7 +89,7 @@ def make_canvas(name: str) -> None:
 
 
 def names_for(folder: Path) -> dict[str, str]:
-    name = " ".join(re.sub(r'[\\/:*?"<>|{}]+', " ", folder.name).split()).strip(".") or "Project"
+    name = " ".join(re.sub(r'[\\/:*?"<>|{}]+', " ", folder.name).split()).strip(" .") or "Project"
     return {"name": name, "canvas": name, "plan": f"{name} Build Plan", "works": f"{name}: how it works"}
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -197,6 +198,37 @@ def test_a_new_database_gets_a_password_of_its_own_kept_in_the_settings(pc):
     assert made == [url] and url.endswith("@127.0.0.1:5433/automatu") and len(url.split(":")[2].split("@")[0]) >= 32
     part("database").install(lambda *a: None)
     assert made == [url, url], "a database the settings name already keeps its address and password"
+
+
+def test_what_setup_makes_is_known_at_once_in_the_window_it_ran_in(pc):
+    """The terminal is open from before /setup until after /init sample."""
+    from automatu import embed, localdb, store
+    asked = []
+    pc.setattr(localdb, "programs", lambda: Path("."))
+    pc.setattr(localdb, "create", lambda url: None)
+    pc.setattr(store, "_connect", lambda url: asked.append(url) or (_ for _ in ()).throw(RuntimeError("asked")))
+    pc.setattr(store, "_local", threading.local())
+    part("database").install(lambda *a: None)
+    with pytest.raises(RuntimeError, match="asked"):
+        store.db()
+    assert asked == [settings.get("database")] and "automatu:automatu@" not in asked[0]
+    settings.save(model="another-model")
+    assert embed.embed_model() == "another-model"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' installers leave an open window's PATH as it was")
+def test_a_program_setup_installs_is_found_by_its_name_afterwards(pc, tmp_path):
+    pc.setenv("PATH", str(tmp_path / "nothing"))
+    pc.setenv("ProgramFiles", str(tmp_path))
+    pc.setenv("LOCALAPPDATA", str(tmp_path))
+    node = tmp_path / "nodejs" / "node.exe"
+
+    def install(say):
+        node.parent.mkdir()
+        node.write_bytes(b"")
+    pc.setattr(setup, "parts", lambda: (setup.Part("node.js", 0, lambda: (node.exists(), ""), install),))
+    assert shutil.which("node") is None and commands.run("/setup", Out())
+    assert Path(shutil.which("node")) == node
 
 
 def test_a_program_that_fails_says_its_last_words_and_a_percentage_moves_the_bar(pc):

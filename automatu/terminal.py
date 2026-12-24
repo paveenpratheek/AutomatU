@@ -181,7 +181,7 @@ class Said:
 class Terminal(App):
     TITLE = "AutomatU"
     ENABLE_COMMAND_PALETTE = False
-    BINDINGS = [Binding("ctrl+q", "quit", priority=True), Binding("ctrl+c", "leave", priority=True)]
+    BINDINGS = [Binding("ctrl+q", "close", priority=True), Binding("ctrl+c", "leave", priority=True)]
     CSS = f"""
     Screen {{ background: {GROUND}; color: {INK}; layers: page; }}
     #name {{ padding: 1 0 0 2; height: auto; width: 100%; }}
@@ -221,7 +221,8 @@ class Terminal(App):
         self.back = 0                                      # how far into the past the line is
         self.asking: Said | None = None
         self.asked: Static | None = None
-        self.working = False
+        self.working = ""                                  # the command under way that changes something
+        self.warned = False                                # and that closing now stops it was said
         self.hint: Static | None = None                    # the welcome's word on what to type
         self.welcomed = False
         self.up = False                                    # its parts are in place
@@ -306,6 +307,8 @@ class Terminal(App):
             self.call_from_thread(self.first_time, parts)
 
     def first_time(self, parts: list) -> None:
+        if self.past:                           # something was typed while it looked, and what that says is not cut in two
+            return
         if self.hint is not None and "/start all" in str(self.hint.render()):
             self.hint.remove()                  # nothing can start yet
         said = Said(self)
@@ -508,7 +511,16 @@ class Terminal(App):
             self.copy_to_clipboard(marked)
             self.screen.clear_selection()
         else:
-            self.exit()
+            self.action_close()
+
+    def action_close(self) -> None:
+        """Closes the terminal. A command half way, such as /setup making the
+        database, would end with it, so that is said first and asked for twice."""
+        if self.working and not self.asking and not self.warned:
+            self.warned = True
+            self.write(Text(f"□ {self.working} is still working, and closing now stops it half way. Close once more to do it anyway.", WORDS))
+            return
+        self.exit()
 
     # -------------------------------------------------------------- running
 
@@ -522,7 +534,7 @@ class Terminal(App):
         if self.asking:
             self.answer(False)
         if name == "quit":
-            self.exit()
+            self.action_close()
             return
         if name == "clear":
             self.query_one("#said").remove_children()
@@ -533,11 +545,14 @@ class Terminal(App):
         if self.working and changes:
             said._line("wait", "off", "", "Still working on the last one. Try again in a moment.")
             return
-        self.working = self.working or changes
+        if changes:
+            self.working, self.warned = text, False
 
         def work() -> None:
             try:
                 commands.run(text, said)
+            except Exception as e:       # not one that commands.run knows how to say: without this it would end in silence
+                said.line("failed", "off", text=f"{text} stopped at something unexpected: {type(e).__name__}: {' '.join(str(e).split())}")
             finally:
                 if changes and self.is_running:
                     self.call_from_thread(self.done)
@@ -548,7 +563,7 @@ class Terminal(App):
             self.fill_in(typed)
 
     def done(self) -> None:
-        self.working = False
+        self.working, self.warned = "", False
         self.busy.clear()
         self.look_now()
         self.draw()

@@ -9,7 +9,6 @@ the package, so an installed AutomatU - the Cloud Run image - carries them too.
 """
 from __future__ import annotations
 
-import os
 import threading
 from pathlib import Path
 
@@ -19,7 +18,6 @@ from pgvector.psycopg import register_vector
 from . import localdb, settings
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-DB_URL = settings.get("database")
 CONNECT_TIMEOUT = 5  # seconds: a database that is not running is reported, not waited on
 
 _local = threading.local()
@@ -32,7 +30,7 @@ def db() -> psycopg.Connection:
     first when it is not running (t-24f6dcef86)."""
     conn = getattr(_local, "conn", None)
     if conn is None or conn.closed:
-        url = os.environ.get("AUTOMATU_DB_URL", DB_URL)
+        url = settings.get("database")
         try:
             conn = _connect(url)
         except psycopg.OperationalError as e:

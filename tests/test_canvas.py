@@ -73,7 +73,7 @@ def _workspace(tmp_path, monkeypatch, files, sources=None):
     (data / "config.json").write_text(json.dumps({"workspace": str(tmp_path / "ws")}))
     rt = tmp_path / "runtime.json"
     rt.write_text(json.dumps({"dataDir": str(data)}))
-    monkeypatch.setattr(canvas, "NOTEX_RUNTIME", str(rt))
+    monkeypatch.setenv("NOTEX_RUNTIME", str(rt))
     fab = tmp_path / "ws" / "Plan"
     (fab / "sources").mkdir(parents=True)
     (fab / "fabric.json").write_text(json.dumps({"files": files}))
