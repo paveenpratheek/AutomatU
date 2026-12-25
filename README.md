@@ -66,7 +66,8 @@ Type `automatu stop all`, and then:
 `automatu` alone opens the terminal: the name drawn large, where each letter is
 one server, solid while it runs: `automatu`, `ollama`, `gitx`, `studio`, `notex`,
 `ragx`, `canvasx`, and you, the U. Type `/` for the commands, move with the arrow
-keys, or click a letter. The same commands work without it:
+keys, or click a letter. While something works, a light runs above the line you type
+in, with what it is and for how long. The same commands work without the terminal:
 
 ```
 automatu setup                             what is missing, installed; the database too

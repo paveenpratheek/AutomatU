@@ -14,7 +14,7 @@ from textual import events       # noqa: E402
 from automatu import setup       # noqa: E402
 from automatu import commands, lettering, servers       # noqa: E402
 from automatu.servers import BY_ID, LETTERS, SERVERS, Seen       # noqa: E402
-from automatu.terminal import Name, Options, Prompt, Terminal       # noqa: E402
+from automatu.terminal import Name, Options, Prompt, Terminal, Working       # noqa: E402
 
 PORTS = {"database": 5433, "ollama": 11434, "automatu": 7790, "gitx": 7771, "studio": 7075, "notex": 7781, "ragx": 7780, "canvasx": 9075}
 
@@ -338,6 +338,102 @@ async def _closed_twice(world, monkeypatch, closing):
         go_on.set()
 
 
+def working(app) -> str:
+    return str(app.query_one(Working).render()).replace("■", "").strip()
+
+
+def lit(app) -> list[str]:
+    """The colours of the loading animation's squares, as they are now."""
+    return [str(s.style) for s in app.query_one(Working).render().spans][:8]
+
+
+@shown()
+async def test_while_a_server_starts_or_stops_a_light_runs_above_the_line(app, pilot, w):
+    """The database has no letter that could show it."""
+    go_on, start = threading.Event(), servers.start
+    servers.start = lambda id: (go_on.wait(20), start(id))
+    try:
+        assert not working(app)
+        room = app.query_one("#said").size.height
+        app.run_typed("restart database")
+        await until(pilot, lambda: working(app) == "Starting database", "it says what starts")
+        assert app.query_one("#said").size.height == room, "what was said does not jump"
+        line = app.query_one(Working).region
+        assert app.query_one("#said").region.bottom == line.y and line.bottom == app.query_one("#line").region.y
+        before = lit(app)
+        await until(pilot, lambda: lit(app) != before, "the light moves")
+        app.busy["database"] = ("starting", app.busy["database"][1] - 65)
+        await until(pilot, lambda: working(app).startswith("Starting database  1 min "), "it says for how long")
+    finally:
+        go_on.set()
+    await until(pilot, lambda: not app.working, "both are up again")
+    assert not working(app) and w.did == ["-automatu", "-database", "+database", "+automatu"]
+
+
+@shown()
+async def test_while_a_question_is_open_no_light_runs_for_the_one_that_asks(app, pilot, w):
+    go_on, stop = threading.Event(), servers.stop
+    servers.stop = lambda id: (go_on.wait(20), stop(id))
+    try:
+        app.run_typed("stop database")
+        await until(pilot, lambda: app.asking is not None, "it asks, for AutomatU needs it")
+        app.under_way[app.asking] = ("/stop", 0)          # as if it had been open for long
+        app.draw_working()
+        assert not working(app), "it is the user's turn"
+        await pilot.press("y")
+        await until(pilot, lambda: working(app) == "Stopping automatu", "it works again, and the wait is not counted")
+    finally:
+        go_on.set()
+    await until(pilot, lambda: not app.working, "both stopped")
+
+
+@shown(size=(60, 14))
+async def test_a_command_that_only_looks_has_the_light_too_and_a_small_window_gives_it_room(app, pilot, w):
+    from automatu import doctor
+    go_on, checks = threading.Event(), doctor.checks
+
+    def slow():
+        go_on.wait(20)
+        yield "database", True, "answers"
+    doctor.checks = slow
+    try:
+        assert not app.query_one(Working).display, "in a small window its line is not kept free"
+        app.run_typed("doctor")
+        await until(pilot, lambda: working(app) == "Working on /doctor", "it says so")
+        assert app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
+        await pilot.press("slash")
+        await until(pilot, lambda: app.query_one(Options).display, "the commands open over it")
+        assert app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
+        go_on.set()
+        await until(pilot, lambda: not app.under_way, "it is done")
+        assert not app.query_one(Working).display
+    finally:
+        go_on.set()
+        doctor.checks = checks
+
+
+@shown()
+async def test_what_is_done_at_once_shows_no_light(app, pilot, w):
+    app.run_typed("status")
+    app.draw_working()
+    assert not working(app)
+    await until(pilot, lambda: not app.under_way, "it is done")
+    assert not working(app)
+
+
+def test_the_first_look_at_the_servers_has_the_light(world, monkeypatch):
+    async def go():
+        world("database")
+        go_on, look = threading.Event(), servers.look
+        monkeypatch.setattr(servers, "look", lambda: (go_on.wait(20), look())[1])
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: working(app) == "Looking at the servers", "it says so")
+            go_on.set()
+            await until(pilot, lambda: app.welcomed and not working(app), "it is gone with the answer")
+    asyncio.run(go())
+
+
 @shown()
 async def test_a_slash_opens_the_commands_and_keys_choose_and_run_one(app, pilot, w):
     await pilot.press("slash")
@@ -414,6 +510,34 @@ async def test_leaving_stops_nothing(app, pilot, w):
     await pilot.press("ctrl+c")
     await pilot.pause()
     assert not app.is_running and not w.did
+
+
+def test_the_line_stays_in_the_window_at_every_height(world):
+    async def go():
+        world("database")
+        for high in (12, 16, 19, 20, 22, 23, 24, 29, 30, 34):
+            app = Terminal()
+            async with app.run_test(size=(80, high)) as pilot:
+                await until(pilot, lambda: app.welcomed)
+                await pilot.press("slash")
+                for light in (False, True):
+                    if light:
+                        app.under_way[None] = ("/doctor", 0)
+                        app.draw_working()
+                    await pilot.pause(0.05)
+                    line = app.query_one("#line").region
+                    assert app.query_one(Options).display and line.bottom <= high, f"{high} lines, {light}: the line ends at {line.bottom}"
+                    assert not light or app.query_one(Working).region.bottom <= line.y
+    asyncio.run(go())
+
+
+@shown((130, 45))
+async def test_a_window_made_smaller_is_drawn_for_the_size_it_has_now(app, pilot, w):
+    big = app.query_one(Name).spans
+    await pilot.resize_terminal(100, 12)
+    await until(pilot, lambda: app.query_one("#line").region.bottom == 12 and not app.query_one(Name).spans, "drawn for 12 lines")
+    await pilot.resize_terminal(130, 45)
+    await until(pilot, lambda: app.query_one("#hints").region.bottom == 45 and app.query_one(Name).spans == big, "and for 45 again")
 
 
 @shown((80, 24))
