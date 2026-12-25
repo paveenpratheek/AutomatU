@@ -15,6 +15,7 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.color import Color
 from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, Static
@@ -28,6 +29,11 @@ MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": 
 SHOWN = 7            # options shown at once: more where a tall window has room, fewer in a low one
 KEPT = 400           # lines kept above the prompt
 BAR = 24             # characters of a bar
+SQUARES = len(lettering.WORD)      # of the loading animation: one for each letter of the name
+# The light that runs through them, from its head to the end of its tail.
+LIGHT = [Color.parse(LINE).blend(Color.parse(ACCENT), part).hex for part in (1, 0.65, 0.35)]
+TIGHT = 30           # lines of a window that has none to spare
+BLINK = 0.25         # seconds: what is done sooner needs no animation
 
 
 class Name(Static):
@@ -92,9 +98,9 @@ class Options(Static):
 
     first = below = 0
 
-    def show(self, options: list[commands.Option], at: int, width: int, height: int) -> None:
+    def show(self, options: list[commands.Option], at: int, width: int, height: int, taken: int = 0) -> None:
         self.display = bool(options)
-        rows = max(3, min(max(SHOWN, height - 27), height - 9))     # 27: the largest name, the line, and a few of the last answers
+        rows = max(3, min(max(SHOWN, height - 27), height - 9) - taken)     # 27: the largest name, the line, and a few of the last answers
         self.first = max(0, min(at - rows + 2, len(options) - rows))
         shown = options[self.first:self.first + rows]
         self.below = len(options) - self.first - len(shown)
@@ -128,6 +134,32 @@ class Prompt(Input):
             event.prevent_default()
             return
         await super()._on_key(event)
+
+
+class Working(Static):
+    """The loading animation above the line, with what is under way and since when
+    (t-21372b460e). Its line is kept while nothing is, so what was said does not
+    jump; only a window with no line to spare has it just while something is."""
+
+    step = 0
+
+    def show(self, what: str, seconds: float, moves: bool) -> None:
+        self.step = (self.step + 1) % (SQUARES + len(LIGHT))
+        t = Text(no_wrap=True)
+        for n in range(SQUARES):
+            behind = self.step - n
+            t.append("■", ACCENT if not moves else LIGHT[behind] if 0 <= behind < len(LIGHT) else LINE)
+        t.append(f"  {what}", WORDS)
+        if seconds >= 1:
+            t.append("  " + (f"{int(seconds // 60)} min " if seconds >= 60 else "") + f"{int(seconds % 60)} s", SOFT)
+        self.update(t)
+        self.set_class(True, "on")
+
+    def rest(self) -> None:
+        if self.has_class("on"):
+            self.step = 0
+            self.update("")
+            self.set_class(False, "on")
 
 
 class Said:
@@ -196,6 +228,7 @@ class Terminal(App):
     .first {{ margin: 0; }}
     .ask {{ link-color: {INK}; link-background: {LINE}; link-style: none; link-color-hover: {GROUND};
             link-background-hover: {ACCENT}; link-style-hover: none; padding: 0 0 0 2; }}
+    #working {{ height: 1; padding: 0 2; text-wrap: nowrap; text-overflow: ellipsis; }}
     #options {{ height: auto; padding: 0 2; background: {PANEL}; display: none; }}
     #line {{ height: 2; border-top: solid {ACCENT}; padding: 0 2; }}
     #arrow {{ width: 2; color: {ACCENT}; text-style: bold; }}
@@ -207,6 +240,8 @@ class Terminal(App):
     .low #name {{ padding: 0 0 0 2; }}
     .low #strip {{ padding: 0 2; }}
     .low #hints {{ display: none; }}
+    .tight #working {{ display: none; }}
+    .tight #working.on {{ display: block; }}
     """
 
     def __init__(self):
@@ -221,6 +256,7 @@ class Terminal(App):
         self.back = 0                                      # how far into the past the line is
         self.asking: Said | None = None
         self.asked: Static | None = None
+        self.under_way: dict[Said | None, tuple[str, float]] = {}      # each command at work, by its name, since when; None is the first look
         self.working = ""                                  # the command under way that changes something
         self.warned = False                                # and that closing now stops it was said
         self.hint: Static | None = None                    # the welcome's word on what to type
@@ -234,6 +270,7 @@ class Terminal(App):
             yield Static(id="lead")
             yield Static(id="acts")
         yield VerticalScroll(id="said", can_focus=False)
+        yield Working(id="working")
         yield Options(id="options")
         with Horizontal(id="line"):
             yield Static(">", id="arrow")
@@ -241,9 +278,10 @@ class Terminal(App):
         yield Static(id="hints")
 
     def on_mount(self) -> None:
-        self.prompt = self.query_one(Prompt)
+        self.prompt, self.light = self.query_one(Prompt), self.query_one(Working)      # kept: a command may end while the window closes
         self.up = True
         self.prompt.focus()
+        self.under_way[None] = ("Looking at the servers", time.monotonic())
         self.draw()
         self.look_now()
         self.set_interval(2, self.look_now)
@@ -275,6 +313,7 @@ class Terminal(App):
         changed, self.seen = seen != self.seen, seen
         if not self.welcomed:
             self.welcomed = True
+            self.under_way.pop(None, None)
             self.welcome()
             threading.Thread(target=self._first, daemon=True, name="first").start()
         elif not changed:
@@ -331,6 +370,7 @@ class Terminal(App):
     def fill(self) -> None:
         if self.busy:
             self.draw_name()
+        self.draw_working()
 
     def level(self, id: str) -> float:
         """How far a letter is lit: a start fills it as fast as that server
@@ -353,6 +393,24 @@ class Terminal(App):
     def draw_name(self) -> None:
         under = [self.busy[s.id][0] if s.id in self.busy else str(servers_port(s.id)) if self.seen[s.id].running else "stopped" for s in LETTERS]
         self.query_one(Name).compose_name(self.size.width, self.size.height, self.seen, [self.level(s.id) for s in LETTERS], under, self.picked)
+
+    def draw_working(self) -> None:
+        """The one that changes something goes before one that only looks. While
+        a question is open the one that asks it waits, and the user is who it waits for."""
+        now, before = time.monotonic(), self.light.has_class("on")
+        at_work = [u for said, u in self.under_way.items() if said is None or said is not self.asking]
+        what, since = next((u for u in at_work if self.working.startswith(u[0])), at_work[-1]) if at_work else ("", now)
+        if now - since < BLINK:
+            self.light.rest()
+        else:
+            if self.busy and self.working.startswith(what):
+                ids = [i for i in commands.IDS if i in self.busy]
+                what, since = f"{self.busy[ids[0]][0].capitalize()} {commands.names(ids)}", min(self.busy[i][1] for i in ids)
+            elif what.startswith("/"):
+                what = f"Working on {what}"
+            self.light.show(what, now - since, self.animation_level != "none")
+        if self.tight and self.opts and before != self.light.has_class("on"):
+            self.choices()                   # the list gives up a row, or has it back
 
     def draw_strip(self) -> None:
         lead, acts = self.query_one("#lead", Static), self.query_one("#acts", Static)
@@ -397,11 +455,19 @@ class Terminal(App):
         self.query_one("#hints", Static).update(t)
 
     def on_resize(self) -> None:
+        self.call_later(self.resized)            # the new size is known only once this event is through
+
+    def resized(self) -> None:
         if not self.up:
             return
-        self.screen.set_class(self.size.height < 20, "low")      # the list of commands needs the room
+        self.screen.set_class(self.size.height < 24, "low")      # the list of commands needs the room
+        self.screen.set_class(self.tight, "tight")
         self.choices()
         self.draw()
+
+    @property
+    def tight(self) -> bool:
+        return self.size.height < TIGHT
 
     def write(self, text: Text, classes: str = "") -> Static:
         said = self.query_one("#said", VerticalScroll)
@@ -422,7 +488,8 @@ class Terminal(App):
             self.opts_for, self.at = self.prompt.value, 0
         self.opts = commands.options(self.opts_for, self.seen)
         self.at = min(self.at, max(0, len(self.opts) - 1))
-        self.query_one(Options).show(self.opts, self.at, self.size.width, self.size.height)
+        taken = self.tight and self.light.has_class("on")
+        self.query_one(Options).show(self.opts, self.at, self.size.width, self.size.height, int(taken))
         self.draw_hints()
 
     def fill_in(self, text: str) -> None:
@@ -547,6 +614,7 @@ class Terminal(App):
             return
         if changes:
             self.working, self.warned = text, False
+        self.under_way[said] = (f"/{name}", time.monotonic())
 
         def work() -> None:
             try:
@@ -554,19 +622,22 @@ class Terminal(App):
             except Exception as e:       # not one that commands.run knows how to say: without this it would end in silence
                 said.line("failed", "off", text=f"{text} stopped at something unexpected: {type(e).__name__}: {' '.join(str(e).split())}")
             finally:
-                if changes and self.is_running:
-                    self.call_from_thread(self.done)
+                if self.is_running:
+                    self.call_from_thread(self.ended, said, changes)
         threading.Thread(target=work, daemon=True, name=text).start()
 
     def offer(self, typed: str) -> None:
         if not self.prompt.value:
             self.fill_in(typed)
 
-    def done(self) -> None:
-        self.working, self.warned = "", False
-        self.busy.clear()
-        self.look_now()
-        self.draw()
+    def ended(self, said: Said, changed: bool) -> None:
+        self.under_way.pop(said, None)
+        if changed:
+            self.working, self.warned = "", False
+            self.busy.clear()
+            self.look_now()
+            self.draw()
+        self.draw_working()
 
     def question(self, said: Said, question: str) -> None:
         said._line("question", "busy", "", question)
@@ -582,6 +653,8 @@ class Terminal(App):
             self.asked = None
         if said:
             said.yes = yes
+            if said in self.under_way:           # the time the user took is not time it worked
+                self.under_way[said] = (self.under_way[said][0], time.monotonic())
             said.answered.set()
         self.draw()
 
