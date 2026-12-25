@@ -143,15 +143,21 @@ def map_of(repo: str, request: Request):
 
 
 @app.get("/api/canvases")
-def canvases(request: Request):
-    """The canvases the user added, for the Main map (t-87c7947c95, box 24)."""
+def canvases(request: Request, have: str = "") -> dict:
+    """The canvases the user added, for the Main map (t-87c7947c95, box 24),
+    each with its version; have is the versions the page holds, and a canvas
+    still at one comes back as its name and version alone (box 50)."""
     if _cloud():
         if _unlocked(request):
-            return _showcase("canvases")
-        from .representation import represent_canvases
-        return represent_canvases(_showcase_json("canvases"))
-    from .views import canvases_view
-    return canvases_view()
+            view = _showcase_json("canvases")
+        else:
+            from .representation import represent_canvases
+            view = represent_canvases(_showcase_json("canvases"))
+    else:
+        from .views import canvases_view
+        view = canvases_view()
+    from .views import only_changed
+    return only_changed(view, have)
 
 
 @app.get("/api/canvases/available")

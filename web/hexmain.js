@@ -43,7 +43,7 @@ export function model(canvases) {
   };
   for (const cv of canvases) {
     const cid = mk('canvas', cv.name, 'root', null, null);
-    Object.assign(reg[cid], { canvas: cid, agent: !!cv.agent, repos: cv.repos || [] });
+    Object.assign(reg[cid], { canvas: cid, agent: !!cv.agent, repos: cv.repos || [], version: cv.version || '' });
     reg.root.children.push(cid);
     for (const t of cv.totems) {
       const tid = mk('totem', t.name, cid, null, cid);

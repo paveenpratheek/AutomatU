@@ -101,34 +101,33 @@ export function polyWire(pts, color) {
 
 /* Links run through the gaps: a grid search around every box and heading,
    with a cost for each turn and for sharing a lane with a link already drawn,
-   so links neither cross boxes nor stack on each other. pairs: [{ a, b:
-   selectors of the two ends, color }]. */
-export function routeWires(world, z, pairs, obstacleSel, C = 6) {
-  const out = [];
-  const all = worldRect(world, z, null), PAD = 3, M = 90;
+   so links neither cross boxes nor stack on each other (t-fe66324005).
+   all: the board's own rectangle; obs: every box and heading on it. A way is
+   looked for near its two ends first and wider only if there is none, in
+   search arrays kept from one link to the next, as one search over the whole
+   board for every link froze the page for a minute (t-da5e4f768f,
+   t-c1e4e51c6a, t-aca29e3921). */
+export function wireRouter(all, obs, C = 6) {
+  const PAD = 3, M = 90;
   const GX = Math.ceil((all.w + 2 * M) / C), GY = Math.ceil((all.h + 2 * M) / C), N = GX * GY;
-  const cx = (i) => -M + (i + 0.5) * C;
-  const obs = [];
-  const wr0 = world.getBoundingClientRect();
-  /* One obstacle per fragment: a group that flows into the next column is two boxes. */
-  for (const el of world.querySelectorAll(obstacleSel)) {
-    for (const rr of el.getClientRects()) {
-      if (rr.width < 1 || rr.height < 1) continue;
-      obs.push({ l: (rr.left - wr0.left) / z, t: (rr.top - wr0.top) / z, w: rr.width / z, h: rr.height / z });
-    }
-  }
+  const cx = (i) => -M + (i + 0.5) * C, cell = (v) => Math.floor((v + M) / C);
   const cnt = new Uint16Array(N), used = new Uint8Array(N);
   const span = (r) => ({ x0: Math.max(0, Math.floor((r.l - PAD + M) / C)), x1: Math.min(GX - 1, Math.floor((r.l + r.w + PAD + M) / C)),
     y0: Math.max(0, Math.floor((r.t - PAD + M) / C)), y1: Math.min(GY - 1, Math.floor((r.t + r.h + PAD + M) / C)) });
+  const near = (r, px, py) => px >= r.l - PAD && px <= r.l + r.w + PAD && py >= r.t - PAD && py <= r.t + r.h + PAD;
   const mark = (r, dv) => {
     const s = span(r);
-    for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++) {
-      const px = cx(x), py = cx(y);
-      if (px >= r.l - PAD && px <= r.l + r.w + PAD && py >= r.t - PAD && py <= r.t + r.h + PAD) cnt[y * GX + x] += dv;
-    }
+    for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++) if (near(r, cx(x), cx(y))) cnt[y * GX + x] += dv;
   };
   obs.forEach((o) => mark(o, 1));
   const inside = (a, b) => a.l <= b.l + 0.5 && a.t <= b.t + 0.5 && a.l + a.w >= b.l + b.w - 0.5 && a.t + a.h >= b.t + b.h - 0.5;
+  const same = (a, b) => Math.abs(a.l - b.l) < 0.5 && Math.abs(a.t - b.t) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5;
+  /* Whatever holds either end is open to its link; everything else is in its way. */
+  const opened = (A, B, fn) => {
+    const holders = holdersOf(A, B);
+    holders.forEach((o) => mark(o, -1));
+    try { return fn(); } finally { holders.forEach((o) => mark(o, 1)); }
+  };
   const ports = (R, Tg) => {
     const s = span(R), list = [], mx = R.l + R.w / 2, my = R.t + R.h / 2, tx = Tg.l + Tg.w / 2, ty = Tg.t + Tg.h / 2;
     const away = [tx > R.l, tx < R.l + R.w, ty > R.t, ty < R.t + R.h];
@@ -136,60 +135,111 @@ export function routeWires(world, z, pairs, obstacleSel, C = 6) {
       if (x < 0 || y < 0 || x >= GX || y >= GY) return;
       const i = y * GX + x; if (cnt[i]) return;
       const off = side < 2 ? Math.abs(cx(y) - Math.min(my, R.t + 40)) : Math.abs(cx(x) - mx);
-      list.push({ i, side, cost: off / C * 0.35 + (away[side] ? 10 : 0) });
+      list.push({ x, y, cost: off / C * 0.35 + (away[side] ? 10 : 0) });
     };
     for (let y = s.y0; y <= s.y1; y++) { if (cx(y) < R.t || cx(y) > R.t + R.h) continue; push(s.x0 - 1, y, 0); push(s.x1 + 1, y, 1); }
     for (let x = s.x0; x <= s.x1; x++) { if (cx(x) < R.l || cx(x) > R.l + R.w) continue; push(x, s.y0 - 1, 2); push(x, s.y1 + 1, 3); }
     return list;
   };
-  const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
-  const route = (A, B) => {
-    const src = ports(A, B), dst = ports(B, A);
-    if (!src.length || !dst.length) return null;
-    const goal = new Uint8Array(N); dst.forEach((p) => { goal[p.i] = 1; });
-    const bs = span(B), bx0 = bs.x0 - 1, bx1 = bs.x1 + 1, by0 = bs.y0 - 1, by1 = bs.y1 + 1;
-    const h = (i) => { const x = i % GX, y = (i / GX) | 0; return Math.max(0, bx0 - x, x - bx1) + Math.max(0, by0 - y, y - by1); };
-    const S = N * 5, g = new Float32Array(S).fill(Infinity), from = new Int32Array(S).fill(-1), closed = new Uint8Array(S);
-    const hp = [], hf = [];
-    const hpush = (st, fv) => {
-      hp.push(st); hf.push(fv); let j = hp.length - 1;
-      while (j > 0) { const pj = (j - 1) >> 1; if (hf[pj] <= hf[j]) break; [hp[pj], hp[j]] = [hp[j], hp[pj]]; [hf[pj], hf[j]] = [hf[j], hf[pj]]; j = pj; }
-    };
-    const hpop = () => {
-      const top = hp[0], lf = hf.pop(), ls = hp.pop();
-      if (hp.length) {
-        hp[0] = ls; hf[0] = lf; let j = 0;
-        for (;;) { const a = 2 * j + 1, b = a + 1; let mm = j; if (a < hp.length && hf[a] < hf[mm]) mm = a; if (b < hp.length && hf[b] < hf[mm]) mm = b; if (mm === j) break;
-          [hp[mm], hp[j]] = [hp[j], hp[mm]]; [hf[mm], hf[j]] = [hf[j], hf[mm]]; j = mm; }
+  /* The search's arrays, grown when a window needs more and never cleared:
+     a stamp says which search wrote a slot. */
+  let cap = 0, g, from, gs, cs, goal, stamp = 0;
+  const grow = (cells) => {
+    if (cells <= cap) return;
+    cap = Math.max(cells, Math.min(N, cap * 2));
+    g = new Float32Array(cap * 5); from = new Int32Array(cap * 5); gs = new Uint32Array(cap * 5); cs = new Uint32Array(cap * 5); goal = new Uint32Array(cap);
+  };
+  let hcap = 4096, hs = new Int32Array(hcap), hf = new Float64Array(hcap), hn = 0;
+  const hpush = (st, f) => {
+    if (hn === hcap) { hcap *= 2; const a = new Int32Array(hcap); a.set(hs); hs = a; const b = new Float64Array(hcap); b.set(hf); hf = b; }
+    let j = hn++;
+    while (j > 0) { const p = (j - 1) >> 1; if (hf[p] <= f) break; hs[j] = hs[p]; hf[j] = hf[p]; j = p; }
+    hs[j] = st; hf[j] = f;
+  };
+  const hpop = () => {
+    const top = hs[0];
+    if (--hn > 0) {
+      const ls = hs[hn], lf = hf[hn]; let j = 0;
+      for (;;) {
+        let c = 2 * j + 1; if (c >= hn) break;
+        if (c + 1 < hn && hf[c + 1] < hf[c]) c++;
+        if (hf[c] >= lf) break;
+        hs[j] = hs[c]; hf[j] = hf[c]; j = c;
       }
-      return top;
-    };
-    src.forEach((p) => { const st = p.i * 5 + 4; if (p.cost < g[st]) { g[st] = p.cost; hpush(st, p.cost + h(p.i)); } });
+      hs[j] = ls; hf[j] = lf;
+    }
+    return top;
+  };
+  const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
+  /* One search inside the window x0..x1, y0..y1: the cells of the way, or
+     null. It stops for breath every few thousand steps (a yield), so one long
+     link does not hold the page (t-17fcf39027); equal costs go to the cell
+   nearer the end (t-19b4c60e79). */
+  const TIE = 1.001;
+  const search = function* (src, dst, bs, x0, y0, x1, y1) {
+    const W = x1 - x0 + 1;
+    grow(W * (y1 - y0 + 1));
+    const s = ++stamp;
+    let goals = 0;
+    for (const p of dst) if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) { goal[(p.y - y0) * W + p.x - x0] = s; goals++; }
+    if (!goals) return null;
+    const bx0 = bs.x0 - 1, bx1 = bs.x1 + 1, by0 = bs.y0 - 1, by1 = bs.y1 + 1;
+    const h = (x, y) => (Math.max(0, bx0 - x, x - bx1) + Math.max(0, by0 - y, y - by1)) * TIE;
+    hn = 0;
+    for (const p of src) {
+      if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) continue;
+      const st = ((p.y - y0) * W + p.x - x0) * 5 + 4;
+      if (gs[st] !== s || p.cost < g[st]) { g[st] = p.cost; gs[st] = s; from[st] = -1; hpush(st, p.cost + h(p.x, p.y)); }
+    }
     let end = -1, guard = 0;
-    while (hp.length && guard++ < 900000) {
-      const st = hpop(), i = (st / 5) | 0, dir = st % 5;
-      if (closed[st]) continue;
-      closed[st] = 1;
-      if (goal[i]) { end = st; break; }
-      const x = i % GX, y = (i / GX) | 0;
+    while (hn && guard++ < 900000) {
+      if ((guard & 8191) === 0) yield;
+      const st = hpop();
+      if (cs[st] === s) continue;
+      cs[st] = s;
+      const li = (st / 5) | 0, dir = st - li * 5;
+      if (goal[li] === s) { end = st; break; }
+      const lx = li % W, x = lx + x0, y = (li - lx) / W + y0, gst = g[st];
       for (let k = 0; k < 4; k++) {
         const nx = x + DX[k], ny = y + DY[k];
-        if (nx < 0 || ny < 0 || nx >= GX || ny >= GY) continue;
+        if (nx < x0 || ny < y0 || nx > x1 || ny > y1) continue;
         const ni = ny * GX + nx; if (cnt[ni]) continue;
-        const ng = g[st] + 1 + (dir !== 4 && dir !== k ? 6 : 0) + used[ni] * 3, ns = ni * 5 + k;
-        if (ng < g[ns]) { g[ns] = ng; from[ns] = st; hpush(ns, ng + h(ni)); }
+        const ng = gst + 1 + (dir !== 4 && dir !== k ? 6 : 0) + used[ni] * 3, ns = ((ny - y0) * W + nx - x0) * 5 + k;
+        if (gs[ns] !== s || ng < g[ns]) { g[ns] = ng; gs[ns] = s; from[ns] = st; hpush(ns, ng + h(nx, ny)); }
       }
     }
     if (end < 0) return null;
     const cells = [];
-    for (let s2 = end; s2 >= 0; s2 = from[s2]) cells.unshift((s2 / 5) | 0);
+    for (let st = end; st >= 0; st = from[st]) { const li = (st / 5) | 0, lx = li % W; cells.push(((li - lx) / W + y0) * GX + lx + x0); }
+    return cells.reverse();
+  };
+  const clampTo = (p, R) => {
+    const x = Math.max(R.l, Math.min(R.l + R.w, p[0])), y = Math.max(R.t, Math.min(R.t + R.h, p[1]));
+    const dl = Math.abs(p[0] - R.l), dr = Math.abs(p[0] - R.l - R.w), dt = Math.abs(p[1] - R.t), db = Math.abs(p[1] - R.t - R.h), mn = Math.min(dl, dr, dt, db);
+    return mn === dl ? [R.l, y] : mn === dr ? [R.l + R.w, y] : mn === dt ? [x, R.t] : [x, R.t + R.h];
+  };
+  /* Windows around the two ends: 300 px, then 1200 px, then the whole board. */
+  const WINDOWS = [50, 200, Infinity];
+  const holdersOf = (A, B) => obs.filter((o) => !same(o, A) && !same(o, B) && (inside(o, A) || inside(o, B)));
+  const steps = function* (A, B) {
+    const holders = holdersOf(A, B);
+    holders.forEach((o) => mark(o, -1));
+    try { return yield* way(A, B); } finally { holders.forEach((o) => mark(o, 1)); }
+  };
+  const way = function* (A, B) {
+    const src = ports(A, B), dst = ports(B, A);
+    if (!src.length || !dst.length) return null;
+    const sa = span(A), sb = span(B);
+    let cells = null;
+    for (const m of WINDOWS) {
+      const x0 = Math.max(0, Math.min(sa.x0, sb.x0) - 1 - m), x1 = Math.min(GX - 1, Math.max(sa.x1, sb.x1) + 1 + m);
+      const y0 = Math.max(0, Math.min(sa.y0, sb.y0) - 1 - m), y1 = Math.min(GY - 1, Math.max(sa.y1, sb.y1) + 1 + m);
+      cells = yield* search(src, dst, sb, x0, y0, x1, y1);
+      if (cells || (x0 === 0 && y0 === 0 && x1 === GX - 1 && y1 === GY - 1)) break;
+    }
+    if (!cells) return null;
     cells.forEach((c) => { used[c] = Math.min(used[c] + 1, 3); });
     const pts = cells.map((c) => [cx(c % GX), cx((c / GX) | 0)]);
-    const clampTo = (p, R) => {
-      const x = Math.max(R.l, Math.min(R.l + R.w, p[0])), y = Math.max(R.t, Math.min(R.t + R.h, p[1]));
-      const dl = Math.abs(p[0] - R.l), dr = Math.abs(p[0] - R.l - R.w), dt = Math.abs(p[1] - R.t), db = Math.abs(p[1] - R.t - R.h), mn = Math.min(dl, dr, dt, db);
-      return mn === dl ? [R.l, y] : mn === dr ? [R.l + R.w, y] : mn === dt ? [x, R.t] : [x, R.t + R.h];
-    };
     pts.unshift(clampTo(pts[0], A)); pts.push(clampTo(pts[pts.length - 1], B));
     const simple = [pts[0]];
     for (let q = 1; q < pts.length - 1; q++) {
@@ -199,19 +249,98 @@ export function routeWires(world, z, pairs, obstacleSel, C = 6) {
     simple.push(pts[pts.length - 1]);
     return simple;
   };
-  const same = (a, b) => Math.abs(a.l - b.l) < 0.5 && Math.abs(a.t - b.t) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5;
-  for (const l of pairs) {
-    const A = worldRect(world, z, l.a), B = worldRect(world, z, l.b);
-    if (!A || !B) continue;
-    /* Whatever holds either end is open to this link; everything else is in its way. */
-    const holders = obs.filter((o) => !same(o, A) && !same(o, B) && (inside(o, A) || inside(o, B)));
-    holders.forEach((o) => mark(o, -1));
-    const pts = route(A, B);
-    holders.forEach((o) => mark(o, 1));
-    if (pts && pts.length >= 2) out.push(polyWire(pts, l.color));
-    else out.push(polyWire([[A.l + A.w, A.t + 20], [B.l, B.t + 20]], l.color));
+  const route = (A, B) => { const it = steps(A, B); let r; do r = it.next(); while (!r.done); return r.value; };
+  /* A way found before, kept if its two boxes stand where they stood and no
+     box or heading has come onto it since: its corners, or null (t-c619ec0ae9). */
+  const reuse = (was, A, B) => {
+    if (!was || !was.a || !was.b || !Array.isArray(was.pts) || was.pts.length < 2 || !same(was.a, A) || !same(was.b, B)) return null;
+    if (!was.pts.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return null;
+    /* The stretch from a box's edge out to the grid is inside that box's span,
+       and slanted when it leaves near a corner (t-dd7e29a192). */
+    const sa = span(A), sb = span(B);
+    const inEnd = (x, y) => (x >= sa.x0 && x <= sa.x1 && y >= sa.y0 && y <= sa.y1) || (x >= sb.x0 && x <= sb.x1 && y >= sb.y0 && y <= sb.y1);
+    return opened(A, B, () => {
+      const pts = was.pts, last = pts.length - 2, cells = new Set();
+      const free = (x, y) => {
+        if (x < 0 || y < 0 || x >= GX || y >= GY) return false;
+        if (inEnd(x, y)) return true;
+        const i = y * GX + x; if (cnt[i]) return false;
+        cells.add(i); return true;
+      };
+      for (let q = 0; q <= last; q++) {
+        let x = cell(pts[q][0]), y = cell(pts[q][1]);
+        const x1 = cell(pts[q + 1][0]), y1 = cell(pts[q + 1][1]);
+        if (x !== x1 && y !== y1) {
+          if (q === 0 && free(x1, y1)) continue;
+          if (q === last && q > 0 && free(x, y)) continue;
+          return null;
+        }
+        const dx = Math.sign(x1 - x), dy = Math.sign(y1 - y);
+        for (;;) { if (!free(x, y)) return null; if (x === x1 && y === y1) break; x += dx; y += dy; }
+      }
+      cells.forEach((c) => { used[c] = Math.min(used[c] + 1, 3); });
+      return pts;
+    });
+  };
+  return { route, steps, reuse };
+}
+
+/* Every box and heading on the board, measured once in the board's own
+   pixels, and each box by its id. */
+export function measureBoard(world, z, obstacleSel) {
+  const wr0 = world.getBoundingClientRect(), obs = [], boxes = new Map();
+  const at = (rr) => ({ l: (rr.left - wr0.left) / z, t: (rr.top - wr0.top) / z, w: rr.width / z, h: rr.height / z });
+  /* One obstacle per fragment: a group that flows into the next column is two boxes. */
+  for (const el of world.querySelectorAll(obstacleSel)) {
+    for (const rr of el.getClientRects()) if (rr.width >= 1 && rr.height >= 1) obs.push(at(rr));
+    if (el.dataset.bid) boxes.set(el.dataset.bid, at(el.getBoundingClientRect()));
   }
-  return out;
+  return { all: worldRect(world, z, null), obs, boxes };
+}
+
+const pause = () => new Promise((ok) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); ok(); }; ch.port2.postMessage(0); });
+const r2 = (v) => Math.round(v * 100) / 100;
+const kept = (r) => ({ l: r2(r.l), t: r2(r.t), w: r2(r.w), h: r2(r.h) });
+
+/* The links of a measured board, a few at a time so the page stays live: the
+   ways remembered in memo that still fit come first and at once, then the
+   rest as they are found, each batch handed to onWires(wires, done, total).
+   pairs: [{ a, b: box ids, color, key }]. keep is filled with the way each
+   link took, by its key, to remember for the next draw. live() false stops it
+   (t-17fcf39027, t-c619ec0ae9). */
+export async function wireBoard(board, pairs, { C = 6, memo = {}, keep = {}, onWires = () => {}, live = () => true, slice = 12 } = {}) {
+  const R = wireRouter(board.all, board.obs, C);
+  const ends = pairs.map((p) => ({ ...p, A: board.boxes.get(p.a), B: board.boxes.get(p.b) })).filter((p) => p.A && p.B);
+  const now = [], rest = [];
+  for (const p of ends) {
+    const pts = R.reuse(memo[p.key], p.A, p.B);
+    if (pts) { keep[p.key] = memo[p.key]; now.push(polyWire(pts, p.color)); } else rest.push(p);
+  }
+  if (now.length) onWires(now, now.length, ends.length);
+  if (rest.length) await pause();
+  let done = now.length, batch = [], t0 = Date.now();
+  for (const p of rest) {
+    if (!live()) return done;
+    const it = R.steps(p.A, p.B);
+    let r = it.next();
+    while (!r.done) {
+      if (Date.now() - t0 >= slice) {
+        if (batch.length) { done += batch.length; onWires(batch, done, ends.length); batch = []; }
+        await pause(); t0 = Date.now();
+        if (!live()) return done;
+      }
+      r = it.next();
+    }
+    const pts = r.value;
+    if (pts && pts.length >= 2) { keep[p.key] = { a: kept(p.A), b: kept(p.B), pts: pts.map((q) => [r2(q[0]), r2(q[1])]) }; batch.push(polyWire(pts, p.color)); }
+    else batch.push(polyWire([[p.A.l + p.A.w, p.A.t + 20], [p.B.l, p.B.t + 20]], p.color));
+    if (Date.now() - t0 >= slice) {
+      done += batch.length; onWires(batch, done, ends.length); batch = [];
+      await pause(); t0 = Date.now();
+    }
+  }
+  if (batch.length) { done += batch.length; onWires(batch, done, ends.length); }
+  return done;
 }
 
 export function wiresHtml(wires) {

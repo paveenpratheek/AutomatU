@@ -12,6 +12,8 @@ commit does not run git blame again (t-8958a38540).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 from urllib.parse import quote
 
@@ -62,6 +64,34 @@ def canvases_view() -> dict:
         _with_pictures(name, totems)
         out.append({"name": name, "agent": raw["agent"], "totems": totems, "repos": repos})
     return {"canvases": out}
+
+
+def canvas_version(canvas: dict) -> str:
+    """A canvas's version: a hash of everything the page is sent for it, so it
+    changes with any word, box, link, picture or repository on it (box 50,
+    t-899140d3da)."""
+    body = {k: v for k, v in canvas.items() if k not in ("version", "same")}
+    return hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def only_changed(view: dict, have: str = "") -> dict:
+    """The canvases with their versions; one the page already holds at its
+    version, said in have as {"name": "version"}, is sent as its name and
+    version alone, marked same, as the page keeps it (box 50)."""
+    try:
+        held = json.loads(have) if have else {}
+    except ValueError:
+        held = {}
+    if not isinstance(held, dict):
+        held = {}
+    out = []
+    for c in view.get("canvases") or []:
+        v = canvas_version(c)
+        if held.get(c.get("name")) == v:
+            out.append({"name": c.get("name"), "version": v, "same": True})
+        else:
+            out.append({**{k: x for k, x in c.items() if k != "same"}, "version": v})
+    return {**view, "canvases": out}
 
 
 def _with_pictures(canvas: str, totems: list[dict]) -> None:
