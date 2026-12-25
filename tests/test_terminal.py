@@ -12,7 +12,7 @@ pytest.importorskip("textual")
 from textual import events       # noqa: E402
 
 from automatu import setup       # noqa: E402
-from automatu import commands, lettering, servers       # noqa: E402
+from automatu import commands, lettering, servers, update, versions       # noqa: E402
 from automatu.servers import BY_ID, LETTERS, SERVERS, Seen       # noqa: E402
 from automatu.terminal import Name, Options, Prompt, Terminal, Working       # noqa: E402
 
@@ -182,6 +182,14 @@ def test_what_can_be_typed_next_follows_what_runs(world):
     assert names("/start ") == ["all", "ollama", "automatu", "gitx", "notex", "ragx"] and names("/stop ") == ["database", "studio", "canvasx", "all"]
     assert names("/open ") == ["studio", "canvasx"] and names("/start r") == ["ragx"] and names("start") == [] and names("/status ") == []
     assert {c.name for c in commands.COMMANDS if c.run is None} == {"clear", "quit"}
+
+
+def test_the_way_back_is_offered_only_when_there_is_one(world, monkeypatch):
+    seen, was = world().look(), {}
+    monkeypatch.setattr(versions, "before", lambda: was)
+    assert [o.name for o in commands.options("/update ", seen)] == ["newest"]
+    was["version"] = "0.2.0"
+    assert [(o.name, o.does) for o in commands.options("/update b", seen)] == [("back", "return to 0.2.0")]
 
 
 # ------------------------------------------------------------------ the lettering
@@ -570,3 +578,17 @@ async def test_in_a_window_too_small_for_letters_the_servers_are_words(app, pilo
     await pilot.press("right")
     await pilot.press("slash")
     assert app.query_one(Prompt).region.bottom <= 14
+
+
+def test_after_an_update_it_closes_to_open_as_the_new_version_which_says_so_once(world, monkeypatch):
+    async def go():
+        world("database", "ollama")
+        monkeypatch.setattr(update, "update", lambda words, out: (out.line("end", "on", text="AutomatU 9.9 is in use."), out.reopen(), True)[-1])
+        monkeypatch.setattr(versions, "news", lambda: "AutomatU 9.9 is in use. /update back returns to 0.2.0.")
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: app.welcomed, "the servers were never looked at")
+            assert "AutomatU 9.9 is in use. /update back returns to 0.2.0." in text(app)
+            app.run_typed("/update newest")
+            await until(pilot, lambda: app.again and not app.is_running, "it closes")
+    asyncio.run(go())

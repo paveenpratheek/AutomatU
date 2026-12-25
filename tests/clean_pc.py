@@ -1,12 +1,20 @@
 """AutomatU used on a Windows PC that has nothing it needs, by typing what a new
 user types after the one line that installs it, in a folder of no project: setup,
-start, choose the canvas folder, the sample, the doctor, stop. Run by .github/workflows/clean-windows.yml.
+start, choose the canvas folder, the sample, the doctor, stop. And then, as
+
+    python clean_pc.py update
+
+what someone types who has all that and brings a new version: one that is broken,
+which has to leave everything as it was, a good one, and the one before again.
+Run by .github/workflows/clean-windows.yml.
 
 It installs programs, downloads the search models and stops every server, so it
 runs only on a machine of GitHub's, which is thrown away afterwards - never on
 anybody's PC. pytest does not collect it."""
 from __future__ import annotations
 
+import http.server
+import io
 import json
 import os
 import re
@@ -16,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 DONE: list[str] = []
@@ -30,8 +39,8 @@ for line in sys.stdin:
 sys.stdout.reconfigure(encoding="utf-8")            # GitHub's Windows gives a program an older alphabet, without the squares
 
 
-def typed(*words: str, minutes: float = 3, says: str = "") -> str:
-    """One command as a user types it. Stops everything here when it fails, or does not say what it should."""
+def typed(*words: str, minutes: float = 3, says: str = "", fails: bool = False) -> str:
+    """One command as a user types it. Stops everything here when it fails, or, with fails, when it does not, or does not say what it should."""
     line, began = "automatu " + " ".join(words), time.monotonic()
     print(f"\n> {line}", flush=True)
     said, late = [], threading.Event()
@@ -46,7 +55,7 @@ def typed(*words: str, minutes: float = 3, says: str = "") -> str:
     clock.cancel()
     if late.is_set():
         raise SystemExit(f"{line} did not end in {minutes:g} minutes")
-    if p.returncode or says not in "\n".join(said):
+    if bool(p.returncode) != fails or says not in "\n".join(said):
         raise SystemExit(f"{line} ended with {p.returncode}" + (f", and should say: {says}" if says else ""))
     DONE.append(f"| `{line}` | {time.monotonic() - began:.0f} s |")
     return "\n".join(said)
@@ -111,11 +120,106 @@ def main() -> None:
         raise SystemExit("a server still runs after stop all")
 
 
+# ------------------------------------------------------------------ a new version
+
+SOURCE = Path(__file__).resolve().parents[1]
+# Commits before the ones this AutomatU brings: a version with these moves GitX and CanvasX Studio too.
+OTHERS = {"GITX": "d8891ef7f949ba24042d6f1367c42bcd77faca24", "STUDIO": "48f0f9879b9eff399d60df9f63ff26033c2bd27f"}
+READ = """
+import json, psycopg
+from automatu import backup, settings, store, update
+with psycopg.connect(settings.get("database"), autocommit=True) as c:
+    holds = backup.holds(c)
+print(json.dumps({"finds": update.contents(), "holds": {t: holds[t] for t in ("added_canvas", "binding", "map_run", "placement", "applied_migrations")}}))
+store.close()
+"""
+
+
+def as_version(v: str, migration: str = "", serve: str = "") -> bytes:
+    """This source as GitHub gives out a release, with another number and a change to how the data is kept."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in subprocess.run(["git", "ls-files"], cwd=SOURCE, capture_output=True, text=True, check=True).stdout.splitlines():
+            text = (SOURCE / f).read_bytes()
+            if f == "pyproject.toml":
+                text = re.sub(rb'(?m)^version = ".*"', f'version = "{v}"'.encode(), text, count=1)
+            if f == "automatu/setup.py":
+                text += "".join(f"\n{name} = ({name}[0], {commit!r})\n" for name, commit in OTHERS.items()).encode()
+            if f == "automatu/serve.py":
+                text += f"\n{serve}\n".encode()
+            z.writestr(f"AutomatU-{v}/{f}", text)
+        z.writestr(f"AutomatU-{v}/automatu/migrations/900-later.sql", migration)
+    return out.getvalue()
+
+
+def releases(given: dict[str, bytes]) -> str:
+    """Stands in for GitHub's releases; the last one given is the newest."""
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            newest = list(given)[-1]
+            body = given.get(self.path.removeprefix("/v").removesuffix(".zip")) or json.dumps({"tag_name": f"v{newest}", "body": f"## What is new\n- All of {newest}"}).encode()
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_port}"
+
+
+def there() -> dict:
+    """What a user would miss: the data as AutomatU finds it, and which GitX and CanvasX Studio there are, with the canvas folder chosen in it."""
+    tools = Path(subprocess.run([shutil.which("uv"), "tool", "dir"], capture_output=True, text=True, check=True).stdout.strip())
+    apps = Path.home() / ".automatu" / "apps"
+    at = lambda name: subprocess.run(["git", "rev-parse", "HEAD"], cwd=apps / name, capture_output=True, text=True, check=True).stdout.strip()
+    read = subprocess.run([tools / "automatu" / "Scripts" / "python.exe", "-P", "-c", READ], capture_output=True, text=True)
+    if read.returncode:
+        raise SystemExit(f"the data could not be read: {read.stderr}")
+    return {**json.loads(read.stdout), "gitx": at("gitx"), "studio": at("canvasx-studio"), "settings": (apps / "canvasx-studio" / "studio.config.json").read_text(encoding="utf-8")}
+
+
+def same(was: dict, now: dict, what: str) -> None:
+    if wrong := {k: (was[k], now[k]) for k in was if was[k] != now[k]}:
+        raise SystemExit(f"{what}, these are not as they were: {wrong}")
+    print(f"\n{what}, these are as they were: {', '.join(was)}", flush=True)
+
+
+def update() -> None:
+    if not shutil.which("git"):                       # /setup installed it after this window was opened
+        os.environ["PATH"] += os.pathsep + str(Path(os.environ["ProgramFiles"]) / "Git" / "cmd")
+    typed("start", "all", minutes=6)
+    typed("doctor", minutes=4, says="Everything that runs works.")
+    had, given = there(), {}
+    os.environ["AUTOMATU_RELEASES"] = releases(given)
+    given["99.0"] = as_version("99.0", "UPDATE placement SET region = region || ' spoiled';", "raise SystemExit('broken on purpose')")
+    typed("update", "--yes", minutes=15, says="is back, with your data as it was.", fails=True)
+    same(had, there(), "After a version broken on purpose")
+    typed("doctor", minutes=4, says="Everything that runs works.")
+    given["99.1"] = as_version("99.1", "ALTER TABLE placement ADD COLUMN later text NOT NULL DEFAULT 'new here';")
+    typed("update", "--yes", minutes=15, says="AutomatU 99.1 is in use.")
+    now = there()
+    if (now["gitx"], now["studio"]) != tuple(OTHERS.values()):
+        raise SystemExit(f"GitX and CanvasX Studio did not move with it: {now}")
+    if now["holds"]["placement"] == had["holds"]["placement"]:
+        raise SystemExit("the new version did not change how the data is kept")
+    same({k: had[k] for k in ("finds", "settings")}, now, "After a good version")
+    typed("doctor", minutes=4, says="Everything that runs works.")
+    typed("notices", says="1 boxes behind")
+    typed("update", "back", "--yes", minutes=15, says="is back.")
+    same(had, there(), "After going back")
+    typed("doctor", minutes=4, says="Everything that runs works.")
+    typed("stop", "all", "--yes", minutes=4)
+
+
 if __name__ == "__main__":
     if os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform != "win32":
         sys.exit("This installs programs and stops every server: it runs only on GitHub's own Windows machines.")
     try:
-        main()
+        update() if sys.argv[1:] == ["update"] else main()
     finally:
         if at := os.environ.get("GITHUB_STEP_SUMMARY"):
-            Path(at).write_text("\n".join(["| Typed on a PC with nothing of AutomatU | Took |", "|---|---|", *DONE]) + "\n", encoding="utf-8")
+            head = "Typed to bring new versions" if sys.argv[1:] else "Typed on a PC with nothing of AutomatU"
+            Path(at).write_text("\n".join([f"| {head} | Took |", "|---|---|", *DONE]) + "\n", encoding="utf-8")

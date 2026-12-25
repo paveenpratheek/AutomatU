@@ -48,10 +48,16 @@ not in this version.
 
 ### A newer version, a fixed one, and taking it away
 
-Type `automatu stop all`, and then:
-
-- **The newest:** run the install line again. Your data stays.
-- **One [release](https://github.com/paveenpratheek/AutomatU/releases), such as 0.1.0:**
+- **The newest:** `/update` in the terminal, or `automatu update` without it. It
+  shows what is new and asks once. It saves your data to a file, tries the new
+  version on a copy, and only then changes over: the servers stop for that and start
+  again, and the terminal opens as the new version. If something does not work, the
+  version you had comes back by itself, with your data as it was.
+- **The one before:** `/update back`, or `automatu update back`.
+- **From release 0.1.0,** which has no `/update` yet: type `automatu stop all`, and
+  run the install line again. Your data stays.
+- **One [release](https://github.com/paveenpratheek/AutomatU/releases), such as 0.1.0:** type
+  `automatu stop all`, and:
 
   ```
   $env:AUTOMATU_FROM = 'https://github.com/paveenpratheek/AutomatU/archive/refs/tags/v0.1.0.zip'
@@ -60,6 +66,13 @@ Type `automatu stop all`, and then:
 
 - **Taking it away:** `uv tool uninstall automatu`. It leaves your data, in
   `.automatu` in your own folder, and the programs setup installed.
+
+The install line brings the newest release. `/update` looks for a new version only
+when you type it, moves the GitX and the CanvasX Studio that setup fetched to the ones
+the new version was tried with, and never touches your projects, your canvases, or a
+GitX or CanvasX Studio in a folder of your own. The last three backups are in
+`.automatu\backups`; `automatu db backup` makes one whenever you want, and
+`automatu db restore FILE` puts one back.
 
 ## Using it
 
@@ -82,6 +95,7 @@ automatu logs automatu                     what it last said
 automatu model [name]                      the search models, or choose RAGX's
 automatu connect claude | antigravity      give the agent AutomatU, GitX and NoteX
 automatu doctor                            check that every part works
+automatu update [back]                     the newest version, or the one before
 ```
 
 The servers are those seven and `database`, which has no letter: it starts with

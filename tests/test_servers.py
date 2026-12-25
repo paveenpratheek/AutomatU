@@ -283,3 +283,18 @@ def test_ollama_starts_and_stops(pc):
     assert commands.run("/start ollama", out), out.lines
     assert servers.look()["ollama"].ours
     assert commands.run("/stop ollama", out) and not out.asked and running() == set()
+
+
+def test_one_that_is_still_starting_is_ended_and_one_that_answers_is_not(pc):
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    servers._note("automatu", sleeper.pid)
+    servers.end_starting(["gitx", "automatu"])
+    assert sleeper.wait(10) is not None
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", servers.port("gitx")))
+        s.listen()
+        answers = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        servers._note("gitx", answers.pid)
+        servers.end_starting(["gitx"])
+        assert answers.poll() is None
+    answers.kill()

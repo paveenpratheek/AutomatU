@@ -14,7 +14,7 @@ from typing import Protocol
 
 import psycopg
 
-from . import connect, servers, settings, setup
+from . import connect, servers, settings, setup, versions
 from .servers import BY_ID, SERVERS, Seen
 
 IDS = [s.id for s in SERVERS]
@@ -35,13 +35,16 @@ class Out(Protocol):
     def next(self, typed: str) -> None:
         """What the user is likely to want now, put on the line for them."""
 
+    def reopen(self) -> None:
+        """Another version is in use from here on: the terminal opens again as that one."""
+
 
 @dataclass(frozen=True)
 class Command:
     name: str
     does: str
     run: Callable[[list[str], Out], bool] | None = None    # None: the terminal's own
-    about: str = ""                                        # what it is told: server, model, agent, folder or nothing
+    about: str = ""                                        # what it is told: server, model, agent, folder, version or nothing
     alone: bool = False                                    # it changes things, so never beside another such
     typed: str = ""                                        # its name without the terminal, where automatu has another by that name
 
@@ -424,6 +427,12 @@ def doctor(words: list[str], out: Out) -> bool:
     return not bad
 
 
+def update(words: list[str], out: Out) -> bool:
+    """The newest version, tried on a copy of the data first, or the one before it."""
+    from . import update as updates
+    return updates.update(words, out)
+
+
 COMMANDS = (
     Command("start", "start a server, or all of them", start, "server", True),
     Command("stop", "stop a server, or all of them", stop, "server", True),
@@ -436,6 +445,7 @@ COMMANDS = (
     Command("agents", "connect Claude Code or Antigravity", agents, "agent", True, "connect"),
     Command("init", "put the workflow into a project", init, "folder", True),
     Command("doctor", "check that every part works", doctor),
+    Command("update", "bring the newest AutomatU, or go back", update, "version", True),
     Command("clear", "empty this screen"),
     Command("quit", "close this window; the servers keep running"),
 )
@@ -488,6 +498,11 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return [Option(name, f"{does}, {_size(mb)}", f"/model {name}") for name, does, mb in setup.MODELS if name.startswith(rest.strip().lower())]
     if c.about == "folder":
         return [Option("sample", "make a small finished project to look at", "/init sample")] if "sample".startswith(rest.strip().lower()) else []
+    if c.about == "version":
+        these = [Option("newest", "bring the newest version; your data is saved first", "/update newest")]
+        if was := versions.before():
+            these.append(Option("back", f"return to {was['version']}", "/update back"))
+        return [o for o in these if o.name.startswith(rest.strip().lower())]
     if c.about == "agent":
         return [Option(a.id, f"connect {a.name}", f"/agents {a.id}") for a in connect.AGENTS if a.id.startswith(rest.strip().lower())]
     fit = {"start": lambda s: not seen[s.id].running, "open": lambda s: s.page and seen[s.id].running, "logs": lambda s: s.id != "canvasx"}
@@ -530,4 +545,7 @@ class Lines:
         pass
 
     def next(self, typed: str) -> None:
+        pass
+
+    def reopen(self) -> None:
         pass

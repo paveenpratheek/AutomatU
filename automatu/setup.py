@@ -211,8 +211,27 @@ def _package_version(folder: Path) -> str:
         return "here"
 
 
-def _get_gitx(say: Say) -> None:
-    _fetch(Path(settings.get("gitx")), GITX, say, lambda at: _npm(at, say, "adding its packages"))
+def commit_of(folder: Path) -> str:
+    """The commit a program fetched here is at, or nothing when it is no repository of its own."""
+    if not (folder / ".git").exists():
+        return ""
+    return _run([servers.program("git") or "git", "rev-parse", "HEAD"], lambda *a: None, "", cwd=folder, longest=60).strip()
+
+
+def changed_in(folder: Path) -> bool:
+    """Whether someone changed files of a program that was fetched here. What it adds itself does not count."""
+    return bool(_run([servers.program("git") or "git", "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked"],
+                     lambda *a: None, "", cwd=folder, longest=120))
+
+
+def aside(id: str, commit: str) -> Path:
+    """Where GitX or CanvasX Studio waits at a commit that is not the one in use."""
+    at = Path(settings.get(id))
+    return at.with_name(f"{at.name}.{commit[:8]}")
+
+
+def get_gitx(say: Say, place: Path | None = None) -> None:
+    _fetch(place or Path(settings.get("gitx")), GITX, say, lambda at: _npm(at, say, "adding its packages"))
 
 
 def _studio() -> tuple[bool, str]:
@@ -227,13 +246,13 @@ def _studio() -> tuple[bool, str]:
     return True, _package_version(at)
 
 
-def _get_studio(say: Say) -> None:
+def get_studio(say: Say, place: Path | None = None) -> None:
     def ready(at: Path) -> None:
         _run([servers.program("git"), "-c", "core.longpaths=true", "submodule", "update", "--init", "--depth", "1", "--progress"], say,
              "fetching NoteX, RAGX and CanvasX", cwd=at, bar="Receiving objects:")
         for folder, name in (("ragx", "RAGX"), ("notex", "NoteX")):
             _npm(at / folder, say, f"adding {name}'s packages")
-    _fetch(Path(settings.get("studio")), STUDIO, say, ready)
+    _fetch(place or Path(settings.get("studio")), STUDIO, say, ready)
 
 
 # ------------------------------------------------------------------ the database
@@ -322,8 +341,8 @@ def parts() -> tuple[Part, ...]:
         Part("git", 75, _git, _winget("Git.Git", "git-scm.com"), winget=True),
         Part("node.js", 37, _node, _winget("OpenJS.NodeJS.LTS", "nodejs.org"), winget=True),
         Part("ollama", 2109, _ollama, _winget("Ollama.Ollama", "ollama.com/download"), winget=True),
-        Part("gitx", 5, _gitx, _get_gitx, ("git", "node.js")),
-        Part("canvasx studio", 80, _studio, _get_studio, ("git", "node.js")),
+        Part("gitx", 5, _gitx, get_gitx, ("git", "node.js")),
+        Part("canvasx studio", 80, _studio, get_studio, ("git", "node.js")),
         Part("database", 0, _database, _make_database, ("git",)),
         Part(OWN_MODEL, MB[OWN_MODEL], _model(lambda: OWN_MODEL), lambda say: download(OWN_MODEL, say), ("ollama",)),
     ]

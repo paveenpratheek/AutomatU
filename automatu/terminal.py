@@ -20,7 +20,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, Static
 
-from . import commands, lettering, servers, setup
+from . import commands, lettering, servers, setup, versions
 from .lettering import ACCENT, INK, SOFT
 from .servers import LETTERS, SERVERS, Seen
 
@@ -209,6 +209,9 @@ class Said:
     def moving(self, id: str, how: str) -> None:
         self._to_screen(self.terminal.moves, id, how)
 
+    def reopen(self) -> None:
+        self.terminal.again = True
+
 
 class Terminal(App):
     TITLE = "AutomatU"
@@ -262,6 +265,7 @@ class Terminal(App):
         self.hint: Static | None = None                    # the welcome's word on what to type
         self.welcomed = False
         self.up = False                                    # its parts are in place
+        self.again = False                                 # closing, to open as another version
         self._looking = self._look_again = False
 
     def compose(self) -> ComposeResult:
@@ -329,6 +333,8 @@ class Terminal(App):
         if self.query_one(Name).spans:
             t.append(" Each letter above is one server; the U is you.", WORDS)
         self.write(t)
+        if new := versions.news():
+            self.write(Text("■ ", INK).append(new, WORDS))
         if off:
             one = off[0] if on else "all"
             t = Text("□ ", SOFT)
@@ -638,6 +644,8 @@ class Terminal(App):
             self.look_now()
             self.draw()
         self.draw_working()
+        if self.again:
+            self.exit()
 
     def question(self, said: Said, question: str) -> None:
         said._line("question", "busy", "", question)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "automatu"
-version = "0.1.0"
+version = "0.2.0"
 description = "AutomatU - brings a project's sources together and aligns its code under the plan that explains it"
 requires-python = ">=3.12"
 license = {text = "AGPL-3.0-or-later"}
@@ -40,7 +40,7 @@ gcp = [
 ]
 
 [project.scripts]
-automatu = "automatu.cli:main"
+automatu = "automatu.versions:main"
 
 [tool.setuptools]
 packages = ["automatu", "automatu.sources", "automatu.web"]

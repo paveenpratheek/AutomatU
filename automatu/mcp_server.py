@@ -34,6 +34,10 @@ def _store_ready() -> None:
     global _migrated
     with _ready:
         if not _migrated:
+            if (settings.home() / "update.json").is_file():
+                from .update import interrupted
+                if interrupted():
+                    raise RuntimeError("AutomatU's own update was interrupted. Tell the user to type automatu in a terminal: that puts everything back as it was.")
             migrate()
             _migrated = True
 
