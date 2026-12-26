@@ -169,8 +169,6 @@ def _drive(at: Path) -> tuple[int, str]:
 def _refused(at: Path, need: int) -> str:
     """Why AutomatU's folder cannot be here, or nothing (t-a5193d1e5c)."""
     if sys.platform == "win32":
-        if at.drive.startswith("\\\\"):
-            return f"{at} is on another computer, and the database has to be on a drive of this one."
         kind, how = _drive(at)
         if kind in (0, 1):
             return f"There is no drive {at.drive} on this PC."
@@ -220,6 +218,8 @@ def meant(at: Path, need: int = 0) -> Path:
     """The folder to use when someone chose this one: itself, or, when it has
     other things in it, a folder of AutomatU's own inside it. Raises ValueError
     with the reason, in words for the user, when it cannot be used."""
+    if sys.platform == "win32" and at.drive.startswith("\\\\"):      # said before it is looked at: another computer answers late, or not at all
+        raise ValueError(f"{at} is on another computer, and the database has to be on a drive of this one.")
     if at.is_file():
         raise ValueError(f"{at} is a file, not a folder.")
     try:
