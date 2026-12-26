@@ -52,7 +52,7 @@ class Command:
     name: str
     does: str
     run: Callable[[list[str], Out], bool] | None = None    # None: the terminal's own
-    about: str = ""                                        # what it is told: server, model, agent, folder, version, report or nothing
+    about: str = ""                                        # what it is told: server, model, agent, folder, version, report, inside or nothing
     alone: bool = False                                    # it changes things, so never beside another such
     typed: str = ""                                        # its name without the terminal, where automatu has another by that name
 
@@ -583,6 +583,12 @@ def doctor(words: list[str], out: Out) -> bool:
     return not bad
 
 
+def inside(words: list[str], out: Out) -> bool:
+    """What is in AutomatU: its canvases, the desks and the agents' chats."""
+    from . import inside as shows
+    return shows.show(words, out)
+
+
 def update(words: list[str], out: Out) -> bool:
     """The newest version, tried on a copy of the data first, or the one before it."""
     from . import update as updates
@@ -599,6 +605,7 @@ COMMANDS = (
     Command("setup", "check and install what AutomatU needs", set_up, alone=True),
     Command("model", "choose the search model", model, "model", True),
     Command("agents", "connect Claude Code or Antigravity", agents, "agent", True, "connect"),
+    Command("automatu", "see your canvases, desks and agent chats", inside, "inside"),
     Command("init", "put the workflow into a project", init, "folder", True),
     Command("doctor", "check that every part works", doctor, "report"),
     Command("update", "bring the newest AutomatU, or go back", update, "version", True),
@@ -612,7 +619,7 @@ def parse(text: str) -> tuple[str, list[str]]:
     words = text.strip().removeprefix("/").split()
     name = words[0].lower() if words else ""
     asked = BY_NAME.get(name)
-    return name, words[1:] if asked and asked.about in ("folder", "report") else [w.lower() for w in words[1:]]
+    return name, words[1:] if asked and asked.about in ("folder", "report", "inside") else [w.lower() for w in words[1:]]
 
 
 def run(text: str, out: Out) -> bool:
@@ -655,6 +662,9 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return [Option(name, f"{does}, {_size(mb)}", f"/model {name}") for name, does, mb in setup.MODELS if name.startswith(rest.strip().lower())]
     if c.about == "report":
         return [Option("report", "send what is wrong to AutomatU's maker; you see it first", "/doctor report")] if "report".startswith(rest.strip().lower()) else []
+    if c.about == "inside":
+        from .inside import THESE
+        return [Option(name, does, f"/automatu {name}") for name, does in THESE if name[1:].startswith(rest.strip().lower().lstrip("-"))]
     if c.about == "folder":
         return [Option("sample", "make a small finished project to look at", "/init sample")] if "sample".startswith(rest.strip().lower()) else []
     if c.about == "version":

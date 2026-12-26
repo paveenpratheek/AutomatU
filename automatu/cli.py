@@ -79,6 +79,21 @@ def _terminal(a) -> int:
     return versions.AGAIN if terminal.again else 0
 
 
+def _inside(a) -> None:
+    from . import commands
+    if a.what == "agentchat":         # in the window it is typed in
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise RuntimeError("the chats need a window to be drawn in: type automatu agentchat in a terminal")
+        try:
+            from .chatwindow import ChatWindow
+        except ModuleNotFoundError as e:
+            raise RuntimeError(f"the chat window needs {e.name}: pip install \"automatu[terminal]\"") from None
+        ChatWindow(a.group).run()
+        return
+    a.command, a.about = "automatu", ["-" + a.what]
+    _command(a)
+
+
 def _command(a) -> None:
     """One of the terminal's own commands, typed without it."""
     from . import commands
@@ -364,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd")
     from . import commands
     for c in commands.COMMANDS:
-        if c.run is None:
+        if c.run is None or c.about == "inside":
             continue
         t = sub.add_parser(c.typed or c.name, help=c.does)
         if c.about:
@@ -378,6 +393,12 @@ def main(argv: list[str] | None = None) -> int:
         if c.name == "setup":
             t.add_argument("--folder", default="", help="where GitX, CanvasX Studio and AutomatU's own files go, instead of asking")
         t.set_defaults(fn=_command, command=c.name)
+    for what, does in (("canvas", "the canvases linked in AutomatU, and the projects each one plans"), ("desk", "the desks you made, who sits there, and their flows"),
+                       ("agentchat", "the agents' chats, in this window; for reading")):
+        t = sub.add_parser(what, help=does)
+        if what == "agentchat":
+            t.add_argument("group", nargs="?", default="", help="the group to begin with")
+        t.set_defaults(fn=_inside, what=what)
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")
     b.add_argument("--totem", help="the totem on the canvas that is the plan")
