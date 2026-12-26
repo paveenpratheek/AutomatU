@@ -424,14 +424,17 @@ async def test_a_command_that_only_looks_has_the_light_too_and_a_small_window_gi
         go_on.wait(20)
         yield "database", True, "answers"
     doctor.checks = slow
+
+    def fits():                       # its words are there a moment before the screen is laid out for them
+        return app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
     try:
         assert not app.query_one(Working).display, "in a small window its line is not kept free"
         app.run_typed("doctor")
         await until(pilot, lambda: working(app) == "Working on /doctor", "it says so")
-        assert app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
+        await until(pilot, fits, "it has its line, and the one to type in is in the window")
         await pilot.press("slash")
-        await until(pilot, lambda: app.query_one(Options).display, "the commands open over it")
-        assert app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
+        await until(pilot, lambda: app.query_one(Options).region.height > 0, "the commands open over it")
+        await until(pilot, fits, "they have too")
         go_on.set()
         await until(pilot, lambda: not app.under_way, "it is done")
         assert not app.query_one(Working).display

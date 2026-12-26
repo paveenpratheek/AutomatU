@@ -64,6 +64,7 @@ def test_a_version_that_is_asked_ends_with_the_one_that_asks():
                              cwd=ROOT, stdout=subprocess.PIPE, text=True)
     assert asked.stdout.readline() == "waits\n" and asked.poll() is None
     asks.kill()
+    asks.wait(15)                     # Linux lists a program that has ended until its end is asked for
     assert asked.wait(15) == 1
 
 
