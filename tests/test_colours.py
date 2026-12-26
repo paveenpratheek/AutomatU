@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -95,6 +97,16 @@ def test_text_keeps_the_names_of_its_colours_when_it_is_put_together():
     t = Text("\n", "$au-soft").join([Text("one", "bold $au-ink"), Text("two").append("!", "$au-accent")])
     got = t.visualize()
     assert got.plain == "one\ntwo!" and {"bold $au-ink", "$au-accent"} <= {s.style for s in got.spans}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only a window of Windows has to be asked in time")
+def test_a_window_that_can_show_every_colour_is_drawn_in_every_colour(tmp_path):
+    """Each in a window of its own that is not seen, as cmd or PowerShell opens one: its colour codes are off at first."""
+    made = {"Terminal()": "terminal", "ChatWindow(read=dict)": "chatwindow"}
+    runs = [subprocess.Popen([sys.executable, "-c", f"import pathlib, automatu.{of} as m; pathlib.Path('{of}.txt').write_text(str(m.{app}.console.color_system))"],
+                             cwd=tmp_path, creationflags=subprocess.CREATE_NO_WINDOW) for app, of in made.items()]
+    assert [r.wait(60) for r in runs] == [0, 0]
+    assert {(tmp_path / f"{of}.txt").read_text() for of in made.values()} == {"truecolor"}
 
 
 # ------------------------------------------------------------------ the command
