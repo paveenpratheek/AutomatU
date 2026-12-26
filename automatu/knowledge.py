@@ -19,6 +19,7 @@ from .desks import _token
 TIMEOUT = 4.0
 TRACK_TIMEOUT = 10.0  # the tracked boxes take Knowledge Desk 1-2 s alone; it is the slow one of the three
 SLOW = 60.0   # creating a desk asks AutomatU's own MCP server for the canvases
+NOT_RUNNING = "Knowledge Desk is not running: type /start knowledge in AutomatU's terminal"
 
 
 def kd_url() -> str:
@@ -54,7 +55,7 @@ async def overview(transport: httpx.AsyncBaseTransport | None = None) -> dict:
             out["note"] = "Knowledge Desk did not answer in time"
             return out
         if isinstance(r, httpx.HTTPError):
-            out["note"] = "Knowledge Desk is not running: workdesks desk knowledge-desk"
+            out["note"] = NOT_RUNNING
             return out
     if isinstance(t, httpx.HTTPError):
         out["tracking_late"] = True
@@ -85,7 +86,7 @@ async def _get(path: str, params: dict | None = None, transport=None) -> tuple[i
             r = await c.get(kd_url() + path, params={k: v for k, v in (params or {}).items() if v},
                             headers={"Authorization": "Bearer " + token})
     except httpx.HTTPError:
-        return 0, {"error": "Knowledge Desk is not running"}
+        return 0, {"error": NOT_RUNNING}
     try:
         return r.status_code, r.json()
     except ValueError:
@@ -100,7 +101,7 @@ async def _post(path: str, body: dict, transport=None) -> tuple[int, dict]:
         async with httpx.AsyncClient(timeout=SLOW, transport=transport) as c:
             r = await c.post(kd_url() + path, json=body, headers={"Authorization": "Bearer " + token})
     except httpx.HTTPError:
-        return 0, {"error": "Knowledge Desk is not running"}
+        return 0, {"error": NOT_RUNNING}
     try:
         return r.status_code, r.json()
     except ValueError:
@@ -132,7 +133,7 @@ async def ask(question: str, only: str | None = "built", transport=None) -> dict
             r = await c.post(kd_url() + "/", json=body,
                              headers={"Authorization": "Bearer " + token, "A2A-Version": "1.0"})
     except httpx.HTTPError:
-        return {"error": "Knowledge Desk is not running: workdesks desk knowledge-desk"}
+        return {"error": NOT_RUNNING}
     if r.status_code == 401:
         return {"error": "Knowledge Desk refused AutomatU's token"}
     try:
@@ -204,7 +205,7 @@ async def change_desk(action: str, body: dict, transport: httpx.AsyncBaseTranspo
             r = await c.post(f"{kd_url()}/knowledge/desks/{action}", json=body,
                              headers={"Authorization": "Bearer " + token})
     except httpx.HTTPError:
-        return {"done": False, "problem": "Knowledge Desk is not running"}
+        return {"done": False, "problem": NOT_RUNNING}
     if r.status_code == 404:
         return {"done": False, "problem": "this Knowledge Desk is older: restart it with the new Work Desks"}
     try:

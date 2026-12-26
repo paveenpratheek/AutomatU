@@ -171,6 +171,7 @@ class PC:
         self.home, self.tool = root / "home", root / "uv tools" / "automatu"
         # What AutomatU needs is taken from where this runs, after the version's own.
         self.others = "".join(f"import site; site.addsitedir({p!r})\n" for p in sys.path if p.endswith("site-packages"))
+        self.others += "import sys; sys.modules['workdesks'] = None\n"          # a release does not have it, also where the tests run beside it
         self.ports = dict(zip(("database", "ollama", "automatu", "gitx", "studio", "notex", "ragx", "canvasx"), free_ports(8)))
         self._make_gitx()
         user, has, studio = root / "user", root / "has", root / "studio folder"

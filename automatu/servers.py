@@ -8,8 +8,9 @@ used as it is, and stopping it is asked about first (t-7af844deb5).
 
 Each is stopped the way it stops itself, so nothing it is writing is cut off:
 the database by Postgres's own program, AutomatU, NoteX and RAGX by asking them,
-CanvasX Studio once its engines have ended, and GitX as it is, since it saves
-each thing as it changes. Only one that does not go in time is ended from outside.
+CanvasX Studio once its engines have ended, and GitX and Work Desks' two as they
+are, since they save each thing as it changes. Only one that does not go in time
+is ended from outside.
 """
 from __future__ import annotations
 
@@ -23,7 +24,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 
 import psutil
@@ -41,6 +44,14 @@ class Server:
     usual: float = 10     # seconds it usually takes to start
 
 
+# Work Desks' two, among the servers only where the Python this runs with has
+# Work Desks (t-18c804bf17); and what Work Desks calls each, with its usual port.
+WORK_DESKS = (
+    Server("knowledge", "answers from your canvases", needs="database", usual=8),
+    Server("resume", "keeps your resume", needs="database", usual=8),
+)
+DESKS = {"knowledge": ("knowledge-desk", 7796), "resume": ("resume-maker", 7795)}
+
 SERVERS = (
     Server("database", "keeps the maps", usual=4),
     Server("ollama", "runs the search model", usual=3),
@@ -50,6 +61,7 @@ SERVERS = (
     Server("notex", "lets agents read and write canvases", needs="studio", usual=6),
     Server("ragx", "answers from your documents", needs="studio", usual=8),
     Server("canvasx", "shows your canvases", needs="studio", page=True, usual=5),
+    *(WORK_DESKS if find_spec("workdesks") else ()),
 )
 BY_ID = {s.id: s for s in SERVERS}
 # The letters of the name before its U, in their order. The database has none: it
@@ -85,6 +97,13 @@ def port(id: str) -> int:
         return int(os.environ.get("AUTOMATU_PORT") or 7790)
     if id == "gitx":
         return int(os.environ.get("GITX_BROKER_PORT") or 7771)       # the name GitX itself reads
+    if id in DESKS:
+        slug, usual = DESKS[id]
+        try:
+            from workdesks.config import desk
+            return desk(slug).port
+        except Exception:                 # settings it cannot read: it says so itself as it starts
+            return usual
     named = studio_config().get("ports")
     return int((named if isinstance(named, dict) else {}).get(id) or STUDIO_PORTS[id])
 
@@ -205,13 +224,11 @@ def _own_database() -> bool:
     return localdb.serves(settings.get("database"))
 
 
-def others_at_the_database() -> int:
-    """How many other programs are connected to it: AutomatU's own server and
-    this one are not others."""
-    p, mine = port("database"), {os.getpid()}
-    seen = look()["automatu"]
-    if seen.pid:
-        mine.add(seen.pid)
+def others_at_the_database(going: Iterable[str] = ()) -> int:
+    """How many other programs are connected to it: AutomatU's own server, this
+    one and the servers that stop with it are not others."""
+    p, seen = port("database"), look()
+    mine = {os.getpid(), *(seen[i].pid for i in {"automatu", *going} if seen[i].pid)}
     server = _listening().get(p)
     using = {c.pid for c in _connections() if c.status == psutil.CONN_ESTABLISHED and c.raddr.port == p and c.raddr.ip in HERE and c.pid}
     try:
@@ -384,6 +401,12 @@ def start(id: str) -> None:
         if not node:
             raise NotHere("Node.js is not on this PC yet")
         _wait_up(id, *_launch(id, [node, str(folder / script), *words], folder))
+    elif id in DESKS:
+        from workdesks.config import data_dir
+        if not (data_dir() / "secrets" / "tokens.json").is_file():
+            raise NotHere("Work Desks has not been set up yet: workdesks init")
+        _wait_up(id, *_launch(id, [sys.executable, "-m", "workdesks.cli", "desk", DESKS[id][0]], settings.home(),
+                              {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}))
     elif id == "canvasx":
         _wait_up(id, longest=15)       # CanvasX Studio serves it as it starts
     else:
@@ -563,6 +586,8 @@ def stop(id: str) -> None:
     elif id == "automatu":
         if not (_ask_automatu() and _wait_down(id, 20, seen.pid)):
             _end(seen.pid)
+    elif id in DESKS:
+        _end(seen.pid)                           # with the agent at work there, if one is: what it was given is in the database
     elif id in ("gitx", "studio"):
         _end(seen.pid, with_children=False)      # nothing they hold is unsaved: the studio's engines are stopped by now, and a git GitX runs ends by itself
     elif id == "canvasx":

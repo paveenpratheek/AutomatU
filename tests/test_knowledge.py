@@ -54,7 +54,8 @@ def test_the_tab_reads_the_desks_tracking_and_index_with_automatus_token(kd):
 def test_a_knowledge_desk_that_is_down_or_older_is_said_so(monkeypatch, kd):
     def down(req):
         raise httpx.ConnectError("refused")
-    assert "not running" in asyncio.run(knowledge.overview(httpx.MockTransport(down)))["note"]
+    note = asyncio.run(knowledge.overview(httpx.MockTransport(down)))["note"]
+    assert "not running" in note and "/start knowledge" in note
     old = httpx.MockTransport(lambda req: httpx.Response(404))
     assert "older" in asyncio.run(knowledge.overview(old))["note"]
     assert "older" in asyncio.run(knowledge.change_desk("create", {}, old))["problem"]

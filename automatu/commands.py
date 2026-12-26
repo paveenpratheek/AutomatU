@@ -65,6 +65,8 @@ def _named(words: list[str], out: Out) -> list[str] | None:
     saying that one of them is not a server."""
     if not words or "all" in words:
         return list(IDS)
+    if desks := [i for i in servers.DESKS if i in IDS]:
+        words = [i for w in words for i in (desks if w in ("workdesks", "workdesk") else [w])]
     if wrong := [w for w in words if w not in BY_ID]:
         out.line("wrong", "off", text=f"There is no server called {wrong[0]}. They are {names(IDS)}.")
         return None
@@ -123,12 +125,12 @@ def start(words: list[str], out: Out) -> bool:
     want = _named(words, out)
     if want is None:
         return False
-    seen = servers.look()
+    seen, asked = servers.look(), want
     want = [i for i in IDS if i in want or any(BY_ID[w].needs == i for w in want)]
     todo = [i for i in want if not seen[i].running]
     if not todo:
         everything = not words or "all" in words
-        out.line("done", "on", text="Everything is already running." if everything else f"{names(words)} {'is' if len(words) == 1 else 'are'} already running.")
+        out.line("done", "on", text="Everything is already running." if everything else f"{names(asked)} {'is' if len(asked) == 1 else 'are'} already running.")
         return True
     done = _start_these(todo, out)
     if "studio" in todo and servers.canvases_have_no_folder():
@@ -143,7 +145,7 @@ def _going(want: list[str], seen: dict[str, Seen]) -> list[str]:
     if "canvasx" in want and seen["canvasx"].by_studio and "studio" not in want:
         want = [*want, "studio"]
     all_ = {i for w in want for i in (w, *_under(w, seen)) if seen[i].running}
-    return [i for i in ("ragx", "notex", "studio", "canvasx", "gitx", "automatu", "ollama", "database") if i in all_]
+    return [i for i in ("resume", "knowledge", "ragx", "notex", "studio", "canvasx", "gitx", "automatu", "ollama", "database") if i in all_]
 
 
 def _question(want: list[str], going: list[str], seen: dict[str, Seen], everything: bool) -> str:
@@ -158,7 +160,7 @@ def _question(want: list[str], going: list[str], seen: dict[str, Seen], everythi
                 said.append(f"{names(under)} {'needs' if len(under) == 1 else 'need'} {w}.")
     if foreign := [i for i in going if not seen[i].ours]:
         said.append(f"{names(foreign)} {'was' if len(foreign) == 1 else 'were'} started by something else, not from here.")
-    if "database" in going and (n := servers.others_at_the_database()):
+    if "database" in going and (n := servers.others_at_the_database(going)):
         said.append(f"{n} other {'program is' if n == 1 else 'programs are'} using the database.")
     if not said and not (everything and len(going) > 1):
         return ""
@@ -652,6 +654,8 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
     fit = {"start": lambda s: not seen[s.id].running, "open": lambda s: s.page and (seen[s.id].running or s.id in ("studio", "canvasx")), "logs": lambda s: s.id != "canvasx"}
     these = [s for s in SERVERS if fit.get(c.name, lambda s: seen[s.id].running)(s)]
     out = [Option(s.id, s.does, f"/{c.name} {s.id}") for s in these]
+    if c.name in ("start", "stop", "restart") and len([s for s in these if s.id in servers.DESKS]) == 2:
+        out.append(Option("workdesks", "knowledge and resume together", f"/{c.name} workdesks"))
     if c.name in ("start", "stop", "restart") and len(these) > 1:
         every = Option("all", f"every {'stopped' if c.name == 'start' else 'running'} server", f"/{c.name} all")
         out = [every, *out] if c.name == "start" else [*out, every]
