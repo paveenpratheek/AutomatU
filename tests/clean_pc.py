@@ -6,7 +6,11 @@ sample, the doctor, stop. With 0.1.0 it types what the first release knew. And t
     python clean_pc.py update
 
 what someone types who has all that and brings a new version: one that is broken,
-which has to leave everything as it was, a good one, and the one before again.
+which has to leave everything as it was, a good one, and the one before again. Or
+
+    python clean_pc.py newest
+
+where the release before is what they have, and this AutomatU is the new version.
 Run by .github/workflows/clean-windows.yml.
 
 It installs programs, downloads the search models and stops every server, so it
@@ -24,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -149,26 +154,32 @@ import json, psycopg
 from automatu import backup, settings, store, update
 with psycopg.connect(settings.get("database"), autocommit=True) as c:
     holds = backup.holds(c)
-print(json.dumps({"finds": update.contents(), "holds": {t: holds[t] for t in ("added_canvas", "binding", "map_run", "placement", "applied_migrations")}}))
+print(json.dumps({"finds": update.contents(), "at": {n: settings.get(n) for n in ("gitx", "studio")}, "holds": {t: holds[t] for t in ("added_canvas", "binding", "map_run", "placement", "applied_migrations")}}))
 store.close()
 """
 
 
-def as_version(v: str, migration: str = "", serve: str = "") -> bytes:
-    """This source as GitHub gives out a release, with another number and a change to how the data is kept."""
+def zipped(v: str, files: dict[str, bytes]) -> bytes:
+    """Files as GitHub gives out a release."""
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in subprocess.run(["git", "ls-files"], cwd=SOURCE, capture_output=True, text=True, check=True).stdout.splitlines():
-            text = (SOURCE / f).read_bytes()
-            if f == "pyproject.toml":
-                text = re.sub(rb'(?m)^version = ".*"', f'version = "{v}"'.encode(), text, count=1)
-            if f == "automatu/setup.py":
-                text += "".join(f"\n{name} = ({name}[0], {commit!r})\n" for name, commit in OTHERS.items()).encode()
-            if f == "automatu/serve.py":
-                text += f"\n{serve}\n".encode()
+        for f, text in files.items():
             z.writestr(f"AutomatU-{v}/{f}", text)
-        z.writestr(f"AutomatU-{v}/automatu/migrations/900-later.sql", migration)
     return out.getvalue()
+
+
+def this_source() -> dict[str, bytes]:
+    return {f: (SOURCE / f).read_bytes() for f in subprocess.run(["git", "ls-files"], cwd=SOURCE, capture_output=True, text=True, check=True).stdout.splitlines()}
+
+
+def as_version(v: str, migration: str, serve: str = "") -> bytes:
+    """This source with another number, other programs beside it, and a change to how the data is kept."""
+    files = this_source()
+    files["pyproject.toml"] = re.sub(rb'(?m)^version = ".*"', f'version = "{v}"'.encode(), files["pyproject.toml"], count=1)
+    files["automatu/setup.py"] += "".join(f"\n{name} = ({name}[0], {commit!r})\n" for name, commit in OTHERS.items()).encode()
+    files["automatu/serve.py"] += f"\n{serve}\n".encode()
+    files["automatu/migrations/900-later.sql"] = migration.encode()
+    return zipped(v, files)
 
 
 def releases(given: dict[str, bytes]) -> str:
@@ -192,12 +203,13 @@ def releases(given: dict[str, bytes]) -> str:
 def there() -> dict:
     """What a user would miss: the data as AutomatU finds it, and which GitX and CanvasX Studio there are, with the canvas folder chosen in it."""
     tools = Path(subprocess.run([shutil.which("uv"), "tool", "dir"], capture_output=True, text=True, check=True).stdout.strip())
-    apps = Path.home() / ".automatu" / "apps"
-    at = lambda name: subprocess.run(["git", "rev-parse", "HEAD"], cwd=apps / name, capture_output=True, text=True, check=True).stdout.strip()
+    commit = lambda at: subprocess.run(["git", "rev-parse", "HEAD"], cwd=at, capture_output=True, text=True, check=True).stdout.strip()
     read = subprocess.run([tools / "automatu" / "Scripts" / "python.exe", "-P", "-c", READ], capture_output=True, text=True)
     if read.returncode:
         raise SystemExit(f"the data could not be read: {read.stderr}")
-    return {**json.loads(read.stdout), "gitx": at("gitx"), "studio": at("canvasx-studio"), "settings": (apps / "canvasx-studio" / "studio.config.json").read_text(encoding="utf-8")}
+    said = json.loads(read.stdout)
+    gitx, studio = map(Path, said.pop("at").values())
+    return {**said, "gitx": commit(gitx), "studio": commit(studio), "settings": (studio / "studio.config.json").read_text(encoding="utf-8")}
 
 
 def same(was: dict, now: dict, what: str) -> None:
@@ -206,12 +218,32 @@ def same(was: dict, now: dict, what: str) -> None:
     print(f"\n{what}, these are as they were: {', '.join(was)}", flush=True)
 
 
-def update() -> None:
+def everything_runs() -> dict:
     if not shutil.which("git"):                       # /setup installed it after this window was opened
         os.environ["PATH"] += os.pathsep + str(Path(os.environ["ProgramFiles"]) / "Git" / "cmd")
     typed("start", "all", minutes=6)
     typed("doctor", minutes=4, says="Everything that runs works.")
-    had, given = there(), {}
+    return there()
+
+
+def newest() -> None:
+    """The way everyone who has the release before gets this one, what is new in it, and the way back."""
+    had, v = everything_runs(), tomllib.loads((SOURCE / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    os.environ["AUTOMATU_RELEASES"] = releases({v: zipped(v, this_source())})
+    typed("update", "--yes", minutes=15, says=f"AutomatU {v} is in use.")
+    same(had, there(), f"After {v}")
+    typed("doctor", minutes=4, says="Everything that runs works.")
+    typed("notices", says="1 boxes behind")
+    typed("canvas", says="1 canvas in AutomatU.")
+    typed("theme", "light", says="The terminal is light from now on.")
+    typed("update", "back", "--yes", minutes=15, says="is back.")
+    same(had, there(), "After going back")
+    typed("doctor", minutes=4, says="Everything that runs works.")
+    typed("stop", "all", "--yes", minutes=4)
+
+
+def update() -> None:
+    had, given = everything_runs(), {}
     os.environ["AUTOMATU_RELEASES"] = releases(given)
     given["99.0"] = as_version("99.0", "UPDATE placement SET region = region || ' spoiled';", "raise SystemExit('broken on purpose')")
     typed("update", "--yes", minutes=15, says="is back, with your data as it was.", fails=True)
@@ -237,8 +269,8 @@ if __name__ == "__main__":
     if os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform != "win32":
         sys.exit("This installs programs and stops every server: it runs only on GitHub's own Windows machines.")
     try:
-        update() if sys.argv[1:] == ["update"] else main(sys.argv[1:] == ["0.1.0"])
+        {"update": update, "newest": newest}.get("".join(sys.argv[1:]), lambda: main(sys.argv[1:] == ["0.1.0"]))()
     finally:
         if at := os.environ.get("GITHUB_STEP_SUMMARY"):
-            head = "Typed to bring new versions" if sys.argv[1:] == ["update"] else "Typed on a PC with nothing of AutomatU"
+            head = "Typed to bring new versions" if sys.argv[1:] in (["update"], ["newest"]) else "Typed on a PC with nothing of AutomatU"
             Path(at).write_text("\n".join([f"| {head} | Took |", "|---|---|", *DONE]) + "\n", encoding="utf-8")
