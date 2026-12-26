@@ -378,7 +378,10 @@ class Terminal(App):
         self.offer("/setup")
 
     def _split(self) -> tuple[list[str], list[str]]:
-        return [s.id for s in LETTERS if self.seen[s.id].running], [s.id for s in LETTERS if not self.seen[s.id].running]
+        """What runs and what does not: the letters, and Work Desks' two, which
+        have none. The database is not counted, as it runs for the others alone."""
+        shown = [*(s.id for s in LETTERS), *(s.id for s in SERVERS if s.id in servers.DESKS)]
+        return [i for i in shown if self.seen[i].running], [i for i in shown if not self.seen[i].running]
 
     def moves(self, id: str, how: str) -> None:
         if how:
@@ -438,9 +441,11 @@ class Terminal(App):
         t = Text()
         if self.picked is None:
             on, off = self._split()
-            t.append(f"{len(on)} of {len(LETTERS)} running", Style(bold=True, color=INK))
-            t.append(" Everything is up." if not off else " Type /start to light the name." if not on
-                     else f" {commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped.", "#B4B7BF")
+            t.append(f"{len(on)} of {len(on) + len(off)} running", Style(bold=True, color=INK))
+            which = f" {commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped."
+            if len(off) > 1 and 0 < lead.size.width < len(t) + len(which):          # the last names would be cut off, and they have no letter
+                which = f" {len(off)} are stopped, /status tells which."
+            t.append(" Everything is up." if not off else " Type /start to light the name." if not on else which, "#B4B7BF")
             acts.update("")
         else:
             s = LETTERS[self.picked]

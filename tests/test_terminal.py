@@ -28,7 +28,7 @@ class World:
     def look(self) -> dict[str, Seen]:
         by_studio = {"notex", "ragx", "canvasx"} if "studio" in self.up else set()
         return {s.id: Seen(s.id in self.up, 1000, s.id not in self.foreign, s.id in by_studio and s.id not in self.foreign) if s.id in self.up else Seen()
-                for s in SERVERS}
+                for s in servers.SERVERS}
 
     def start(self, id: str) -> None:
         if id in self.fails:
@@ -53,9 +53,9 @@ def world(monkeypatch):
         w = World(*up)
         for name in ("look", "start", "stop"):
             monkeypatch.setattr(servers, name, getattr(w, name))
-        monkeypatch.setattr(servers, "port", PORTS.__getitem__)
+        monkeypatch.setattr(servers, "port", {**PORTS, "knowledge": 7796, "resume": 7795}.__getitem__)
         monkeypatch.setattr(servers, "comes_with_studio", lambda id: True)
-        monkeypatch.setattr(servers, "others_at_the_database", lambda: w.others)
+        monkeypatch.setattr(servers, "others_at_the_database", lambda going=(): w.others)
         monkeypatch.setattr(setup, "missing", lambda: [])
         monkeypatch.setattr(place, "found", lambda id: None)          # nor is anything of this PC's looked for
         monkeypatch.setattr(place, "canvases", lambda studio=None: "D:/Canvases")
@@ -127,6 +127,34 @@ def test_stopping_one_that_others_need_asks_and_stops_them_first(world):
     assert commands.run("/stop studio", out) and w.did == ["-ragx", "-notex", "-studio", "-canvasx"]
     out.asked.clear()
     assert commands.run("/stop database", out) and out.asked == ["automatu needs database. Stop both?"]
+
+
+def test_work_desks_two_go_with_the_rest_and_by_one_name(work_desks, world):
+    w, out = world(), Told()
+    assert commands.run("/start workdesks", out) and w.did == ["+database", "+knowledge", "+resume"] and not out.asked
+    assert out.lines["knowledge"] == ("on", "knowledge", "running on port 7796")
+    assert commands.run("/start workdesks", out) and out.lines["done"][2] == "knowledge and resume are already running."
+    assert commands.run("/stop database", out) and out.asked == ["knowledge and resume need database. Stop all 3?"]
+    assert w.did[3:] == ["-resume", "-knowledge", "-database"]
+    w.did.clear()
+    assert commands.run("/start all", out) and w.did[-2:] == ["+knowledge", "+resume"]
+    w.did.clear()
+    assert commands.run("/stop all", out) and w.did[:2] == ["-resume", "-knowledge"] and w.up == set()
+
+
+def test_work_desks_two_are_offered_where_it_is_installed(work_desks, world):
+    seen = world("database", "knowledge").look()
+    offered = {c: [o.name for o in commands.options(f"/{c} ", seen)] for c in ("start", "stop")}
+    assert "resume" in offered["start"] and not {"knowledge", "workdesks"} & set(offered["start"])
+    assert "knowledge" in offered["stop"] and "workdesks" in [o.name for o in commands.options("/start work", world().look())]
+
+
+def test_without_work_desks_nothing_of_it_is_named(world):
+    w, out = world(), Told()
+    assert not commands.run("/start workdesks", out)
+    assert out.lines["wrong"][2].startswith("There is no server called workdesks.") and "knowledge" not in out.lines["wrong"][2]
+    assert commands.run("/start all", out) and commands.run("/status", out) and not {"knowledge", "resume"} & {*w.up, *out.lines}
+    assert not [o for o in commands.options("/start ", world().look()) if o.name in ("knowledge", "resume", "workdesks")]
 
 
 def test_canvasx_and_the_studio_that_serves_it_stop_together(world):
@@ -266,6 +294,27 @@ def shown(size=(130, 40)):
         test.__name__, test.__doc__ = steps.__name__, steps.__doc__
         return test
     return wrap
+
+
+def test_the_line_under_the_name_counts_work_desks_two(work_desks, world):
+    @shown()
+    async def steps(app, pilot, w):
+        w.up |= {*ALL, "knowledge"}
+        line = lambda: str(app.query_one("#lead").render())          # noqa: E731
+        await until(pilot, lambda: "8 of 9 running resume is stopped." in line(), "one of the two is missing")
+        app.run_typed("start workdesks")
+        await until(pilot, lambda: "9 of 9 running Everything is up." in line(), "all of them run")
+    steps(world)
+
+
+def test_names_that_do_not_fit_under_the_name_are_counted(work_desks, world):
+    @shown((80, 24))
+    async def steps(app, pilot, w):
+        line = lambda: str(app.query_one("#lead").render())          # noqa: E731
+        await until(pilot, lambda: line() == "2 of 9 running 7 are stopped, /status tells which.", "there is no room for seven names")
+        w.up |= set(ALL)
+        await until(pilot, lambda: line() == "7 of 9 running knowledge and resume are stopped.", "there is room for two")
+    steps(world)
 
 
 @shown()

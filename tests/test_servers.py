@@ -139,6 +139,42 @@ def test_gitxs_server_started_by_something_else_is_asked_about(pc):
     assert running() == set()
 
 
+def test_work_desks_two_are_started_looked_at_and_stopped(pc):
+    data, two = pc.root / "work desks", dict(zip(("knowledge-desk", "resume-maker"), free_ports(2)))
+    data.mkdir()
+    (data / "desks.json").write_text(json.dumps(two))
+    tokens = data / "secrets" / "tokens.json"
+    for name, value in {"PYTHONPATH": Path(__file__).parent / "stand_in_work_desks", "WORKDESKS_DATA": data, "AUTOMATU_WORKDESKS_TOKENS": tokens,
+                        "AUTOMATU_KNOWLEDGE_DESK": f"http://127.0.0.1:{two['knowledge-desk']}"}.items():
+        pc.setenv(name, str(value))
+
+    def said(*typed, code=0):
+        done = subprocess.run([sys.executable, "-m", "automatu.cli", *typed], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert done.returncode == code, done.stdout + done.stderr
+        return " ".join(done.stdout.split())
+
+    with socket.create_server(("127.0.0.1", servers.port("database"))):          # what they need runs, as far as a port tells
+        assert "knowledge cannot start: Work Desks has not been set up yet" in said("start", "knowledge", code=1)
+        tokens.parent.mkdir()
+        tokens.write_text('{"automatu": "made up"}')
+        try:
+            now = said("start", "workdesks")
+            assert f"■ knowledge running on port {two['knowledge-desk']}" in now and f"■ resume running on port {two['resume-maker']}" in now
+            asked = subprocess.run([sys.executable, "-c", "from automatu import doctor; print(doctor._knowledge(), doctor._resume(), sep='; ')"],
+                                   capture_output=True, text=True, timeout=60)
+            assert asked.stdout.strip() == "it answers from 2 canvases; Resume Maker answers", asked.stderr
+            assert "the stand-in for Resume Maker is up" in said("logs", "resume")
+            assert "□ knowledge stopped" in said("stop", "knowledge")
+            now = said("status")
+            assert "□ knowledge stopped" in now and f"■ resume running on port {two['resume-maker']}, keeps your resume" in now
+            assert "started by something else" not in now.split("■ resume")[1].split("folder")[0], "known again by another run of AutomatU"
+            assert "□ resume stopped" in said("stop", "workdesks")
+        finally:
+            for p in two.values():
+                servers._end(servers._listening().get(p))
+    assert not list((pc.root / "home" / "run").glob("*.json"))
+
+
 def test_a_program_that_has_ended_but_is_still_listed_does_not_count_as_running(monkeypatch):
     here = servers._Program(os.getpid())
     assert not here.ended() and servers._Program(2 ** 22 + 1).ended()

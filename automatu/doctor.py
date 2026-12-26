@@ -4,6 +4,7 @@ changes nothing; what is stopped is said as stopped, not as broken.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -49,6 +50,20 @@ def _notex() -> str:
 def _ragx() -> str:
     docs = len(servers.engine_api("ragx", "GET", "/api/docs").get("docs") or [])
     return f"it has read {docs} document{'' if docs == 1 else 's'}"
+
+
+def _knowledge() -> str:
+    from .knowledge import overview
+    said = asyncio.run(overview())
+    if not said["up"]:
+        raise RuntimeError(said["note"])
+    n = len(said["canvases"])
+    return f"it answers from {n} canvas{'' if n == 1 else 'es'}"
+
+
+def _resume() -> str:
+    with urllib.request.urlopen(servers.url("resume") + "/.well-known/agent-card.json", timeout=10) as r:
+        return f"{json.load(r)['name']} answers"
 
 
 def _tools(name: str) -> str:
@@ -103,7 +118,7 @@ def checks() -> Iterator[Found]:
             lacking.add(p.id)
             yield p.id, False, f"{said or 'not on this PC'}: /setup"
     seen = servers.look()
-    asks = {"database": _database, "ollama": _model, "gitx": _gitx, "notex": _notex, "ragx": _ragx}
+    asks = {"database": _database, "ollama": _model, "gitx": _gitx, "notex": _notex, "ragx": _ragx, "knowledge": _knowledge, "resume": _resume}
     for s in servers.SERVERS:
         if not seen[s.id].running:
             if s.id not in lacking:            # it is said already, and starting it is not what helps
