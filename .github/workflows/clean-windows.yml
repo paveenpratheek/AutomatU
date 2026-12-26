@@ -1,8 +1,9 @@
 # AutomatU installed with its one line on a Windows PC that has none of what it
 # needs, and used as a new user does it: this commit on one PC, and on another the
 # first release, which is then brought up to this commit and from here to versions
-# made up for it, one of them broken on purpose. Each downloads about 4 GB, so it
-# runs only when asked for and on the branches that change how AutomatU is installed.
+# made up for it, one of them broken on purpose. On a third the release before, which
+# its own /update brings to this commit. Each downloads about 4 GB, so it runs only
+# when asked for and on the branches that change how AutomatU is installed.
 name: Clean Windows
 
 on:
@@ -28,6 +29,8 @@ jobs:
           - begins: release 0.1.0
             at: v0.1.0
             types: 0.1.0
+          - begins: release 0.2.0
+            at: v0.2.0
     name: From ${{ matrix.begins }}
     runs-on: windows-latest
     timeout-minutes: 75
@@ -54,7 +57,7 @@ jobs:
           Get-Command git, node, ollama, uv, automatu -ErrorAction SilentlyContinue | Format-Table Name, Source
           if (Get-Command git, node, ollama, uv, automatu -ErrorAction SilentlyContinue) { throw 'This PC still has one of them' }
 
-      # In the PowerShell every Windows has, as the README gives it - only from this commit, or the first release.
+      # In the PowerShell every Windows has, as the README gives it - only from this commit, or from a release.
       - name: The one line that installs AutomatU
         shell: powershell
         env:
@@ -92,6 +95,15 @@ jobs:
           $test = "$PWD\tests\clean_pc.py"
           Set-Location "$env:RUNNER_TEMP\any folder"
           & "$env:pythonLocation\python.exe" $test update
+
+      - name: /update to this commit, what is new in it, and back
+        if: matrix.at == 'v0.2.0'
+        run: |
+          $told = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $env:Path = ($told -split ';' | Where-Object { $_ -notmatch '\\(Git|nodejs|Ollama)(\\|$)' }) -join ';'
+          $test = "$PWD\tests\clean_pc.py"
+          Set-Location "$env:RUNNER_TEMP\any folder"
+          & "$env:pythonLocation\python.exe" $test newest
 
       - name: What the servers said, when it failed
         if: failure()
