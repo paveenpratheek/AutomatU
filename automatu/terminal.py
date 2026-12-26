@@ -11,28 +11,24 @@ import sys
 import threading
 import time
 
-from rich.style import Style
-from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.color import Color
 from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, Static
 
 from . import commands, lettering, place, servers, setup, versions
-from .lettering import ACCENT, INK, SOFT
+from .colours import ACCENT, BAR_OVER, GROUND, INK, LIGHT, LINE, PANEL, QUIET, SOFT, WORDS
+from .colours import BAR as SCROLL
+from .dressed import Dressed, Text
 from .servers import LETTERS, SERVERS, Seen
 
-GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"
 MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": (" ", SOFT)}
 SHOWN = 7            # options shown at once: more where a tall window has room, fewer in a low one
 KEPT = 400           # lines kept above the prompt
 BAR = 24             # characters of a bar
 SQUARES = len(lettering.WORD)      # of the loading animation: one for each letter of the name
-# The light that runs through them, from its head to the end of its tail.
-LIGHT = [Color.parse(LINE).blend(Color.parse(ACCENT), part).hex for part in (1, 0.65, 0.35)]
 TIGHT = 30           # lines of a window that has none to spare
 BLINK = 0.25         # seconds: what is done sooner needs no animation
 WINDOWS = sys.platform == "win32"      # which has a window to choose a folder in
@@ -63,7 +59,7 @@ class Name(Static):
                 t.append("\n" if new else "  ")
                 at = len(id) + 2 if new else at
                 t.append(MARKS["on" if on else "off"][0], MARKS["on" if on else "off"][1])
-                t.append(" " + id, Style(color=INK if on else SOFT, underline=picked == i))
+                t.append(" " + id, ("underline " if picked == i else "") + (INK if on else SOFT))
             self.spans = []
             self.update(t)
             return
@@ -109,11 +105,10 @@ class Options(Static):
         t = Text(no_wrap=True)
         for n, o in enumerate(shown):
             here = self.first + n == at
-            name, does = Style(color=GROUND if here else INK, bold=True), Style(color=GROUND if here else "#B4B7BF")
-            back = Style(bgcolor=ACCENT if here else PANEL)
-            row = Text(no_wrap=True, style=back)
-            row.append(f" {o.name:<14}", name + back)
-            row.append(o.does[:max(0, width - 18)].ljust(max(0, width - 16)), does + back)
+            name, does = f"bold {GROUND if here else INK}", GROUND if here else QUIET
+            row = Text(no_wrap=True, style=f"on {ACCENT if here else PANEL}")
+            row.append(f" {o.name:<14}", name)
+            row.append(o.does[:max(0, width - 18)].ljust(max(0, width - 16)), does)
             t.append_text(row)
             if n < len(shown) - 1:
                 t.append("\n")
@@ -226,6 +221,9 @@ class Said:
     def reopen(self) -> None:
         self.terminal.again = True
 
+    def theme(self, name: str) -> None:
+        self._to_screen(self.terminal.wear, name)
+
     def screen(self) -> list[str]:
         return self.terminal.call_from_thread(self._screen) if self.terminal.is_running else []
 
@@ -234,7 +232,7 @@ class Said:
         return [ln for s in self.terminal.query_one("#said", VerticalScroll).children if s not in mine for ln in str(s.render()).split("\n") if ln.strip()]
 
 
-class Terminal(App):
+class Terminal(Dressed, App):
     TITLE = "AutomatU"
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("ctrl+q", "close", priority=True), Binding("ctrl+c", "leave", priority=True)]
@@ -245,8 +243,8 @@ class Terminal(App):
     #lead {{ width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }}
     #acts {{ width: auto; height: 1; link-color: {INK}; link-background: {LINE}; link-style: none;
              link-color-hover: {GROUND}; link-background-hover: {ACCENT}; link-style-hover: none; }}
-    #said {{ height: 1fr; padding: 0 2; border-top: solid {LINE}; scrollbar-size-vertical: 1; scrollbar-color: #4B4F59;
-             scrollbar-background: {GROUND}; scrollbar-background-hover: {GROUND}; scrollbar-color-hover: #757B88; }}
+    #said {{ height: 1fr; padding: 0 2; border-top: solid {LINE}; scrollbar-size-vertical: 1; scrollbar-color: {SCROLL};
+             scrollbar-background: {GROUND}; scrollbar-background-hover: {GROUND}; scrollbar-color-hover: {BAR_OVER}; }}
     #said Static {{ height: auto; width: 100%; }}
     .command {{ color: {SOFT}; margin: 1 0 0 0; }}
     .first {{ margin: 0; }}
@@ -260,7 +258,7 @@ class Terminal(App):
     Prompt:focus {{ border: none; background: {GROUND}; background-tint: {GROUND} 0%; }}
     Prompt > .input--placeholder, Prompt > .input--suggestion {{ color: {SOFT}; }}
     Prompt > .input--cursor {{ background: {ACCENT}; color: {GROUND}; text-style: none; }}
-    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: #B4B7BF; }}
+    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: {QUIET}; }}
     .low #name {{ padding: 0 0 0 2; }}
     .low #strip {{ padding: 0 2; }}
     .low #hints {{ display: none; }}
@@ -270,6 +268,7 @@ class Terminal(App):
 
     def __init__(self):
         super().__init__()
+        self.dress()
         self.seen: dict[str, Seen] = {s.id: Seen() for s in SERVERS}
         self.busy: dict[str, tuple[str, float]] = {}       # server -> what it is doing, since when
         self.picked: int | None = None
@@ -448,17 +447,17 @@ class Terminal(App):
         t = Text()
         if self.picked is None:
             on, off = self._split()
-            t.append(f"{len(on)} of {len(on) + len(off)} running", Style(bold=True, color=INK))
+            t.append(f"{len(on)} of {len(on) + len(off)} running", f"bold {INK}")
             which = f" {commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped."
             if len(off) > 1 and 0 < lead.size.width < len(t) + len(which):          # the last names would be cut off, and they have no letter
                 which = f" {len(off)} are stopped, /status tells which."
-            t.append(" Everything is up." if not off else " Type /start to light the name." if not on else which, "#B4B7BF")
+            t.append(" Everything is up." if not off else " Type /start to light the name." if not on else which, QUIET)
             acts.update("")
         else:
             s = LETTERS[self.picked]
             now = self.seen[s.id]
-            t.append(s.id, Style(bold=True, color=INK))
-            t.append(f" {s.does}" + (f", on port {servers_port(s.id)}" + ("" if now.ours else ", started by something else") if now.running else ", stopped"), "#B4B7BF")
+            t.append(s.id, f"bold {INK}")
+            t.append(f" {s.does}" + (f", on port {servers_port(s.id)}" + ("" if now.ours else ", started by something else") if now.running else ", stopped"), QUIET)
             acts.update("  ".join(f"[@click=app.act('{verb}')] {word} [{ACCENT}]{key}[/] [/]" for word, key, verb in self.actions()))
         lead.update(t)
 
@@ -485,7 +484,7 @@ class Terminal(App):
             keys = [("/", "commands"), ("← →", "pick a server"), ("↑", "last command"), ("mouse", "click any letter"), ("Ctrl+C", "leave")]
         t = Text(no_wrap=True)
         for k, what in keys:
-            t.append(k, Style(bold=True, color=INK))
+            t.append(k, f"bold {INK}")
             t.append(f" {what}   ")
         self.query_one("#hints", Static).update(t)
 

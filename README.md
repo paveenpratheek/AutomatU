@@ -127,11 +127,12 @@ automatu update [back]                     the newest version, or the one before
 automatu canvas                            the canvases in AutomatU, and the projects each one plans
 automatu desk                              the desks you made, who sits there, and their flows
 automatu agentchat [group]                 the agents' chats in this window, for reading
+automatu theme light | dark                the terminal's colours; dark until you choose
 ```
 
-In the terminal the last three are `/automatu -canvas`, `/automatu -desk` and
-`/automatu -agentchat`, which opens the chats in a second window; `/automatu -help`
-lists them. The last two need Work Desks.
+In the terminal, `canvas`, `desk` and `agentchat` are `/automatu -canvas`,
+`/automatu -desk` and `/automatu -agentchat`, which opens the chats in a second
+window; `/automatu -help` lists them. The last two need Work Desks.
 
 The servers are those seven and `database`, which has no letter: it starts with
 `automatu` and is seen in `automatu status`. They go on when the terminal closes.
@@ -151,6 +152,7 @@ folder. Every line in it can be left out:
   "gitx": "D:/Project GitX",                GitX's folder
   "studio": "D:/CanvasX Studio",            CanvasX Studio's, which brings NoteX
   "database": "postgresql://...",           another Postgres with pgvector
+  "theme": "light",                         the terminal's colours, as /theme leaves them
   "ollama": "http://127.0.0.1:11434"
 }
 ```

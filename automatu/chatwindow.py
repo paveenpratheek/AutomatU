@@ -13,8 +13,6 @@ import sys
 import threading
 from datetime import datetime
 
-from rich.style import Style
-from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -23,10 +21,9 @@ from textual.message import Message
 from textual.widgets import Static
 
 from . import inside
-from .lettering import ACCENT, INK, SOFT
+from .colours import ACCENT, BAR, BAR_OVER, GROUND, INK, LINE, PANEL, QUIET, SOFT, WHO, WORDS
+from .dressed import Dressed, Text
 
-GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"      # the terminal's own
-WHO = ("#8FB8DE", "#A9C98A", "#D9A8D0", "#E0C080", "#8ED0C4", "#C4B5F0")      # a colour for each member; ACCENT is the user's
 EVERY = 4            # seconds between an answer and the next question
 KEPT = 300           # messages of a topic shown, the newest
 SLIM = 90            # characters: a window narrower than this has no list of topics
@@ -64,7 +61,7 @@ class Pick(Static):
         self.post_message(self.Chosen(self.what, self.named))
 
 
-class ChatWindow(App):
+class ChatWindow(Dressed, App):
     TITLE = "AutomatU agent chats"
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding(k, "leave", priority=True) for k in ("ctrl+c", "ctrl+q", "q")] + [
@@ -82,14 +79,15 @@ class ChatWindow(App):
     #about {{ height: auto; max-height: 3; padding: 0 2; background: {PANEL}; }}
     #said {{ height: 1fr; padding: 1 2 0 2; }}
     #said Static {{ width: 100%; height: auto; margin: 0 0 1 0; }}
-    VerticalScroll {{ scrollbar-size-vertical: 1; scrollbar-color: #4B4F59; scrollbar-background: {GROUND};
-                      scrollbar-background-hover: {GROUND}; scrollbar-color-hover: #757B88; }}
-    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: #B4B7BF; text-wrap: nowrap; text-overflow: ellipsis; }}
+    VerticalScroll {{ scrollbar-size-vertical: 1; scrollbar-color: {BAR}; scrollbar-background: {GROUND};
+                      scrollbar-background-hover: {GROUND}; scrollbar-color-hover: {BAR_OVER}; }}
+    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: {QUIET}; text-wrap: nowrap; text-overflow: ellipsis; }}
     .slim #topics {{ display: none; }}
     """
 
     def __init__(self, first: str = "", read=inside.groups_now):
         super().__init__()
+        self.dress()
         self.read, self.first = read, first
         self.groups: list[dict] = []
         self.group = self.topic = ""
@@ -205,7 +203,7 @@ class ChatWindow(App):
     def draw_groups(self, here: dict) -> None:
         for w, g in zip(self._picks("#groups", "group", [g["group"] for g in self.groups]), self.groups):
             on, new = g is here, any(self.new(g["group"], m) > 0 for m in g["motives"])
-            t = Text(g["group"], Style(color=INK if on else SOFT, bold=on, underline=on))
+            t = Text(g["group"], f"bold underline {INK}" if on else SOFT)
             t.append(" ●" if new else "", ACCENT)
             w.update(t)
 
@@ -215,7 +213,7 @@ class ChatWindow(App):
             on, new = m["motive"] == self.topic, self.new(g["group"], m)
             t = Text()
             t.append("■ " if m["open"] else "□ ", ACCENT if on else INK if m["open"] else SOFT)
-            t.append(m["motive"], Style(color=INK if on or m["open"] else SOFT, bold=on))
+            t.append(m["motive"], ("bold " if on else "") + (INK if on or m["open"] else SOFT))
             t.append(f"  {day(when(m['last_at']))}", SOFT)
             t.append(f"  ● {new} new" if new > 0 else "", ACCENT)
             t.append("\n  " + " ".join(plain(str(m["first"] or "")).split()), WORDS if on else SOFT)
@@ -231,7 +229,7 @@ class ChatWindow(App):
             self.drawn = ()
             return
         t = Text()
-        t.append(m["motive"], Style(color=INK, bold=True))
+        t.append(m["motive"], f"bold {INK}")
         at = [x["motive"] for x in g["motives"]].index(m["motive"]) + 1
         t.append(f"  {'open' if m['open'] else 'closed'}, {at} of {len(g['motives'])}, opened by {plain(str(m['opened_by']))} on {day(when(m['opened_at']))}", SOFT)
         if not m["open"] and m["conclusion"]:
@@ -263,14 +261,14 @@ class ChatWindow(App):
         t = Text()
         if at and (was is None or was.date() != at.date()):
             t.append(f"{day(at)}\n\n", SOFT)
-        t.append(plain(ln["author"]), Style(color=colour.get(ln["author"], INK), bold=True))
+        t.append(plain(ln["author"]), f"bold {colour.get(ln['author'], INK)}")
         t.append(f"  {at:%H:%M}" if at else "", SOFT)
         t.append(f"  #{plain(str(ln['kind']))}", SOFT)
         if ln["to"]:
             t.append("  to ", SOFT)
             for i, who in enumerate(ln["to"]):
                 t.append(", " if i else "", SOFT)
-                t.append(plain(who), Style(color=colour.get(who, WORDS)))
+                t.append(plain(who), colour.get(who, WORDS))
         t.append("\n" + plain(str(ln["text"])).strip("\n"), WORDS)
         return t
 
@@ -281,7 +279,7 @@ class ChatWindow(App):
         else:
             t.append(self.note, ACCENT)
             for k, what in (("← →", "group"), ("↑ ↓", "topic"), ("PgUp PgDn", "read on"), ("End", "newest"), ("q", "close")):
-                t.append(k, Style(bold=True, color=INK))
+                t.append(k, f"bold {INK}")
                 t.append(f" {what}   ")
         self.query_one("#hints", Static).update(t)
 
