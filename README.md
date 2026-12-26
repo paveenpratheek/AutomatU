@@ -107,7 +107,8 @@ GitX or CanvasX Studio in a folder of your own. The last three backups are in
 one server, solid while it runs: `automatu`, `ollama`, `gitx`, `studio`, `notex`,
 `ragx`, `canvasx`, and you, the U. Type `/` for the commands, move with the arrow
 keys, or click a letter. While something works, a light runs above the line you type
-in, with what it is and for how long. The same commands work without the terminal:
+in, with what it is and for how long. What you type meanwhile waits its turn, and Esc
+takes the last one back. The same commands work without the terminal:
 
 ```
 automatu setup [--folder D:\AutomatU]      what is missing, installed; the database too

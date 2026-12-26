@@ -255,11 +255,10 @@ def open_page(words: list[str], out: Out) -> bool:
 
 
 def changes(name: str, words: list[str], seen: dict[str, Seen]) -> bool:
-    """Whether a command changes things as it is typed now, and so waits for one that does."""
+    """Whether a command changes things as it is typed now, so closing the terminal in the middle of it is asked for twice."""
     opens = [i for i in ("canvasx", "studio") if i in words] if name == "open" else []
-    reports = name == "doctor" and bool(words)           # it asks, and only one question can be open
-    chooses = name == "theme" and bool(words)            # it writes the settings, as /setup does
-    return name in BY_NAME and (BY_NAME[name].alone or reports or chooses or any(not seen[i].running for i in opens))
+    reports = name == "doctor" and bool(words)
+    return name in BY_NAME and (BY_NAME[name].alone or reports or any(not seen[i].running for i in opens))
 
 
 def logs(words: list[str], out: Out) -> bool:

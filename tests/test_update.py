@@ -102,6 +102,9 @@ def test_the_command_starts_the_version_chosen_until_the_install_line_is_run_aga
     monkeypatch.setattr(sys, "prefix", str(second))
     assert versions.base() == first and versions.in_use() == second
     assert versions.news() == "AutomatU 1.1 is in use. /update back returns to 1.0." and versions.news() == "", "said once"
+    versions.choose("1.1", second, {"version": "1.0", "folder": str(first), "backup": "a.zip", "changed": True, "apps": {}})
+    versions.waited(["/start all", "/status"])
+    assert versions.news().endswith("returns to 1.0. Not run yet: /start all, /status.") and "waited" not in versions._read(), "what was typed while the update worked is not lost in silence"
     with pytest.raises(RuntimeError, match="in use"):
         versions.remove(second)
     monkeypatch.setattr(sys, "prefix", str(first))

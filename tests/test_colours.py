@@ -139,11 +139,6 @@ def test_settings_that_cannot_be_used_leave_it_dark(file):
         assert colours.chosen() == "dark", bad
 
 
-def test_choosing_waits_for_a_command_that_may_write_the_settings_and_looking_does_not(file):
-    seen = servers.look()
-    assert commands.changes("theme", ["light"], seen) and not commands.changes("theme", [], seen)
-
-
 def test_typed_without_the_terminal(file, monkeypatch, capsys):
     from automatu import cli
     monkeypatch.setattr("sys.argv", ["automatu", "theme", "light"])
