@@ -124,9 +124,17 @@ def news() -> str:
     at = _read()
     if not at or at.get("told", True) or not _same(at["now"]["folder"], sys.prefix):
         return ""
+    waited = at.pop("waited", [])
     settings.put(_file(), json.dumps({**at, "told": True}, indent=2) + "\n")
     was = before()
-    return f"AutomatU {at['now']['version']} is in use." + (f" /update back returns to {was['version']}." if was else "")
+    return " ".join([f"AutomatU {at['now']['version']} is in use.", *([f"/update back returns to {was['version']}."] if was else []),
+                     *([f"Not run yet: {', '.join(waited)}."] if waited else [])])
+
+
+def waited(typed: list[str]) -> None:
+    """What was typed while the update worked, for the version that opens now to name."""
+    if at := _read():
+        settings.put(_file(), json.dumps({**at, "waited": typed}, indent=2) + "\n")
 
 
 # ------------------------------------------------------------------ handing over

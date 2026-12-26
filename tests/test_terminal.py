@@ -415,6 +415,137 @@ async def _closed_twice(world, monkeypatch, closing):
         go_on.set()
 
 
+def slow(monkeypatch, name="status"):
+    """A command that says one line, waits for the test, and says another."""
+    go_on = threading.Event()
+
+    def run(words, out):
+        out.line("a", text="it begins")
+        go_on.wait(20)
+        out.line("b", text="it is done")
+        return True
+    monkeypatch.setattr(commands, "BY_NAME", {**commands.BY_NAME, name: commands.Command(name, "", run)})
+    return go_on
+
+
+def test_what_is_typed_while_a_command_works_waits_its_turn(world, monkeypatch):
+    go_on = slow(monkeypatch)
+
+    @shown()
+    async def steps(app, pilot, w):
+        app.run_typed("status")
+        await until(pilot, lambda: "it begins" in text(app))
+        await pilot.press(*"/start studio", "enter")
+        for typed in ("open", "logs"):
+            app.run_typed(typed)
+        assert app.waiting == ["/start studio", "/open", "/logs"] and "> /start" not in text(app) and not w.did
+        await until(pilot, lambda: working(app).endswith(", then /start studio and 2 more"), "they are named beside the light")
+        assert "Esc take back /logs" in str(app.query_one("#hints").render())
+        await pilot.press("escape", "escape")
+        await until(pilot, lambda: working(app).endswith(", then /start studio") and app.waiting == ["/start studio"], "Esc takes back the last ones")
+        go_on.set()
+        await until(pilot, lambda: "studio" in w.up and not app.under_way, "it ran after the other")
+        said = text(app)
+        assert said.index("> /status") < said.index("it begins") < said.index("it is done") < said.index("> /start studio") and "> /open" not in said
+        assert not working(app) and "take back" not in str(app.query_one("#hints").render())
+    try:
+        steps(world)
+    finally:
+        go_on.set()
+
+
+@shown()
+async def test_two_that_change_something_run_one_after_the_other_in_the_order_typed(app, pilot, w):
+    for typed in ("start studio", "stop ollama", "clear", "start ollama"):
+        app.run_typed(typed)
+    await until(pilot, lambda: not app.under_way and not app.waiting, "all are done")
+    assert w.did == ["+studio", "+notex", "+ragx", "+canvasx", "-ollama", "+ollama"]
+    assert "> /stop ollama" not in text(app) and "> /start ollama" in text(app), "/clear waited its turn too"
+
+
+@shown()
+async def test_a_command_typed_at_a_question_is_a_no_and_runs_after_it(app, pilot, w):
+    app.run_typed("stop database")
+    await until(pilot, lambda: app.asking is not None, "it asked")
+    await pilot.press(*"stop ollama", "enter")
+    await until(pilot, lambda: w.did == ["-ollama"] and not app.under_way, "the other ran")
+    said = text(app)
+    assert said.index("Left running.") < said.index("> /stop ollama")
+
+
+def test_what_is_typed_during_the_first_look_runs_after_it_even_when_it_fails(world, monkeypatch):
+    for fails in (False, True):
+        go_on, asked_for = threading.Event(), []
+
+        async def go():
+            w = world("database", "ollama")
+
+            def look():
+                asked_for.append(1)
+                go_on.wait(20)
+                if fails:
+                    raise RuntimeError("no answer")
+                return w.look()
+            monkeypatch.setattr(servers, "look", look)
+            monkeypatch.setattr(commands, "BY_NAME", {**commands.BY_NAME, "status": commands.Command("status", "", lambda words, out: out.line("a", text="it ran"))})
+            app = Terminal()
+            async with app.run_test(size=(130, 40)) as pilot:
+                app.run_typed("status")
+                await pilot.pause(0.05)
+                assert app.waiting == ["/status"] and "it ran" not in text(app)
+                go_on.set()
+                await until(pilot, lambda: "it ran" in text(app), "it ran")
+                first = "could not be looked at: no answer" if fails else "ollama is running."
+                assert text(app).index(first) < text(app).index("> /status")
+                if fails:
+                    await until(pilot, lambda: len(asked_for) > 1, "it is tried again")
+                    await pilot.pause(0.05)
+                    assert text(app).count("no answer") == 1, "and said once"
+        try:
+            asyncio.run(go())
+        finally:
+            go_on.set()
+
+
+def test_closing_with_a_command_that_waits_says_that_it_would_not_run(world, monkeypatch):
+    go_on = slow(monkeypatch)
+
+    @shown()
+    async def steps(app, pilot, w):
+        app.run_typed("status")
+        app.run_typed("start studio")
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert app.is_running and "/start studio still waits, and would not run. Close once more" in " ".join(text(app).split())
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert not app.is_running
+        go_on.set()
+        assert not w.did
+    try:
+        steps(world)
+    finally:
+        go_on.set()
+
+
+def test_what_waits_behind_an_update_is_handed_to_the_version_that_opens(world, monkeypatch):
+    go_on, handed = threading.Event(), []
+    monkeypatch.setattr(update, "update", lambda words, out: (go_on.wait(20), out.reopen(), True)[-1])
+    monkeypatch.setattr(versions, "waited", handed.extend)
+
+    @shown()
+    async def steps(app, pilot, w):
+        app.run_typed("update newest")
+        app.run_typed("start all")
+        go_on.set()
+        await until(pilot, lambda: app.again and not app.is_running, "it closes")
+        assert handed == ["/start all"] and not w.did
+    try:
+        steps(world)
+    finally:
+        go_on.set()
+
+
 def working(app) -> str:
     return str(app.query_one(Working).render()).replace("■", "").strip()
 
@@ -454,7 +585,7 @@ async def test_while_a_question_is_open_no_light_runs_for_the_one_that_asks(app,
     try:
         app.run_typed("stop database")
         await until(pilot, lambda: app.asking is not None, "it asks, for AutomatU needs it")
-        app.under_way[app.asking] = ("/stop", 0)          # as if it had been open for long
+        app.under_way = ("/stop", 0)                      # as if it had been open for long
         app.draw_working()
         assert not working(app), "it is the user's turn"
         await pilot.press("y")
@@ -710,7 +841,7 @@ def test_the_line_stays_in_the_window_at_every_height(world):
                 await pilot.press("slash")
                 for light in (False, True):
                     if light:
-                        app.under_way[None] = ("/doctor", 0)
+                        app.under_way = ("/doctor", 0)
                         app.draw_working()
                     await pilot.pause(0.05)
                     line = app.query_one("#line").region

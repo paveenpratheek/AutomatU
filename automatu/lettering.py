@@ -10,10 +10,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
-from rich.style import Style
-from rich.text import Text
+from .colours import ACCENT, DOTS, INK
+from .dressed import Text
 
-INK, SOFT, DOTS, ACCENT = "#F4F2EC", "#9A9DA6", "#757B88", "#FF7A45"
 WORD = "AutomatU"
 
 Blocks = tuple[int, tuple[tuple[int, int, int, int], ...]]     # width, then (x, y, width, height) of each block
@@ -74,7 +73,7 @@ Size.__hash__ = lambda self: hash((self.high, self.gap))     # the two sizes dif
 
 
 @lru_cache(maxsize=1024)
-def _row(size: Size, letter: str, row: int, cut: int, ink: str) -> tuple[tuple[str, Style], ...]:
+def _row(size: Size, letter: str, row: int, cut: int, ink: str) -> tuple[tuple[str, str], ...]:
     """One row of characters of a letter: squares from cut down are lit, the
     others are dots, every second one."""
     grid = _grid(size, letter)
@@ -88,15 +87,15 @@ def _row(size: Size, letter: str, row: int, cut: int, ink: str) -> tuple[tuple[s
     for x in range(size.letters[letter][0]):
         top, bottom = square(x, 2 * row), square(x, 2 * row + 1)
         if top is None and bottom is None:
-            out.append((" ", Style()))
+            out.append((" ", ""))
         elif top == bottom:
-            out.append(("█", Style(color=top)))
+            out.append(("█", top))
         elif bottom is None:
-            out.append(("▀", Style(color=top)))
+            out.append(("▀", top))
         elif top is None:
-            out.append(("▄", Style(color=bottom)))
+            out.append(("▄", bottom))
         else:
-            out.append(("▀", Style(color=top, bgcolor=bottom)))
+            out.append(("▀", f"{top} on {bottom}"))
     return tuple(out)
 
 

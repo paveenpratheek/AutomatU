@@ -11,28 +11,24 @@ import sys
 import threading
 import time
 
-from rich.style import Style
-from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.color import Color
 from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, Static
 
 from . import commands, lettering, place, servers, setup, versions
-from .lettering import ACCENT, INK, SOFT
+from .colours import ACCENT, BAR_OVER, GROUND, INK, LIGHT, LINE, PANEL, QUIET, SOFT, WORDS
+from .colours import BAR as SCROLL
+from .dressed import Dressed, Text
 from .servers import LETTERS, SERVERS, Seen
 
-GROUND, PANEL, LINE, WORDS = "#141518", "#1D1F24", "#33363E", "#C9CBD1"
 MARKS = {"on": ("■", INK), "off": ("□", SOFT), "busy": ("■", ACCENT), "": (" ", SOFT)}
 SHOWN = 7            # options shown at once: more where a tall window has room, fewer in a low one
 KEPT = 400           # lines kept above the prompt
 BAR = 24             # characters of a bar
 SQUARES = len(lettering.WORD)      # of the loading animation: one for each letter of the name
-# The light that runs through them, from its head to the end of its tail.
-LIGHT = [Color.parse(LINE).blend(Color.parse(ACCENT), part).hex for part in (1, 0.65, 0.35)]
 TIGHT = 30           # lines of a window that has none to spare
 BLINK = 0.25         # seconds: what is done sooner needs no animation
 WINDOWS = sys.platform == "win32"      # which has a window to choose a folder in
@@ -63,7 +59,7 @@ class Name(Static):
                 t.append("\n" if new else "  ")
                 at = len(id) + 2 if new else at
                 t.append(MARKS["on" if on else "off"][0], MARKS["on" if on else "off"][1])
-                t.append(" " + id, Style(color=INK if on else SOFT, underline=picked == i))
+                t.append(" " + id, ("underline " if picked == i else "") + (INK if on else SOFT))
             self.spans = []
             self.update(t)
             return
@@ -109,11 +105,10 @@ class Options(Static):
         t = Text(no_wrap=True)
         for n, o in enumerate(shown):
             here = self.first + n == at
-            name, does = Style(color=GROUND if here else INK, bold=True), Style(color=GROUND if here else "#B4B7BF")
-            back = Style(bgcolor=ACCENT if here else PANEL)
-            row = Text(no_wrap=True, style=back)
-            row.append(f" {o.name:<14}", name + back)
-            row.append(o.does[:max(0, width - 18)].ljust(max(0, width - 16)), does + back)
+            name, does = f"bold {GROUND if here else INK}", GROUND if here else QUIET
+            row = Text(no_wrap=True, style=f"on {ACCENT if here else PANEL}")
+            row.append(f" {o.name:<14}", name)
+            row.append(o.does[:max(0, width - 18)].ljust(max(0, width - 16)), does)
             t.append_text(row)
             if n < len(shown) - 1:
                 t.append("\n")
@@ -145,7 +140,7 @@ class Working(Static):
 
     step = 0
 
-    def show(self, what: str, seconds: float, moves: bool) -> None:
+    def show(self, what: str, seconds: float, then: str, moves: bool) -> None:
         self.step = (self.step + 1) % (SQUARES + len(LIGHT))
         t = Text(no_wrap=True)
         for n in range(SQUARES):
@@ -154,6 +149,8 @@ class Working(Static):
         t.append(f"  {what}", WORDS)
         if seconds >= 1:
             t.append("  " + (f"{int(seconds // 60)} min " if seconds >= 60 else "") + f"{int(seconds % 60)} s", SOFT)
+        if then:
+            t.append(f", then {then}", SOFT)
         self.update(t)
         self.set_class(True, "on")
 
@@ -226,6 +223,9 @@ class Said:
     def reopen(self) -> None:
         self.terminal.again = True
 
+    def theme(self, name: str) -> None:
+        self._to_screen(self.terminal.wear, name)
+
     def screen(self) -> list[str]:
         return self.terminal.call_from_thread(self._screen) if self.terminal.is_running else []
 
@@ -234,7 +234,7 @@ class Said:
         return [ln for s in self.terminal.query_one("#said", VerticalScroll).children if s not in mine for ln in str(s.render()).split("\n") if ln.strip()]
 
 
-class Terminal(App):
+class Terminal(Dressed, App):
     TITLE = "AutomatU"
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("ctrl+q", "close", priority=True), Binding("ctrl+c", "leave", priority=True)]
@@ -245,8 +245,8 @@ class Terminal(App):
     #lead {{ width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }}
     #acts {{ width: auto; height: 1; link-color: {INK}; link-background: {LINE}; link-style: none;
              link-color-hover: {GROUND}; link-background-hover: {ACCENT}; link-style-hover: none; }}
-    #said {{ height: 1fr; padding: 0 2; border-top: solid {LINE}; scrollbar-size-vertical: 1; scrollbar-color: #4B4F59;
-             scrollbar-background: {GROUND}; scrollbar-background-hover: {GROUND}; scrollbar-color-hover: #757B88; }}
+    #said {{ height: 1fr; padding: 0 2; border-top: solid {LINE}; scrollbar-size-vertical: 1; scrollbar-color: {SCROLL};
+             scrollbar-background: {GROUND}; scrollbar-background-hover: {GROUND}; scrollbar-color-hover: {BAR_OVER}; }}
     #said Static {{ height: auto; width: 100%; }}
     .command {{ color: {SOFT}; margin: 1 0 0 0; }}
     .first {{ margin: 0; }}
@@ -260,7 +260,7 @@ class Terminal(App):
     Prompt:focus {{ border: none; background: {GROUND}; background-tint: {GROUND} 0%; }}
     Prompt > .input--placeholder, Prompt > .input--suggestion {{ color: {SOFT}; }}
     Prompt > .input--cursor {{ background: {ACCENT}; color: {GROUND}; text-style: none; }}
-    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: #B4B7BF; }}
+    #hints {{ height: 1; padding: 0 2; background: {PANEL}; color: {QUIET}; }}
     .low #name {{ padding: 0 0 0 2; }}
     .low #strip {{ padding: 0 2; }}
     .low #hints {{ display: none; }}
@@ -270,6 +270,7 @@ class Terminal(App):
 
     def __init__(self):
         super().__init__()
+        self.dress()
         self.seen: dict[str, Seen] = {s.id: Seen() for s in SERVERS}
         self.busy: dict[str, tuple[str, float]] = {}       # server -> what it is doing, since when
         self.picked: int | None = None
@@ -280,8 +281,10 @@ class Terminal(App):
         self.back = 0                                      # how far into the past the line is
         self.asking: Said | None = None
         self.asked: Static | None = None
-        self.under_way: dict[Said | None, tuple[str, float]] = {}      # each command at work, by its name, since when; None is the first look
-        self.working = ""                                  # the command under way that changes something
+        self.under_way: tuple[str, float] | None = None    # the command at work, or the first look, and since when
+        self.working = ""                                  # what was typed, when that command changes something
+        self.waiting: list[str] = []                       # what was typed since, for when it is done
+        self.first = True                                  # the first look is not over
         self.warned = False                                # and that closing now stops it was said
         self.hint: Static | None = None                    # the welcome's word on what to type
         self.welcomed = False
@@ -307,7 +310,7 @@ class Terminal(App):
         self.prompt, self.light = self.query_one(Prompt), self.query_one(Working)      # kept: a command may end while the window closes
         self.up = True
         self.prompt.focus()
-        self.under_way[None] = ("Looking at the servers", time.monotonic())
+        self.under_way = ("Looking at the servers", time.monotonic())
         self.draw()
         self.look_now()
         self.set_interval(2, self.look_now)
@@ -328,8 +331,9 @@ class Terminal(App):
             if self.is_running:
                 self.call_from_thread(self.saw, seen)
         except Exception as e:           # one look that failed is not the last: said once, tried again
-            if self.is_running and not self.welcomed:
+            if self.is_running and self.first:
                 self.call_from_thread(self.write, Text(f"□ the servers could not be looked at: {e}", WORDS))
+                self.call_from_thread(self.first_over)
         finally:
             self._looking = False
             if self._look_again and self.is_running:
@@ -339,13 +343,20 @@ class Terminal(App):
         changed, self.seen = seen != self.seen, seen
         if not self.welcomed:
             self.welcomed = True
-            self.under_way.pop(None, None)
-            self.welcome()
+            if self.first or not self.under_way:          # not into the middle of a command
+                self.welcome()
             threading.Thread(target=self._first, daemon=True, name="first").start()
+            self.first_over()
         elif not changed:
             return
         self.choices()
         self.draw()
+
+    def first_over(self) -> None:
+        """Seen or not: what was typed meanwhile can run, /doctor above all."""
+        if self.first:
+            self.first, self.under_way = False, None
+            self.next_one()
 
     def welcome(self) -> None:
         self.write(Text("> automatu"), "command first")
@@ -426,20 +437,19 @@ class Terminal(App):
         self.query_one(Name).compose_name(self.size.width, self.size.height, self.seen, [self.level(s.id) for s in LETTERS], under, self.picked)
 
     def draw_working(self) -> None:
-        """The one that changes something goes before one that only looks. While
-        a question is open the one that asks it waits, and the user is who it waits for."""
+        """While a question is open the command waits, and the user is who it waits for."""
         now, before = time.monotonic(), self.light.has_class("on")
-        at_work = [u for said, u in self.under_way.items() if said is None or said is not self.asking]
-        what, since = next((u for u in at_work if self.working.startswith(u[0])), at_work[-1]) if at_work else ("", now)
-        if now - since < BLINK:
+        what, since = self.under_way or ("", now)
+        if self.asking or now - since < BLINK:
             self.light.rest()
         else:
-            if self.busy and self.working.startswith(what):
+            if self.busy:
                 ids = [i for i in commands.IDS if i in self.busy]
                 what, since = f"{self.busy[ids[0]][0].capitalize()} {commands.names(ids)}", min(self.busy[i][1] for i in ids)
             elif what.startswith("/"):
                 what = f"Working on {what}"
-            self.light.show(what, now - since, self.animation_level != "none")
+            then = self.waiting[0] + (f" and {len(self.waiting) - 1} more" if len(self.waiting) > 1 else "") if self.waiting else ""
+            self.light.show(what, now - since, then, self.animation_level != "none")
         if self.tight and self.opts and before != self.light.has_class("on"):
             self.choices()                   # the list gives up a row, or has it back
 
@@ -448,17 +458,17 @@ class Terminal(App):
         t = Text()
         if self.picked is None:
             on, off = self._split()
-            t.append(f"{len(on)} of {len(on) + len(off)} running", Style(bold=True, color=INK))
+            t.append(f"{len(on)} of {len(on) + len(off)} running", f"bold {INK}")
             which = f" {commands.names(off)} {'is' if len(off) == 1 else 'are'} stopped."
             if len(off) > 1 and 0 < lead.size.width < len(t) + len(which):          # the last names would be cut off, and they have no letter
                 which = f" {len(off)} are stopped, /status tells which."
-            t.append(" Everything is up." if not off else " Type /start to light the name." if not on else which, "#B4B7BF")
+            t.append(" Everything is up." if not off else " Type /start to light the name." if not on else which, QUIET)
             acts.update("")
         else:
             s = LETTERS[self.picked]
             now = self.seen[s.id]
-            t.append(s.id, Style(bold=True, color=INK))
-            t.append(f" {s.does}" + (f", on port {servers_port(s.id)}" + ("" if now.ours else ", started by something else") if now.running else ", stopped"), "#B4B7BF")
+            t.append(s.id, f"bold {INK}")
+            t.append(f" {s.does}" + (f", on port {servers_port(s.id)}" + ("" if now.ours else ", started by something else") if now.running else ", stopped"), QUIET)
             acts.update("  ".join(f"[@click=app.act('{verb}')] {word} [{ACCENT}]{key}[/] [/]" for word, key, verb in self.actions()))
         lead.update(t)
 
@@ -482,10 +492,10 @@ class Terminal(App):
         elif self.picked is not None:
             keys = [("← →", "next letter"), ("Enter", "stop" if self.seen[LETTERS[self.picked].id].running else "start"), ("Esc", "back")]
         else:
-            keys = [("/", "commands"), ("← →", "pick a server"), ("↑", "last command"), ("mouse", "click any letter"), ("Ctrl+C", "leave")]
+            keys = [*([("Esc", f"take back {self.waiting[-1]}")] if self.waiting else []), ("/", "commands"), ("← →", "pick a server"), ("↑", "last command"), ("mouse", "click any letter"), ("Ctrl+C", "leave")]
         t = Text(no_wrap=True)
         for k, what in keys:
-            t.append(k, Style(bold=True, color=INK))
+            t.append(k, f"bold {INK}")
             t.append(f" {what}   ")
         self.query_one("#hints", Static).update(t)
 
@@ -555,6 +565,8 @@ class Terminal(App):
         elif key == "escape":
             if self.asking:
                 self.answer(False)
+            elif self.waiting and not typed and self.picked is None:
+                self.waiting.pop()
             self.fill_in("")
             self.picked = None
         elif self.opts and key in ("up", "down"):
@@ -657,16 +669,22 @@ class Terminal(App):
 
     def action_close(self) -> None:
         """Closes the terminal. A command half way, such as /setup making the
-        database, would end with it, so that is said first and asked for twice."""
-        if self.working and not self.asking and not self.warned:
+        database, would end with it, and one that waits would never run, so that
+        is said first and asked for twice."""
+        lost = [f"{self.working} is still working, and closing now stops it half way."] if self.working and not self.asking else []
+        if self.waiting:
+            lost.append(f"{commands.names(self.waiting)} still {'waits' if len(self.waiting) == 1 else 'wait'}, and would not run.")
+        if lost and not self.warned:
             self.warned = True
-            self.write(Text(f"□ {self.working} is still working, and closing now stops it half way. Close once more to do it anyway.", WORDS))
+            self.write(Text(f"□ {' '.join(lost)} Close once more to do it anyway.", WORDS))
             return
         self.exit()
 
     # -------------------------------------------------------------- running
 
     def run_typed(self, text: str) -> None:
+        """One works at a time, and what is typed meanwhile waits its turn, so no
+        answer stands under another command (t-258ec8a8ab, t-ff16464b77)."""
         name, words = commands.parse(text)
         text = "/" + " ".join([name, *words])
         self.fill_in("")
@@ -678,18 +696,25 @@ class Terminal(App):
         if name == "quit":
             self.action_close()
             return
+        self.waiting.append(text)
+        self.warned = False
+        self.next_one()
+
+    def next_one(self) -> None:
+        while self.waiting and not self.under_way:
+            self.begin(self.waiting.pop(0))
+        self.draw_working()
+        self.draw_hints()
+
+    def begin(self, text: str) -> None:
+        name, words = commands.parse(text)
         if name == "clear":
             self.query_one("#said").remove_children()
             return
         self.write(Text("> " + text), "command")
         said = Said(self)
-        changes = commands.changes(name, words, self.seen)
-        if self.working and changes:
-            said._line("wait", "off", "", "Still working on the last one. Try again in a moment.")
-            return
-        if changes:
-            self.working, self.warned = text, False
-        self.under_way[said] = (f"/{name}", time.monotonic())
+        self.working = text if commands.changes(name, words, self.seen) else ""
+        self.under_way = (f"/{name}", time.monotonic())
 
         def work() -> None:
             try:
@@ -698,23 +723,25 @@ class Terminal(App):
                 said.line("failed", "off", text=f"{text} stopped at something unexpected: {type(e).__name__}: {' '.join(str(e).split())}")
             finally:
                 if self.is_running:
-                    self.call_from_thread(self.ended, said, changes)
+                    self.call_from_thread(self.ended)
         threading.Thread(target=work, daemon=True, name=text).start()
 
     def offer(self, typed: str) -> None:
-        if not self.prompt.value:
+        if not self.prompt.value and not self.waiting:
             self.fill_in(typed)
 
-    def ended(self, said: Said, changed: bool) -> None:
-        self.under_way.pop(said, None)
-        if changed:
-            self.working, self.warned = "", False
-            self.busy.clear()
+    def ended(self) -> None:
+        if self.working:
             self.look_now()
-            self.draw()
-        self.draw_working()
+        self.under_way, self.working, self.warned = None, "", False
+        self.busy.clear()
+        self.draw()
         if self.again:
+            if self.waiting:
+                versions.waited(self.waiting)
             self.exit()
+            return
+        self.next_one()
 
     def question(self, said: Said, question: str) -> None:
         said._line(f"question {said.questions}", "busy", "", question)       # each on a line of its own, above its answers
@@ -736,8 +763,8 @@ class Terminal(App):
             self.asked = None
         if said:
             said.yes = yes
-            if said in self.under_way:           # the time the user took is not time it worked
-                self.under_way[said] = (self.under_way[said][0], time.monotonic())
+            if self.under_way:                   # the time the user took is not time it worked
+                self.under_way = (self.under_way[0], time.monotonic())
             said.answered.set()
         self.draw()
 

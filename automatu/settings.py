@@ -15,6 +15,7 @@ not be there, and no folder of anyone's PC is written in the code.
   workdesks_tokens  Work Desks' tokens file, when Work Desks is on this PC
   desk_agents       the folder of the agents at desks
   calibrate         {folder: totem on the Harness canvas}, for automatu calibrate
+  theme             the terminal's colours, dark or light, as chosen with /theme
 
 An environment variable goes before the file, as it did before there was one.
 Ask here each time a setting is used and never keep one from when AutomatU
@@ -30,9 +31,10 @@ from pathlib import Path
 
 ENV = {"home": "AUTOMATU_HOME", "gitx": "GITX_DIR", "studio": "AUTOMATU_STUDIO", "notex_runtime": "NOTEX_RUNTIME",
        "model": "AUTOMATU_EMBED_MODEL", "ollama": "OLLAMA_URL", "database": "AUTOMATU_DB_URL",
-       "ragx_model": "", "workdesks_tokens": "AUTOMATU_WORKDESKS_TOKENS", "desk_agents": "AUTOMATU_DESK_AGENTS", "calibrate": ""}
+       "ragx_model": "", "workdesks_tokens": "AUTOMATU_WORKDESKS_TOKENS", "desk_agents": "AUTOMATU_DESK_AGENTS", "calibrate": "",
+       "theme": ""}
 FIXED = {"model": "bge-m3", "ragx_model": "embeddinggemma-2:440m", "ollama": "http://127.0.0.1:11434",
-         "database": "postgresql://automatu:automatu@127.0.0.1:5433/automatu", "calibrate": {}}
+         "database": "postgresql://automatu:automatu@127.0.0.1:5433/automatu", "calibrate": {}, "theme": "dark"}
 
 
 class Unreadable(RuntimeError):

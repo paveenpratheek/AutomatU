@@ -46,13 +46,16 @@ class Out(Protocol):
     def screen(self) -> list[str]:
         """What was said before this command, for a report of it."""
 
+    def theme(self, name: str) -> None:
+        """The colours to go on in."""
+
 
 @dataclass(frozen=True)
 class Command:
     name: str
     does: str
     run: Callable[[list[str], Out], bool] | None = None    # None: the terminal's own
-    about: str = ""                                        # what it is told: server, model, agent, folder, version, report, inside or nothing
+    about: str = ""                                        # what it is told: server, model, agent, folder, version, report, inside, theme or nothing
     alone: bool = False                                    # it changes things, so never beside another such
     typed: str = ""                                        # its name without the terminal, where automatu has another by that name
 
@@ -252,9 +255,9 @@ def open_page(words: list[str], out: Out) -> bool:
 
 
 def changes(name: str, words: list[str], seen: dict[str, Seen]) -> bool:
-    """Whether a command changes things as it is typed now, and so waits for one that does."""
+    """Whether a command changes things as it is typed now, so closing the terminal in the middle of it is asked for twice."""
     opens = [i for i in ("canvasx", "studio") if i in words] if name == "open" else []
-    reports = name == "doctor" and bool(words)           # it asks, and only one question can be open
+    reports = name == "doctor" and bool(words)
     return name in BY_NAME and (BY_NAME[name].alone or reports or any(not seen[i].running for i in opens))
 
 
@@ -589,6 +592,23 @@ def inside(words: list[str], out: Out) -> bool:
     return shows.show(words, out)
 
 
+def theme(words: list[str], out: Out) -> bool:
+    """The terminal's colours. The page in the browser has its own (t-22c4fc4307)."""
+    from . import colours
+    now = colours.chosen()
+    if not words:
+        for name, does in colours.DOES.items():
+            out.line(name, "on" if name == now else "off", name, does + (", in use" if name == now else f": /theme {name}"))
+        return True
+    if len(words) > 1 or words[0] not in colours.THEMES:
+        out.line("wrong", "off", text=f"There is no theme called {' '.join(words)}. There is {names(list(colours.THEMES))}.")
+        return False
+    settings.save(theme=words[0])
+    out.theme(words[0])
+    out.line("done", "on", text=f"The terminal is {words[0]} {'already' if words[0] == now else 'from now on'}.")
+    return True
+
+
 def update(words: list[str], out: Out) -> bool:
     """The newest version, tried on a copy of the data first, or the one before it."""
     from . import update as updates
@@ -608,6 +628,7 @@ COMMANDS = (
     Command("automatu", "see your canvases, desks and agent chats", inside, "inside"),
     Command("init", "put the workflow into a project", init, "folder", True),
     Command("doctor", "check that every part works", doctor, "report"),
+    Command("theme", "make this terminal light or dark", theme, "theme"),
     Command("update", "bring the newest AutomatU, or go back", update, "version", True),
     Command("clear", "empty this screen"),
     Command("quit", "close this window; the servers keep running"),
@@ -662,6 +683,10 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return [Option(name, f"{does}, {_size(mb)}", f"/model {name}") for name, does, mb in setup.MODELS if name.startswith(rest.strip().lower())]
     if c.about == "report":
         return [Option("report", "send what is wrong to AutomatU's maker; you see it first", "/doctor report")] if "report".startswith(rest.strip().lower()) else []
+    if c.about == "theme":
+        from . import colours
+        now = colours.chosen()
+        return [Option(name, does + (", in use" if name == now else ""), f"/theme {name}") for name, does in colours.DOES.items() if name.startswith(rest.strip().lower())]
     if c.about == "inside":
         from .inside import THESE
         return [Option(name, does, f"/automatu {name}") for name, does in THESE if name[1:].startswith(rest.strip().lower().lstrip("-"))]
@@ -736,3 +761,6 @@ class Lines:
 
     def screen(self) -> list[str]:
         return []
+
+    def theme(self, name: str) -> None:
+        pass
