@@ -81,6 +81,11 @@ def test_only_the_key_that_goes_with_it_opens_a_report():
             report.unlock(bad, key)
 
 
+def test_the_key_that_comes_with_automatu_is_one_that_locks():
+    key = report.key()
+    assert key and len(key) == 32 and len(report.lock("the words", key)) > 60
+
+
 def test_a_small_report_that_unpacks_to_a_huge_one_is_not_opened():
     bomb = report.lock("0" * (report.LARGEST * 20), report._bytes(PUBLIC))
     assert len(bomb) < 20_000

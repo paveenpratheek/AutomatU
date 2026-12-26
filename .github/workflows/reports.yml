@@ -34,5 +34,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           REPORTS_KEY: ${{ secrets.REPORTS_KEY }}
           REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
-          REPORTS_TO: ${{ github.repository_owner }}/AutomatU-reports
+          REPORTS_TO: ${{ github.repository_owner }}/Reports
         run: python .github/reports/receive.py
