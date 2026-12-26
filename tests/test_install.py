@@ -1,17 +1,41 @@
 """install.ps1, run the way a new user runs it, with a stand-in for uv that
 writes down what it is asked. The real one runs in the clean Windows test."""
+import http.server
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 is for Windows")
 SCRIPT = Path(__file__).parents[1] / "install.ps1"
+LATEST = "https://github.com/paveenpratheek/AutomatU/releases/latest"
 
 
 @pytest.fixture
-def pc(tmp_path):
+def github():
+    """Stands in for the page of the newest release, which points on to that release's own."""
+    class Answer(http.server.BaseHTTPRequestHandler):
+        to = "/paveenpratheek/AutomatU/releases/tag/v0.10.2"
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", self.to)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    Answer.at = f"http://127.0.0.1:{server.server_port}/latest"
+    yield Answer
+    server.shutdown()
+
+
+@pytest.fixture
+def pc(tmp_path, github):
     """A PC with only Windows' own folders and, unless taken away, the stand-in uv. What would fetch the real one only brings the stand-in."""
     has = tmp_path / "has"
     has.mkdir()
@@ -28,7 +52,7 @@ exit /b 0
         away = uv.rename(tmp_path / "uv.cmd") if not here else None
         fetch = f"function powershell {{ Add-Content '{tmp_path}\\fetched.txt' $args[-1]; " + (f"Move-Item '{away}' '{uv}' }}; " if away else "}; ")
         windows = r"C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0"
-        said = subprocess.run(["powershell", "-NoProfile", "-Command", fetch + f"Get-Content -Raw -LiteralPath '{SCRIPT}' | Invoke-Expression; {after}"],
+        said = subprocess.run(["powershell", "-NoProfile", "-Command", fetch + f"(Get-Content -Raw -LiteralPath '{SCRIPT}').Replace('{LATEST}', '{github.at}') | Invoke-Expression; {after}"],
                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
                               env={"SystemRoot": r"C:\Windows", "USERPROFILE": str(tmp_path), "TEMP": str(tmp_path), "PATHEXT": ".COM;.EXE;.BAT;.CMD", "PATH": f"{has};{on_path}{windows}", **env})
         asked = tmp_path / "asked.txt"
@@ -41,7 +65,8 @@ def test_the_line_installs_automatu_and_makes_it_a_command_here_and_everywhere(p
     assert said.returncode == 0, said.stderr
     assert asked[:-1] == ["tool dir --bin", "tool update-shell"], "before the install, or uv warns that its folder is not on the PATH"
     assert asked[-1].startswith("tool install --managed-python --python 3.12 --force ")
-    assert asked[-1].endswith('"automatu @ https://github.com/paveenpratheek/AutomatU/archive/refs/heads/main.zip"')
+    assert asked[-1].endswith('"automatu @ https://github.com/paveenpratheek/AutomatU/archive/refs/tags/v0.10.2.zip"'), "the newest release"
+    assert LATEST in SCRIPT.read_text() and "Installing AutomatU v0.10.2 ..." in said.stdout
     assert said.stdout.split("In any folder, type: automatu")[1].split("\n")[1:3] == [f"{tmp_path}\\bin", "Continue"], "the user's own settings stay as they were"
 
 
@@ -68,6 +93,12 @@ def test_uv_is_fetched_from_its_makers_only_when_it_is_not_there(pc, tmp_path):
     said, asked = pc(here=False)
     assert said.returncode == 0 and asked[-1].startswith("tool install"), said.stderr
     assert fetched.read_text().count("https://") == 1 and "irm https://astral.sh/uv/0.14.0/install.ps1 | iex" in fetched.read_text()
+
+
+def test_with_no_release_to_be_found_nothing_is_installed(pc, github):
+    github.to = "/paveenpratheek/AutomatU/releases"
+    said, asked = pc()
+    assert not asked and "did not say which version is the newest" in " ".join(said.stderr.split()) and "is installed" not in said.stdout
 
 
 def test_when_it_fails_it_says_so_and_the_users_window_stays_open(pc, tmp_path):

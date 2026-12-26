@@ -11,6 +11,7 @@
   automatu model [NAME]           the search models, or choose one for RAGX
   automatu init [FOLDER | sample]  put the workflow into a project, or make a small finished one to look at
   automatu doctor                 check that every part works
+  automatu update [back]          bring the newest version, or return to the one before
   automatu connect [claude|antigravity]
                                   what each is connected to, or connect one to AutomatU, GitX and NoteX
   automatu bind <repo> <canvas> [--totem NAME] [--plan NAME] [--replace]
@@ -37,6 +38,9 @@
   automatu db create              make AutomatU's own database on this PC, no Docker needed
   automatu db start|stop|status   start it, stop it, or say where it is (it also
                                   starts by itself when something needs it)
+  automatu db backup              save the data to a file, read it back and compare
+  automatu db restore FILE        put the data back as it is in one; what is there now
+                                  is saved first
   automatu mcp                    the MCP server over stdio, for agents on any platform (read-only)
   automatu export-showcase --canvas NAME [--canvas NAME ...] --out FILE [--newest-only]
                                   the page for those canvases, scrubbed, as one file
@@ -54,7 +58,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import servers, settings
+from . import servers, settings, versions
 from .store import close, migrate
 
 try:
@@ -63,14 +67,16 @@ except settings.Unreadable as e:   # said in words, before anything is started o
     sys.exit(f"automatu: {e}")
 
 
-def _terminal(a) -> None:
+def _terminal(a) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise RuntimeError("the terminal needs a window to draw in; automatu -h lists what can be typed instead")
     try:
         from .terminal import Terminal
     except ModuleNotFoundError as e:
         raise RuntimeError(f"the terminal needs {e.name}: pip install \"automatu[terminal]\"") from None
-    Terminal().run()
+    terminal = Terminal()
+    terminal.run()
+    return versions.AGAIN if terminal.again else 0
 
 
 def _command(a) -> None:
@@ -78,7 +84,7 @@ def _command(a) -> None:
     from . import commands
     if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")      # into a file or a pipe, Windows' own letters have no ■
-    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(yes=getattr(a, "yes", False))):
+    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(getattr(a, "yes", False), getattr(a, "folder", ""))):
         sys.exit(1)
 
 
@@ -303,10 +309,34 @@ def _db(a) -> None:
             print(f"running on 127.0.0.1:{localdb.port()}")
     elif a.action == "stop":
         print("stopped" if localdb.stop() else "it was not running")
+    elif a.action == "backup":
+        from . import backup
+        localdb.wake(url)
+        print(f"saved, read back and compared: {backup.make()}")
+    elif a.action == "restore":
+        _restore(a.file)
     else:
         state = f"running on 127.0.0.1:{localdb.port()}" if localdb.running() else "not running (it starts when something needs it)"
         used = "" if localdb.serves(url) else "\nAUTOMATU_DB_URL names another database, so AutomatU is not using this one"
         print(f"{state}\n{localdb.data()}{used}")
+
+
+def _restore(file: str | None) -> None:
+    from pathlib import Path
+
+    from . import backup, localdb
+    from .store import MIGRATIONS
+    if not file:
+        kept = "\n  ".join(str(f) for f in backup.kept())
+        raise ValueError("say which backup: automatu db restore FILE" + (f"\n  {kept}" if kept else ""))
+    f = Path(file)
+    says = backup.about(f)
+    if set(says["changes"]) - {m.name for m in MIGRATIONS.glob("*.sql")}:
+        raise RuntimeError(f"that backup is of AutomatU {says['automatu']}, which keeps data in a way this version cannot read: automatu update, and then again")
+    localdb.wake(settings.get("database"))
+    print(f"what is there now is saved: {backup.make(keep=f)}", flush=True)
+    backup.put_back(f)
+    print(f"the data is as it was on {says['made'][:16].replace('T', ' ')}")
 
 
 def _cards(a) -> None:
@@ -340,9 +370,12 @@ def main(argv: list[str] | None = None) -> int:
         if c.about:
             t.add_argument("about", nargs="*", metavar=c.about,
                            help=", ".join(commands.IDS) + ("; all when none is named" if c.alone else "") if c.about == "server" else
-                           "the project's folder, this one when none is named, or sample for a small finished project" if c.about == "folder" else "one of those it lists when none is named")
+                           "the project's folder, this one when none is named, or sample for a small finished project" if c.about == "folder" else
+                           "back, to return to the version before" if c.about == "version" else "one of those it lists when none is named")
         if c.alone:
             t.add_argument("--yes", action="store_true", help="answer its questions with yes")
+        if c.name == "setup":
+            t.add_argument("--folder", default="", help="where GitX, CanvasX Studio and AutomatU's own files go, instead of asking")
         t.set_defaults(fn=_command, command=c.name)
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")
@@ -402,7 +435,8 @@ def main(argv: list[str] | None = None) -> int:
     cd_a.set_defaults(fn=_cards)
     cd_sub.add_parser("list", help="the cards, as that JSON").set_defaults(fn=_cards)
     d = sub.add_parser("db", help="AutomatU's own database on this PC, without Docker")
-    d.add_argument("action", choices=("create", "start", "stop", "status"))
+    d.add_argument("action", choices=("create", "start", "stop", "status", "backup", "restore"))
+    d.add_argument("file", nargs="?", help="the backup to restore")
     d.set_defaults(fn=_db)
     cs = sub.add_parser("check-secrets", help="scan for secrets, real pass codes, and personal info")
     cs.add_argument("--repo", default=".", help="repository folder (default: current directory)")
@@ -418,10 +452,15 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     servers.programs_in_path()
     try:
+        if a.fn not in (_mcp, _db, _check_secrets, _install_hooks) and (settings.home() / "update.json").is_file():
+            from . import update
+            if update.interrupted():                 # such as by the PC going off half way
+                if not versions.this_one():          # the new version, started as it happened
+                    raise RuntimeError("the change to this version was interrupted. Type automatu: that puts everything back as it was")
+                update.recover(commands.Lines())
         if a.fn not in (_terminal, _command, _mcp, _db, _check_secrets, _install_hooks):  # these run before, or without, the database
             migrate()
-        a.fn(a)
-        return 0
+        return a.fn(a) or 0
     except (RuntimeError, ValueError) as e:
         print("automatu: " + str(e), file=sys.stderr)
         return 1

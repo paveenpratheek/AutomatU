@@ -2,7 +2,8 @@
 AutomatU's own folder (t-1e639e506b). Everything has a default, so the file need
 not be there, and no folder of anyone's PC is written in the code.
 
-  home              the folder for everything AutomatU makes or fetches here
+  home              the folder for everything AutomatU makes or fetches here, as
+                    chosen in /setup
   gitx              GitX's folder
   studio            CanvasX Studio's folder, which NoteX, RAGX and CanvasX come in
   notex_runtime     the file a running NoteX leaves its address in, when NoteX is

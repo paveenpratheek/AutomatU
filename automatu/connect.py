@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import servers, settings
+from . import servers, settings, versions
 
 GIVEN = ("automatu", "gitx", "notex")
 
@@ -35,9 +35,10 @@ class Agent:
 
 
 def command(name: str) -> list[str]:
-    """What an agent runs to reach one of the three."""
+    """What an agent runs to reach one of the three. For AutomatU it is the
+    command the install line made, which stays when versions come and go."""
     if name == "automatu":
-        exe = Path(sys.executable).with_name("automatu.exe" if sys.platform == "win32" else "automatu")
+        exe = versions.python(versions.base()).with_name("automatu.exe" if sys.platform == "win32" else "automatu")
         return [str(exe), "mcp"] if exe.is_file() else [sys.executable, "-m", "automatu.cli", "mcp"]
     script = Path(settings.get("gitx")) / "mcp" / "server.js" if name == "gitx" else settings.notex() / "engine" / "mcp.js"
     if not script.is_file():

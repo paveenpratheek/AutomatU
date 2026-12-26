@@ -1,6 +1,8 @@
 # AutomatU installed with its one line on a Windows PC that has none of what it
-# needs, and used as a new user does it. It downloads about 4 GB, so it runs only
-# when asked for and on the branches that change how AutomatU is installed.
+# needs, and used as a new user does it: this commit on one PC, and on another the
+# first release, which is then brought up to this commit and from here to versions
+# made up for it, one of them broken on purpose. Each downloads about 4 GB, so it
+# runs only when asked for and on the branches that change how AutomatU is installed.
 name: Clean Windows
 
 on:
@@ -17,6 +19,16 @@ concurrency:
 
 jobs:
   install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - begins: this commit
+            at: ${{ github.sha }}
+          - begins: release 0.1.0
+            at: v0.1.0
+            types: 0.1.0
+    name: From ${{ matrix.begins }}
     runs-on: windows-latest
     timeout-minutes: 75
     defaults:
@@ -42,13 +54,13 @@ jobs:
           Get-Command git, node, ollama, uv, automatu -ErrorAction SilentlyContinue | Format-Table Name, Source
           if (Get-Command git, node, ollama, uv, automatu -ErrorAction SilentlyContinue) { throw 'This PC still has one of them' }
 
-      # In the PowerShell every Windows has, as the README gives it - only from this commit instead of main.
+      # In the PowerShell every Windows has, as the README gives it - only from this commit, or the first release.
       - name: The one line that installs AutomatU
         shell: powershell
         env:
-          AUTOMATU_FROM: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+          AUTOMATU_FROM: https://github.com/${{ github.repository }}/archive/${{ matrix.at }}.zip
         run: |
-          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ matrix.at }}/install.ps1 | iex
           automatu status
 
       # A terminal opened afterwards knows only the folders Windows was told of, so those are all this one gets.
@@ -60,8 +72,30 @@ jobs:
           $test = "$PWD\tests\clean_pc.py"
           Set-Location (New-Item -ItemType Directory "$env:RUNNER_TEMP\any folder")
           (Get-Command automatu).Source
-          & "$env:pythonLocation\python.exe" $test
+          & "$env:pythonLocation\python.exe" $test ${{ matrix.types }}
+
+      # The first release has no /update, so its users run the line once more.
+      - name: The line again, over the first release with the sample in it
+        if: matrix.at == 'v0.1.0'
+        shell: powershell
+        env:
+          AUTOMATU_FROM: https://github.com/${{ github.repository }}/archive/${{ github.sha }}.zip
+        run: |
+          irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+          automatu status
+
+      - name: /update to a broken version, to a good one, and back
+        if: matrix.at == 'v0.1.0'
+        run: |
+          $told = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $env:Path = ($told -split ';' | Where-Object { $_ -notmatch '\\(Git|nodejs|Ollama)(\\|$)' }) -join ';'
+          $test = "$PWD\tests\clean_pc.py"
+          Set-Location "$env:RUNNER_TEMP\any folder"
+          & "$env:pythonLocation\python.exe" $test update
 
       - name: What the servers said, when it failed
         if: failure()
-        run: Get-ChildItem "$HOME\.automatu\logs\*.log", "$HOME\.automatu\db.log", "$HOME\CanvasX Studio\logs\*.log" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 40 }
+        run: |
+          $kept = @("$HOME\.automatu", "$HOME\My programs\AutomatU") + ((Get-PSDrive -PSProvider FileSystem).Root | ForEach-Object { "${_}My programs\AutomatU" })
+          $logs = ($kept | ForEach-Object { "$_\logs\*.log", "$_\db.log" }) + "$HOME\CanvasX Studio\logs\*.log"
+          Get-ChildItem $logs -ErrorAction SilentlyContinue | ForEach-Object { "== $_"; Get-Content $_ -Tail 40 }

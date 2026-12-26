@@ -41,7 +41,7 @@ class Said:
     def line(self, key, mark="", name="", text="", bar=None):
         self.lines[key] = (mark, text)
 
-    def ask(self, question):
+    def ask(self, question, other=None):
         self.asked.append(question)
         return True
 
@@ -191,8 +191,25 @@ def test_on_canvasx_studios_first_run_its_engines_wait_and_are_not_waited_for(pc
     (pc.root / "studio folder" / "first-run").write_text("")
     out = Said()
     assert commands.run("/start studio", out) and running() == {"studio", "canvasx"} and "ragx" not in out.lines
-    assert out.lines["first"][-1] == commands.CHOOSE and out.typed == "/open studio"
+    assert out.lines["first"][-1] == commands.CHOOSE and out.typed == "/open canvasx"
     assert commands.run("/start ragx", out) and "ragx" in running()
+
+
+@needs_node
+def test_open_canvasx_starts_it_and_shows_its_setup_until_a_canvas_folder_is_chosen(pc):
+    opened = []
+    pc.setattr(commands.webbrowser, "open", opened.append)
+    real = servers.program
+    pc.setattr(servers, "program", lambda name: None if name == "ollama" else real(name))
+    (pc.root / "studio folder" / "first-run").write_text("")
+    out = Said()
+    assert commands.run("/open canvasx", out) and running() == {"studio", "canvasx"} and opened == [servers.url("studio")]
+    assert out.lines["ollama"][1] == "cannot start: Ollama is not on this PC yet", "that is said, and its setup says it too"
+    data = pc.root / "data" / "plugins" / "notex"
+    data.mkdir(parents=True)
+    (data / "config.json").write_text(json.dumps({"workspace": str(pc.root / "canvases")}))
+    assert commands.run("/start notex", out) and commands.run("/open canvasx", out) and opened[1:] == [servers.url("canvasx")]
+    assert commands.run("/status", out) and out.lines["kept canvases"] == ("", str(pc.root / "canvases"))
 
 
 @needs_node
@@ -283,3 +300,18 @@ def test_ollama_starts_and_stops(pc):
     assert commands.run("/start ollama", out), out.lines
     assert servers.look()["ollama"].ours
     assert commands.run("/stop ollama", out) and not out.asked and running() == set()
+
+
+def test_one_that_is_still_starting_is_ended_and_one_that_answers_is_not(pc):
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    servers._note("automatu", sleeper.pid)
+    servers.end_starting(["gitx", "automatu"])
+    assert sleeper.wait(10) is not None
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", servers.port("gitx")))
+        s.listen()
+        answers = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        servers._note("gitx", answers.pid)
+        servers.end_starting(["gitx"])
+        assert answers.poll() is None
+    answers.kill()

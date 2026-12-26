@@ -67,9 +67,10 @@ class NotHere(RuntimeError):
 
 # ------------------------------------------------------------------ where each is
 
-def studio_config() -> dict:
+def studio_config(at: Path | None = None) -> dict:
+    """CanvasX Studio's own settings: those of the one in use, or of the one in this folder."""
     try:
-        got = json.loads((Path(settings.get("studio")) / "studio.config.json").read_text(encoding="utf-8-sig"))
+        got = json.loads(((at or Path(settings.get("studio"))) / "studio.config.json").read_text(encoding="utf-8-sig"))
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -92,9 +93,9 @@ def url(id: str) -> str:
     return f"http://127.0.0.1:{port(id)}"
 
 
-def studio_data() -> Path:
+def studio_data(at: Path | None = None) -> Path:
     """CanvasX Studio's data folder, as its own settings give it."""
-    if named := studio_config().get("dataDir"):
+    if named := studio_config(at).get("dataDir"):
         return Path(named)
     now, before = Path.home() / "CanvasX Studio", Path.home() / "NoteX Studio"
     return before if before.exists() and not now.exists() else now
@@ -212,7 +213,7 @@ def others_at_the_database() -> int:
     if seen.pid:
         mine.add(seen.pid)
     server = _listening().get(p)
-    using = {c.pid for c in _connections() if c.raddr and c.raddr.port == p and c.raddr.ip in HERE and c.pid}
+    using = {c.pid for c in _connections() if c.status == psutil.CONN_ESTABLISHED and c.raddr.port == p and c.raddr.ip in HERE and c.pid}
     try:
         served = {server, *(x.pid for x in psutil.Process(server).children(recursive=True))} if server else set()
     except psutil.Error:
@@ -303,6 +304,18 @@ def _said_since(id: str, start: int) -> str:
     return " ".join(lines[-2:])[-400:]
 
 
+def end_starting(ids: list[str]) -> None:
+    """Those of these started from here that do not answer yet, ended: whoever waited for them is gone."""
+    at, notes = _listening(), _notes()
+    for id in ids:
+        try:
+            pid = int(json.loads((_notes_dir() / f"{id}.json").read_text(encoding="utf-8"))["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if port(id) not in at and _above(pid)[0] in notes:       # still the program it was when it was noted
+            _end(pid)
+
+
 def _wait_up(id: str, p: _Program | None = None, start: int = 0, longest: float = LONGEST) -> None:
     until = time.monotonic() + longest
     while port(id) not in _listening():
@@ -362,7 +375,7 @@ def start(id: str) -> None:
         _wait_up(id, *_launch(id, [exe, "serve"], settings.home(), {"OLLAMA_HOST": f"127.0.0.1:{port(id)}"}))
     elif id == "automatu":
         _wait_up(id, *_launch(id, [sys.executable, "-m", "automatu.cli", "serve", "--port", str(port(id))], settings.home(),
-                              {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}))
+                              {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}), longest=600)       # a new version saves the data before it changes it
     elif id in ("gitx", "studio"):
         name, script, *words = {"gitx": ("GitX", "mcp/broker.js"), "studio": ("CanvasX Studio", "studio/start.js", "--no-open")}[id]
         folder, node = Path(settings.get(id)), program("node")

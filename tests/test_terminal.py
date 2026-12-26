@@ -12,9 +12,9 @@ pytest.importorskip("textual")
 from textual import events       # noqa: E402
 
 from automatu import setup       # noqa: E402
-from automatu import commands, lettering, servers       # noqa: E402
+from automatu import commands, lettering, place, servers, terminal, update, versions       # noqa: E402
 from automatu.servers import BY_ID, LETTERS, SERVERS, Seen       # noqa: E402
-from automatu.terminal import Name, Options, Prompt, Terminal, Working       # noqa: E402
+from automatu.terminal import Name, Options, Prompt, Said, Terminal, Working       # noqa: E402
 
 PORTS = {"database": 5433, "ollama": 11434, "automatu": 7790, "gitx": 7771, "studio": 7075, "notex": 7781, "ragx": 7780, "canvasx": 9075}
 
@@ -57,6 +57,8 @@ def world(monkeypatch):
         monkeypatch.setattr(servers, "comes_with_studio", lambda id: True)
         monkeypatch.setattr(servers, "others_at_the_database", lambda: w.others)
         monkeypatch.setattr(setup, "missing", lambda: [])
+        monkeypatch.setattr(place, "found", lambda id: None)          # nor is anything of this PC's looked for
+        monkeypatch.setattr(place, "canvases", lambda studio=None: "D:/Canvases")
         return w
     return make
 
@@ -65,12 +67,12 @@ class Told:
     """An Out that keeps what it was told, and answers as the test says."""
 
     def __init__(self, yes: bool = True):
-        self.yes, self.lines, self.asked = yes, {}, []
+        self.yes, self.lines, self.asked, self.typed = yes, {}, [], ""
 
     def line(self, key, mark="", name="", text="", bar=None):
         self.lines[key] = (mark, name, text)
 
-    def ask(self, question):
+    def ask(self, question, other=None):
         self.asked.append(question)
         return self.yes
 
@@ -172,7 +174,25 @@ def test_words_that_mean_nothing_are_said_to(world):
     assert not commands.run("/start rag", out) and out.lines["wrong"][2].startswith("There is no server called rag. They are database,")
     assert not commands.run("/open", out) and out.lines["which"][2] == "Say which one: automatu, studio or canvasx."
     assert not commands.run("/open ragx", out) and out.lines["which"][2] == "ragx has no page of its own."
-    assert not commands.run("/open studio", out) and "/start studio first" in out.lines["which"][2]
+    assert not commands.run("/open automatu", out) and "/start automatu first" in out.lines["which"][2]
+
+
+def test_opening_canvasx_starts_canvasx_studio_and_shows_its_setup_until_that_is_done(world, monkeypatch):
+    w, opened, new = world(), [], [True]
+    monkeypatch.setattr(commands.webbrowser, "open", opened.append)
+    monkeypatch.setattr(place, "studio_is_new", lambda: new[0])
+    monkeypatch.setattr(servers, "canvases_have_no_folder", lambda: new[0])
+    out = Told()
+    assert commands.run("/open CanvasX", out) and w.did[:2] == ["+ollama", "+studio"], "its setup looks for Ollama"
+    assert opened == ["http://127.0.0.1:7075"] and "choose the folder your canvases are kept in" in out.lines["first"][2] and out.typed == "/start all"
+    new[0], w.did[:] = False, []
+    assert commands.run("/open canvasx", Told()) and not w.did and opened[1:] == ["http://127.0.0.1:9075"], "from then on CanvasX itself"
+    w.up.clear()
+    assert commands.run("/open canvasx studio", Told()) and "+ollama" not in w.did and opened[2:] == ["http://127.0.0.1:7075"]
+    w.up.clear()
+    w.fails["studio"] = RuntimeError("Node.js is too old")
+    assert not commands.run("/open canvasx", out) and len(opened) == 3 and out.lines["studio"][2] == "Node.js is too old"
+    assert [commands.changes("open", ["canvasx"], w.look()), commands.changes("open", ["automatu"], w.look()), commands.changes("stop", [], w.look())] == [True, False, True]
 
 
 def test_what_can_be_typed_next_follows_what_runs(world):
@@ -182,6 +202,14 @@ def test_what_can_be_typed_next_follows_what_runs(world):
     assert names("/start ") == ["all", "ollama", "automatu", "gitx", "notex", "ragx"] and names("/stop ") == ["database", "studio", "canvasx", "all"]
     assert names("/open ") == ["studio", "canvasx"] and names("/start r") == ["ragx"] and names("start") == [] and names("/status ") == []
     assert {c.name for c in commands.COMMANDS if c.run is None} == {"clear", "quit"}
+
+
+def test_the_way_back_is_offered_only_when_there_is_one(world, monkeypatch):
+    seen, was = world().look(), {}
+    monkeypatch.setattr(versions, "before", lambda: was)
+    assert [o.name for o in commands.options("/update ", seen)] == ["newest"]
+    was["version"] = "0.2.0"
+    assert [(o.name, o.does) for o in commands.options("/update b", seen)] == [("back", "return to 0.2.0")]
 
 
 # ------------------------------------------------------------------ the lettering
@@ -396,14 +424,17 @@ async def test_a_command_that_only_looks_has_the_light_too_and_a_small_window_gi
         go_on.wait(20)
         yield "database", True, "answers"
     doctor.checks = slow
+
+    def fits():                       # its words are there a moment before the screen is laid out for them
+        return app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
     try:
         assert not app.query_one(Working).display, "in a small window its line is not kept free"
         app.run_typed("doctor")
         await until(pilot, lambda: working(app) == "Working on /doctor", "it says so")
-        assert app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
+        await until(pilot, fits, "it has its line, and the one to type in is in the window")
         await pilot.press("slash")
-        await until(pilot, lambda: app.query_one(Options).display, "the commands open over it")
-        assert app.query_one(Working).region.height == 1 and app.query_one("#line").region.bottom <= 14
+        await until(pilot, lambda: app.query_one(Options).region.height > 0, "the commands open over it")
+        await until(pilot, fits, "they have too")
         go_on.set()
         await until(pilot, lambda: not app.under_way, "it is done")
         assert not app.query_one(Working).display
@@ -482,6 +513,85 @@ async def test_a_question_is_answered_by_a_key_and_no_is_no(app, pilot, w):
     await until(pilot, lambda: app.asking is not None, "it asked again")
     await pilot.press("y")
     await until(pilot, lambda: w.did == ["-automatu", "-database"], "both stopped")
+
+
+def asked(app, ask) -> list:
+    """A question put as a command puts it, from a thread of its own; the answer comes into the list."""
+    got = []
+    threading.Thread(target=lambda: got.append(ask(Said(app))), daemon=True).start()
+    return got
+
+
+@shown()
+async def test_a_folder_is_asked_for_with_one_on_the_line_already(app, pilot, w):
+    line = app.query_one(Prompt)
+    got = asked(app, lambda said: said.folder("Which folder?", "C:/one"))
+    await until(pilot, lambda: line.value == "C:/one", "the suggested one is there")
+    assert "Which folder?" in text(app) and "use this folder" in str(app.query_one("#hints").render())
+    await pilot.press("y", "n", "enter")
+    await until(pilot, lambda: got == ["yn"], "typing puts another in its place, and y and n are letters of it")
+    assert line.value == "" and app.asking is None
+    got = asked(app, lambda said: said.folder("Which folder?", "C:/one"))
+    await until(pilot, lambda: line.value == "C:/one")
+    await pilot.press("up", "enter")
+    await until(pilot, lambda: got == ["C:/one"], "Enter alone takes it, and the last command does not come over it")
+    got = asked(app, lambda said: said.folder("Which folder?", "C:/one"))
+    await until(pilot, lambda: line.value == "C:/one")
+    await pilot.press("escape")
+    await until(pilot, lambda: got == [""], "Esc is none")
+    assert line.value == ""
+
+
+def test_windows_own_folder_window_puts_what_was_chosen_on_the_line(world, monkeypatch):
+    given = {"C:/one": "D:/From the window", "D:/From the window": ""}
+    monkeypatch.setattr(terminal, "WINDOWS", True)
+    monkeypatch.setattr(place, "pick", lambda title, start: given[start])
+
+    @shown()
+    async def steps(app, pilot, w):
+        line = app.query_one(Prompt)
+        got = asked(app, lambda said: said.folder("Which folder?", "C:/one"))
+        await until(pilot, lambda: line.value == "C:/one")
+        await pilot.press("tab")
+        await until(pilot, lambda: line.value == "D:/From the window" and not app.window_open)
+        assert not got, "it is looked at before it is used"
+        await pilot.press("tab")
+        await until(pilot, lambda: not app.window_open)
+        assert line.value == "D:/From the window", "closed without a choice, it changes nothing"
+        await pilot.click(".ask", offset=(4, 0))
+        await until(pilot, lambda: got == ["D:/From the window"], "a click on Use this folder")
+
+        def fails(title, start):
+            raise RuntimeError("the folder window did not open; type the folder")
+        monkeypatch.setattr(place, "pick", fails)
+        got = asked(app, lambda said: said.folder("Which folder?", ""))
+        await until(pilot, lambda: app.asking is not None)
+        await pilot.press("tab")
+        await until(pilot, lambda: "did not open; type the folder" in text(app))
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.asking is not None, "an empty line is no answer"
+        await pilot.press("escape")
+        await until(pilot, lambda: got == [""])
+    steps(world)
+
+
+@shown()
+async def test_a_question_can_have_a_third_answer(app, pilot, w):
+    for how in ("h", "click"):
+        got = asked(app, lambda said: said.ask("Install gitx?", ("h", "I have GitX")))
+        await until(pilot, lambda: app.asking is not None)
+        assert "I have GitX" in text(app) and "I have GitX" in str(app.query_one("#hints").render())
+        await pilot.pause()
+        if how == "h":
+            await pilot.press("h")
+        else:
+            await pilot.click(".ask", offset=(text(app).splitlines()[-1].index("I have") + 4, 0))
+        await until(pilot, lambda: got == ["h"], how)
+    got = asked(app, lambda said: said.ask("Stop it?"))
+    await until(pilot, lambda: app.asking is not None)
+    await pilot.press("h", "backspace", "y")
+    await until(pilot, lambda: got == [True], "h is no answer where it is not offered")
 
 
 @shown()
@@ -570,3 +680,17 @@ async def test_in_a_window_too_small_for_letters_the_servers_are_words(app, pilo
     await pilot.press("right")
     await pilot.press("slash")
     assert app.query_one(Prompt).region.bottom <= 14
+
+
+def test_after_an_update_it_closes_to_open_as_the_new_version_which_says_so_once(world, monkeypatch):
+    async def go():
+        world("database", "ollama")
+        monkeypatch.setattr(update, "update", lambda words, out: (out.line("end", "on", text="AutomatU 9.9 is in use."), out.reopen(), True)[-1])
+        monkeypatch.setattr(versions, "news", lambda: "AutomatU 9.9 is in use. /update back returns to 0.2.0.")
+        app = Terminal()
+        async with app.run_test(size=(130, 40)) as pilot:
+            await until(pilot, lambda: app.welcomed, "the servers were never looked at")
+            assert "AutomatU 9.9 is in use. /update back returns to 0.2.0." in text(app)
+            app.run_typed("/update newest")
+            await until(pilot, lambda: app.again and not app.is_running, "it closes")
+    asyncio.run(go())

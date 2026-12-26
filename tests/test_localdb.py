@@ -60,6 +60,49 @@ def test_it_is_made_with_a_password_and_takes_every_migration(own):
     assert kept == {"TimeZone": "UTC", "listen_addresses": "127.0.0.1", "wal_sync_method": "fsync", "io_method": "sync", "fsync": "on"}
 
 
+def test_older_data_is_saved_before_a_new_version_changes_it_and_without_that_it_is_left_alone(own, monkeypatch, tmp_path):
+    from automatu import backup
+    shutil.copytree(store.MIGRATIONS, tmp_path / "later")
+    (tmp_path / "later" / "900-later.sql").write_text("CREATE TABLE later (n int); INSERT INTO later VALUES (1);")
+    monkeypatch.setattr(store, "MIGRATIONS", tmp_path / "later")
+    monkeypatch.setattr(backup, "make", lambda: (_ for _ in ()).throw(RuntimeError("the disk is full")))
+    is_there = lambda: store.db().execute("SELECT to_regclass('later') IS NOT NULL").fetchone()[0]
+    with pytest.raises(RuntimeError, match="the disk is full"):
+        store.migrate()
+    assert not is_there()
+    monkeypatch.undo()
+    monkeypatch.setattr(store, "MIGRATIONS", tmp_path / "later")
+    assert store.migrate() == ["900-later.sql"] and is_there() and store.migrate() == [] and not backup.still(backup.kept()[0])
+    [kept] = backup.kept()
+    assert "900-later.sql" not in backup.about(kept)["changes"] and "later" not in backup.about(kept)["holds"]
+    store.close()
+    from automatu import cli
+    assert cli.main(["db", "restore", str(kept)]) == 0 and len(backup.kept()) == 2
+    assert not is_there() and backup.still(kept) and store.db().execute("SELECT count(*) FROM pg_database WHERE datname LIKE 'automatu%'").fetchone()[0] == 1
+
+
+def test_a_backup_that_does_not_read_back_the_same_is_not_one(own):
+    import json
+    import zipfile
+
+    from automatu import backup
+    store.migrate()
+    kept = backup.make()
+    with zipfile.ZipFile(kept) as z:
+        dump, about = z.read("data.dump"), json.loads(z.read("about.json"))
+    about["holds"]["binding"][0] += 1
+    with zipfile.ZipFile(kept, "w") as z:
+        z.writestr("data.dump", dump)
+        z.writestr("about.json", json.dumps(about))
+    store.close()
+    with pytest.raises(RuntimeError, match="does not hold what it should in binding"):
+        backup.put_back(kept)
+    kept.write_bytes(kept.read_bytes()[:-400])
+    with pytest.raises(RuntimeError, match="cannot be read as a backup"):
+        backup.put_back(kept)
+    assert store.db().execute("SELECT count(*) FROM applied_migrations").fetchone()[0], "the data there is stays when a backup is no good"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="only its package for Windows lacks a file")
 def test_without_git_it_is_said_what_is_missing_and_nothing_is_made(own, monkeypatch, tmp_path):
     from automatu import servers

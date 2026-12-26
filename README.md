@@ -22,11 +22,12 @@ The line needs no administrator, no Python and no Git: it uses
 `automatu`, typed in any folder of any terminal, opens AutomatU's own terminal.
 The first time, type there:
 
-1. `/setup` - finds what AutomatU works with and installs what is missing, after
-   asking once. Windows may ask you to allow some of it.
-2. `/start all` - starts the servers.
-3. `/open studio` - choose the folder your canvases are kept in. NoteX and RAGX
-   wait for it.
+1. `/setup` - finds what AutomatU works with and downloads what is missing, after
+   asking once. Windows may ask you to allow some of it. When the downloads are done
+   it asks which folder they go in.
+2. `/open canvasx` - starts CanvasX Studio and shows its own setup, where you choose
+   the folder your canvases are kept in. From then on it shows CanvasX.
+3. `/start all` - starts the other servers.
 4. `/init sample` - makes a small finished project; `/open automatu` shows its map.
 5. `/agents claude` or `/agents antigravity` - gives your agent AutomatU, GitX and
    NoteX.
@@ -42,24 +43,49 @@ The first time, type there:
 
 That is about 4 GB to download on a PC that has none of it.
 
+**If you have GitX or CanvasX Studio already,** `/setup` shows the folder it found them
+in and asks whether to use them. They are then left as they are, and your canvases stay
+where they were. If it does not find yours, press `h` and choose its folder.
+
+**Where it goes:** GitX, CanvasX Studio and AutomatU's own files - its database, its
+backups and later versions - go into the one folder you choose, on any drive of the PC
+that is formatted as NTFS. Git, Node.js and Ollama go where their own installers put
+them, on the drive Windows is on, and Ollama keeps its models in `.ollama` in your own
+folder. AutomatU's settings stay in `.automatu` there, so it can find the rest.
+`/status` shows every folder, and the one your canvases are in.
+
 AutomatU is made for Windows. It does not run on macOS yet. Knowledge Desk, chat
 groups and agents at desks need Work Desks, which is not public yet, so they are
 not in this version.
 
 ### A newer version, a fixed one, and taking it away
 
-Type `automatu stop all`, and then:
-
-- **The newest:** run the install line again. Your data stays.
-- **One [release](https://github.com/paveenpratheek/AutomatU/releases), such as 0.1.0:**
+- **The newest:** `/update` in the terminal, or `automatu update` without it. It
+  shows what is new and asks once. It saves your data to a file, tries the new
+  version on a copy, and only then changes over: the servers stop for that and start
+  again, and the terminal opens as the new version. If something does not work, the
+  version you had comes back by itself, with your data as it was.
+- **The one before:** `/update back`, or `automatu update back`.
+- **From release 0.1.0,** which has no `/update` yet: type `automatu stop all`, and
+  run the install line again. Your data stays.
+- **One [release](https://github.com/paveenpratheek/AutomatU/releases), such as 0.1.0:** type
+  `automatu stop all`, and:
 
   ```
   $env:AUTOMATU_FROM = 'https://github.com/paveenpratheek/AutomatU/archive/refs/tags/v0.1.0.zip'
   irm https://raw.githubusercontent.com/paveenpratheek/AutomatU/v0.1.0/install.ps1 | iex
   ```
 
-- **Taking it away:** `uv tool uninstall automatu`. It leaves your data, in
-  `.automatu` in your own folder, and the programs setup installed.
+- **Taking it away:** `uv tool uninstall automatu`. It leaves the folder you chose,
+  with your data in it, `.automatu` in your own folder, and the programs setup
+  installed.
+
+The install line brings the newest release. `/update` looks for a new version only
+when you type it, moves the GitX and the CanvasX Studio that setup fetched to the ones
+the new version was tried with, and never touches your projects, your canvases, or a
+GitX or CanvasX Studio in a folder of your own. The last three backups are in
+`backups` in AutomatU's folder; `automatu db backup` makes one whenever you want, and
+`automatu db restore FILE` puts one back.
 
 ## Using it
 
@@ -70,18 +96,19 @@ keys, or click a letter. While something works, a light runs above the line you 
 in, with what it is and for how long. The same commands work without the terminal:
 
 ```
-automatu setup                             what is missing, installed; the database too
+automatu setup [--folder D:\AutomatU]      what is missing, installed; the database too
 automatu init sample                       a small finished project, to see a map in a minute
 automatu init                              the workflow in the project you are in: rules for agents, a canvas with a plan
 automatu bind <repo> <canvas> --totem "<plan totem>"      a canvas you have already
 automatu align <repo>                      make a map
-automatu status                            every server and its port
+automatu status                            every server and its port, and the folders
 automatu start | stop | restart [server]   one, or all when none is named
-automatu open studio                       its page in the browser
+automatu open canvasx                      its page in the browser
 automatu logs automatu                     what it last said
 automatu model [name]                      the search models, or choose RAGX's
 automatu connect claude | antigravity      give the agent AutomatU, GitX and NoteX
 automatu doctor                            check that every part works
+automatu update [back]                     the newest version, or the one before
 ```
 
 The servers are those seven and `database`, which has no letter: it starts with
@@ -98,7 +125,7 @@ folder. Every line in it can be left out:
 
 ```
 {
-  "home": "D:/AutomatU",                    where the database and the rest are kept
+  "home": "D:/AutomatU",                    the folder chosen in setup: the database and the rest
   "gitx": "D:/Project GitX",                GitX's folder
   "studio": "D:/CanvasX Studio",            CanvasX Studio's, which brings NoteX
   "database": "postgresql://...",           another Postgres with pgvector
