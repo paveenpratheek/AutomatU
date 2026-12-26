@@ -84,7 +84,7 @@ def _command(a) -> None:
     from . import commands
     if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")      # into a file or a pipe, Windows' own letters have no ■
-    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(getattr(a, "yes", False), getattr(a, "folder", ""))):
+    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(getattr(a, "yes", None), getattr(a, "folder", ""))):
         sys.exit(1)
 
 
@@ -371,7 +371,8 @@ def main(argv: list[str] | None = None) -> int:
             t.add_argument("about", nargs="*", metavar=c.about,
                            help=", ".join(commands.IDS) + ("; all when none is named" if c.alone else "") if c.about == "server" else
                            "the project's folder, this one when none is named, or sample for a small finished project" if c.about == "folder" else
-                           "back, to return to the version before" if c.about == "version" else "one of those it lists when none is named")
+                           "back, to return to the version before" if c.about == "version" else
+                           "report, and what you were doing if you like, to send what is wrong to AutomatU's maker" if c.about == "report" else "one of those it lists when none is named")
         if c.alone:
             t.add_argument("--yes", action="store_true", help="answer its questions with yes")
         if c.name == "setup":

@@ -70,6 +70,7 @@ LETTERS = tuple(BY_ID[i] for i in ("automatu", "ollama", "gitx", "studio", "note
 STUDIO_PORTS = {"studio": 7075, "notex": 7781, "ragx": 7780, "canvasx": 9075}
 ENGINES = {"notex": "notex", "ragx": "rag"}      # what CanvasX Studio calls its two engines
 LONGEST = 90          # seconds a start is waited for
+FOR_PYTHON = {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", "COLUMNS": "200"}       # what they say reaches the log at once, and a line of it stays one line
 HERE = ("127.0.0.1", "0.0.0.0", "::1", "::")
 
 
@@ -392,7 +393,7 @@ def start(id: str) -> None:
         _wait_up(id, *_launch(id, [exe, "serve"], settings.home(), {"OLLAMA_HOST": f"127.0.0.1:{port(id)}"}))
     elif id == "automatu":
         _wait_up(id, *_launch(id, [sys.executable, "-m", "automatu.cli", "serve", "--port", str(port(id))], settings.home(),
-                              {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}), longest=600)       # a new version saves the data before it changes it
+                              FOR_PYTHON), longest=600)       # a new version saves the data before it changes it
     elif id in ("gitx", "studio"):
         name, script, *words = {"gitx": ("GitX", "mcp/broker.js"), "studio": ("CanvasX Studio", "studio/start.js", "--no-open")}[id]
         folder, node = Path(settings.get(id)), program("node")
@@ -405,8 +406,7 @@ def start(id: str) -> None:
         from workdesks.config import data_dir
         if not (data_dir() / "secrets" / "tokens.json").is_file():
             raise NotHere("Work Desks has not been set up yet: workdesks init")
-        _wait_up(id, *_launch(id, [sys.executable, "-m", "workdesks.cli", "desk", DESKS[id][0]], settings.home(),
-                              {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}))
+        _wait_up(id, *_launch(id, [sys.executable, "-m", "workdesks.cli", "desk", DESKS[id][0]], settings.home(), FOR_PYTHON))
     elif id == "canvasx":
         _wait_up(id, longest=15)       # CanvasX Studio serves it as it starts
     else:

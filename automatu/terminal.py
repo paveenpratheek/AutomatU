@@ -226,6 +226,13 @@ class Said:
     def reopen(self) -> None:
         self.terminal.again = True
 
+    def screen(self) -> list[str]:
+        return self.terminal.call_from_thread(self._screen) if self.terminal.is_running else []
+
+    def _screen(self) -> list[str]:
+        mine = set(self.lines.values())
+        return [ln for s in self.terminal.query_one("#said", VerticalScroll).children if s not in mine for ln in str(s.render()).split("\n") if ln.strip()]
+
 
 class Terminal(App):
     TITLE = "AutomatU"
