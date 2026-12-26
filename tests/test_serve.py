@@ -30,6 +30,33 @@ def test_the_main_and_code_maps_read_through_the_api(store, monkeypatch):
     assert c.get("/api/code", params={"repo": "E:/x/R"}).status_code == 404
 
 
+def test_a_canvas_the_page_holds_at_its_version_is_not_sent_again(store, monkeypatch):
+    """Box 50: each canvas has a version, and only the ones that changed since
+    the page read them are sent whole."""
+    import json
+    from fastapi.testclient import TestClient
+    from automatu import views
+    from automatu.serve import app
+    import automatu.canvases as canvases
+    monkeypatch.setattr(canvases, "added", lambda: ["C", "Notes"])
+    monkeypatch.setattr(views, "all_bindings", lambda: [])
+    scripts = {"C": '<Canvas name="C"><Totem name="Plan"><Area name="1. Read"/></Totem></Canvas>',
+               "Notes": '<Canvas name="Notes"><Totem name="Ideas"><Area name="One"/></Totem></Canvas>'}
+    monkeypatch.setattr(views, "read_canvas_raw", lambda name: {"script": scripts[name], "agent": True})
+    c = TestClient(app)
+    first = c.get("/api/canvases").json()["canvases"]
+    held = {x["name"]: x["version"] for x in first}
+    assert all(len(v) == 16 for v in held.values()) and held["C"] != held["Notes"]
+    again = c.get("/api/canvases", params={"have": json.dumps(held)}).json()["canvases"]
+    assert again == [{"name": "C", "version": held["C"], "same": True}, {"name": "Notes", "version": held["Notes"], "same": True}]
+    scripts["Notes"] = '<Canvas name="Notes"><Totem name="Ideas"><Area name="Two"/></Totem></Canvas>'
+    after = c.get("/api/canvases", params={"have": json.dumps(held)}).json()["canvases"]
+    assert after[0] == {"name": "C", "version": held["C"], "same": True}, "an unchanged canvas stays a name and version"
+    assert after[1]["version"] != held["Notes"] and after[1]["totems"][0]["boxes"][0]["name"] == "Two"
+    assert "same" not in after[1]
+    assert c.get("/api/canvases", params={"have": "not json"}).json()["canvases"][0]["totems"], "a bad have sends everything"
+
+
 def test_adding_and_removing_a_canvas_is_taken_only_from_automatus_own_page(store, monkeypatch):
     from fastapi.testclient import TestClient
     import automatu.canvases as canvases

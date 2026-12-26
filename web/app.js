@@ -12,7 +12,7 @@
 import { model, pathTo, boxesUnder, under, canvasLayout, rootLayout, spiral, fit, hexPts, ghostRing } from './hexmain.js';
 import { keywords, hitsOf, shownAndOn, dominant, traffic, regionHits, zeros } from './search.js';
 import { buildCodeMap, hexD, regionAt } from './codelayout.js';
-import { boardHtml, picHtml, routeWires, wiresHtml, worldRect } from './board.js';
+import { boardHtml, measureBoard, picHtml, wireBoard, wiresHtml, worldRect } from './board.js';
 import { addressOf, indexRelations, relationLayout } from './relate.js';
 import { layoutNet, edgeStyle, KCOL } from './thoughtnet.js';
 import { scaleOf, phaseAt, ist, lastMapIn, snapTargets, timeAt, nearestTarget, mapAtOrBefore, hexChanges, popDelay } from './timeline.js';
@@ -1192,9 +1192,25 @@ function changeCanvas(b) {
 }
 
 async function reloadCanvases() {
-  const cv = await getJson('/api/canvases');
-  S.m = model(cv.canvases); S.layouts = {}; S.memo = {}; S.path = ['root']; S.sel = null;
+  const { list } = await fetchCanvases();
+  S.m = model(list); S.layouts = {}; S.memo = {}; S.path = ['root']; S.sel = null;
   render();
+}
+
+/* The canvases, sending only those that changed since they were read (box
+   50): the page says the version of each it holds, and one still at it comes
+   back as its name alone, taken from what the page kept. changed: whether
+   anything differs from what the page held (t-899140d3da). */
+async function fetchCanvases() {
+  const held = S.cvHeld || {}, have = {};
+  for (const [name, c] of Object.entries(held)) if (c.version) have[name] = c.version;
+  const ask = Object.keys(have).length ? '?have=' + encodeURIComponent(JSON.stringify(have)) : '';
+  let cv = await getJson('/api/canvases' + ask);
+  if (cv.canvases.some((c) => c.same && !held[c.name])) cv = await getJson('/api/canvases');
+  const list = cv.canvases.map((c) => (c.same ? held[c.name] : c));
+  const changed = !S.cvHeld || list.some((c, i) => c !== held[cv.canvases[i].name]) || Object.keys(held).length !== list.length;
+  S.cvHeld = Object.fromEntries(list.map((c) => [c.name, c]));
+  return { list, changed };
 }
 
 /* A region named on a notice, opened on the Code map. */
@@ -1988,34 +2004,97 @@ function boardTarget() {
 
 const WIRE = ['#B0447A', '#2F5BD3', '#C2571A', '#1F7A6E', '#6B4FBB'];
 
+/* The boards drawn, kept by what they show, so a canvas that has not changed
+   is never drawn again: back from another tab, Whole canvas, a resized
+   window, or a new map that left it as it was (box 50, t-f237f633d8). The few
+   last shown are kept, each with its links as far as they are drawn. */
+const boards = new Map();
+const BOARDS = 4;
+
 function renderBoard() {
   const stage = $('stage'), reg = S.m.reg, cid = S.bcanvas;
   if (!cid || !reg[cid]) { stage.innerHTML = '<div class="status">Pick a canvas on the map first.</div>'; return; }
   const Q = search(), on = Q.kw.map((k, i) => Q.on[i].on);
   const hot = (it) => Q.terms.length && hitsOf(Q.kw, it.name + ' ' + it.text).some((v, i) => v > 0 && on[i]);
-  const { html, totems } = boardHtml(S.m, cid, palOf, hot, Q.terms[0] || '');
-  const x = reg[cid];
-  stage.innerHTML = `<div class="bvp" id="bvp"><div class="bworld" id="bworld">${html}</div>` +
-    `<div class="bbanner"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>` +
-    `<div class="bbt"><b>The whole ${esc(x.name)} canvas.</b> ${x.agent ? 'An agent canvas: agents rewrite it one totem script at a time, through NoteX.' : 'Your own canvas in File Fabric; edit it there.'} Drag to move, scroll to zoom.</div>` +
-    `<button type="button" class="bback" data-tab="main">Back to map</button></div>` +
-    `<div class="bbar"><button type="button" class="bfit" data-bfit="1">Whole canvas</button>` +
-    totems.map((t) => `<button type="button" class="bchip" data-btotem="${t.id}"><span class="sw" style="background:${t.swatch}"></span>${esc(t.name)}</button>`).join('') +
-    `<span style="flex:1"></span><span class="muted" style="font-size:12px;margin-right:8px" id="bwires"></span>` +
-    `<button type="button" class="zb" data-bzoom="-1" aria-label="Zoom out">−</button><span class="zl" id="bzl"></span><button type="button" class="zb" data-bzoom="1" aria-label="Zoom in">+</button></div></div>`;
-  const world = $('bworld');
+  const x = reg[cid], first = x.children[0];
+  /* The same words at the same ids and colours draw the same board. */
+  const key = [x.name, x.version, cid, first ? reg[first].pal : '', Q.terms.length ? Q.kw.map((k, i) => (on[i] ? '+' : '-') + k.key).join(';') : ''].join('|');
+  let B = boards.get(key);
+  if (B) boards.delete(key);
+  else {
+    const { html, totems } = boardHtml(S.m, cid, palOf, hot, Q.terms[0] || '');
+    const t = document.createElement('template');
+    t.innerHTML = `<div class="bvp" id="bvp"><div class="bworld" id="bworld">${html}<div class="bwlayer"></div></div>` +
+      `<div class="bbanner"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>` +
+      `<div class="bbt"><b>The whole ${esc(x.name)} canvas.</b> ${x.agent ? 'An agent canvas: agents rewrite it one totem script at a time, through NoteX.' : 'Your own canvas in File Fabric; edit it there.'} Drag to move, scroll to zoom.</div>` +
+      `<button type="button" class="bback" data-tab="main">Back to map</button></div>` +
+      `<div class="bbar"><button type="button" class="bfit" data-bfit="1">Whole canvas</button>` +
+      totems.map((tt) => `<button type="button" class="bchip" data-btotem="${tt.id}"><span class="sw" style="background:${tt.swatch}"></span>${esc(tt.name)}</button>`).join('') +
+      `<span style="flex:1"></span><span class="muted" style="font-size:12px;margin-right:8px" id="bwires"></span>` +
+      `<button type="button" class="zb" data-bzoom="-1" aria-label="Zoom out">−</button><span class="zl" id="bzl"></span><button type="button" class="zb" data-bzoom="1" aria-label="Zoom in">+</button></div></div>`;
+    B = { el: t.content.firstElementChild, cid, canvas: x.name, wired: false, stop: false };
+  }
+  boards.set(key, B);
+  for (const [k, old] of boards) { if (boards.size <= BOARDS) break; old.stop = true; boards.delete(k); }
+  if (stage.childNodes.length !== 1 || stage.firstChild !== B.el) stage.replaceChildren(B.el);
   const place = () => {
+    if (!B.el.isConnected) return;   // left before it was measured: done when it is shown again
+    const world = B.el.querySelector('.bworld');
     if (!S.bview || S.bview.cid !== cid) S.bview = { cid, ...boardFit(worldRect(world, 1, null)) };
     applyBoard();
-    /* Wires are measured at the zoom in force, then drawn in the board's own pixels. */
-    const pairs = S.m.blinks.filter((l) => reg[l.a] && reg[l.a].canvas === cid)
-      .map((l) => ({ a: `[data-bid="${l.a}"]`, b: `[data-bid="${l.b}"]`, color: WIRE[(reg[reg[l.a].totem].pal || 0) % WIRE.length] }));
-    const wires = routeWires(world, S.bview.z, pairs, '[data-bid], [data-obst]', 6);
-    world.insertAdjacentHTML('beforeend', wiresHtml(wires));
-    const n = $('bwires'); if (n) n.textContent = wires.length + (wires.length === 1 ? ' link' : ' links');
+    if (!B.wired) { B.wired = true; wireUp(B, world, reg); }
   };
   /* Fonts change box sizes, so measure once they are in. */
-  requestAnimationFrame(() => (document.fonts && document.fonts.ready ? document.fonts.ready.then(place) : place()));
+  if (B.wired) place();
+  else requestAnimationFrame(() => (document.fonts && document.fonts.ready ? document.fonts.ready.then(place) : place()));
+}
+
+/* A board's links: measured once at the zoom in force, then drawn in the
+   board's own pixels a few at a time, so the page moves and zooms meanwhile;
+   the ways remembered from the last draw that still fit come at once. */
+async function wireUp(B, world, reg) {
+  const pairs = [], seen = {};
+  for (const l of S.m.blinks) {
+    if (!reg[l.a] || reg[l.a].canvas !== B.cid) continue;
+    const k = boxKey(reg, l.a) + ' → ' + boxKey(reg, l.b);
+    seen[k] = (seen[k] || 0) + 1;
+    pairs.push({ a: l.a, b: l.b, key: k + ' #' + seen[k], color: WIRE[(reg[reg[l.a].totem].pal || 0) % WIRE.length] });
+  }
+  const said = B.el.querySelector('#bwires'), layer = world.querySelector('.bwlayer');
+  const tell = (done, total) => { said.textContent = done < total ? `Drawing links ${done} of ${total}` : total + (total === 1 ? ' link' : ' links'); };
+  const board = measureBoard(world, S.bview.z, '[data-bid], [data-obst]');
+  const keep = {};
+  tell(0, pairs.length);
+  const done = await wireBoard(board, pairs, {
+    C: 6, memo: waysOf(B.canvas), keep, live: () => !B.stop,
+    onWires: (wires, n, total) => { layer.insertAdjacentHTML('beforeend', wiresHtml(wires)); tell(n, total); },
+  });
+  if (B.stop) return;
+  tell(done, done);
+  keepWays(B.canvas, keep);
+}
+
+/* A box named by where it is, the same however the ids run, so a way found
+   for a link is found again after a reload or a change elsewhere. */
+function boxKey(reg, id) {
+  const out = [];
+  for (let n = id; n && reg[n] && reg[n].kind !== 'canvas'; n = reg[n].parent) out.unshift(reg[n].name);
+  return out.join(' > ');
+}
+
+/* The ways each canvas's links took, kept on this computer for the next draw
+   (box 50, t-c619ec0ae9): a few canvases, the most recent first. */
+const WAYS = 'automatu.ways.v1';
+function waysOf(canvas) {
+  try { return (JSON.parse(localStorage.getItem(WAYS) || '{}')[canvas] || {}).ways || {}; } catch (_) { return {}; }
+}
+function keepWays(canvas, ways) {
+  try {
+    const all = JSON.parse(localStorage.getItem(WAYS) || '{}');
+    all[canvas] = { at: Date.now(), ways };
+    const names = Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(0, 8);
+    localStorage.setItem(WAYS, JSON.stringify(Object.fromEntries(names.map((n) => [n, all[n]]))));
+  } catch (_) {}
 }
 
 function boardFit(r) {
@@ -2219,20 +2298,23 @@ addEventListener('keydown', (e) => {
   else if (S.tab === 'code' && (S.cg != null || S.cc != null)) { S.cg = null; S.cc = null; render(); }
 });
 
-/* The sidebar folds to its icons and stays as it was left. On a narrow screen
+/* The sidebar folds to its icons and stays as it was left. A click on its edge
+   folds it, and folded, the arrow on that edge opens it (t-3d880d736f); the edge
+   is a button, so the keyboard folds it too (t-476192c423). On a narrow screen
    it lies across the top, where app.css takes no notice of the fold. */
 function foldSide(on, keep = true) {
   S.folded = on;
   document.querySelector('.app').classList.toggle('folded', on);
-  const b = $('sidebtn');
+  const b = $('sidegrip');
   b.title = on ? 'Open the sidebar' : 'Fold the sidebar';
   b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-expanded', !on);
   if (!keep) return;
   try { localStorage.setItem('automatu.side', on ? 'folded' : ''); } catch (_) { /* a private window keeps none */ }
   renderChrome();
   dispatchEvent(new Event('resize'));   // the maps are drawn to the room they have
 }
-$('sidebtn').addEventListener('click', () => foldSide(!S.folded));
+$('sidegrip').addEventListener('click', () => foldSide(!S.folded));
 try { foldSide(localStorage.getItem('automatu.side') === 'folded', false); } catch (_) { foldSide(false, false); }
 
 let resizing = null;
@@ -2314,8 +2396,8 @@ async function start() {
   render();
   await initPass();
   try {
-    const [cv, rp] = await Promise.all([getJson('/api/canvases'), getJson('/api/repos')]);
-    S.m = model(cv.canvases);
+    const [cv, rp] = await Promise.all([fetchCanvases(), getJson('/api/repos')]);
+    S.m = model(cv.list);
     S.repos = rp.repos;
     let saved = null;
     try { saved = localStorage.getItem('automatu.repo'); } catch (_) {}
@@ -2374,12 +2456,14 @@ async function follow() {
 /* The canvases read again, the Main map kept where it was when what it points
    at is still there - after a new map, and after a repository is linked. */
 async function rereadCanvases() {
-  const cv = await getJson('/api/canvases');
-  const m = model(cv.canvases);
-  const keep = S.path.map((id) => S.m && S.m.reg[id] && pathTo(S.m.reg, id).map((x) => S.m.reg[x].name).join('>'));
-  S.m = m; S.layouts = {}; S.memo = {};
+  const cv = await fetchCanvases();
   /* The relations were worked out from the canvas and map before: ask again. */
   for (const r of Object.values(S.rel)) r.stale = true;
+  /* No canvas changed: the maps and the open board stay as they are (box 50). */
+  if (!cv.changed && S.m) return;
+  const m = model(cv.list);
+  const keep = S.path.map((id) => S.m && S.m.reg[id] && pathTo(S.m.reg, id).map((x) => S.m.reg[x].name).join('>'));
+  S.m = m; S.layouts = {}; S.memo = {};
   const byPath = {};
   for (const id of Object.keys(m.reg)) byPath[pathTo(m.reg, id).map((x) => m.reg[x].name).join('>')] = id;
   S.path = keep.map((k) => byPath[k]).filter(Boolean);
