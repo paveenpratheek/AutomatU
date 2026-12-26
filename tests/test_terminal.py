@@ -643,6 +643,35 @@ async def test_a_question_can_have_a_third_answer(app, pilot, w):
     await until(pilot, lambda: got == [True], "h is no answer where it is not offered")
 
 
+def test_a_report_has_what_was_on_the_screen_and_is_read_and_sent_by_keys(world, monkeypatch, tmp_path):
+    from automatu import doctor, report, settings
+    pages, read = [], []
+    monkeypatch.setattr(doctor, "checks", lambda: iter([("gitx", False, "it does not answer")]))
+    monkeypatch.setattr(settings, "home", lambda: tmp_path)
+    monkeypatch.setattr(servers, "log", lambda id: None)
+    monkeypatch.setattr(setup, "parts", lambda: [])
+    monkeypatch.setattr(report, "_names_here", lambda: {})
+    monkeypatch.setattr(report, "key", lambda: report._bytes(report.new_keys()[0]))
+    monkeypatch.setattr(report, "_read", read.append)
+    monkeypatch.setattr(report.webbrowser, "open", lambda page: pages.append(page) or True)
+
+    @shown()
+    async def steps(app, pilot, w):
+        app.run_typed("status")
+        await until(pilot, lambda: not app.working and "11434" in text(app))
+        await pilot.press(*"/doctor report It Froze", "enter")
+        await until(pilot, lambda: app.asking is not None, "it asked")
+        assert "nobody else can read it" in text(app) and "read it first" in text(app) and not pages
+        (kept,) = (tmp_path / "reports").glob("*.txt")
+        said = kept.read_text(encoding="utf-8")
+        assert "\nIt Froze\n" in said and "11434" in said.split("ON THE SCREEN BEFORE")[1] and said.count("it does not answer") == 1
+        await pilot.press("r")
+        await until(pilot, lambda: read == [kept] and app.asking is not None, "it is open to read, and it asks again")
+        await pilot.press("y")
+        await until(pilot, lambda: len(pages) == 1 and "GitHub is open in your browser" in text(app), "the page is open")
+    steps(world)
+
+
 @shown()
 async def test_the_mouse_picks_a_letter_runs_a_command_and_answers(app, pilot, w):
     a, _ = app.query_one(Name).spans[0]

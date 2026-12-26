@@ -43,13 +43,16 @@ class Out(Protocol):
     def reopen(self) -> None:
         """Another version is in use from here on: the terminal opens again as that one."""
 
+    def screen(self) -> list[str]:
+        """What was said before this command, for a report of it."""
+
 
 @dataclass(frozen=True)
 class Command:
     name: str
     does: str
     run: Callable[[list[str], Out], bool] | None = None    # None: the terminal's own
-    about: str = ""                                        # what it is told: server, model, agent, folder, version or nothing
+    about: str = ""                                        # what it is told: server, model, agent, folder, version, report or nothing
     alone: bool = False                                    # it changes things, so never beside another such
     typed: str = ""                                        # its name without the terminal, where automatu has another by that name
 
@@ -251,7 +254,8 @@ def open_page(words: list[str], out: Out) -> bool:
 def changes(name: str, words: list[str], seen: dict[str, Seen]) -> bool:
     """Whether a command changes things as it is typed now, and so waits for one that does."""
     opens = [i for i in ("canvasx", "studio") if i in words] if name == "open" else []
-    return name in BY_NAME and (BY_NAME[name].alone or any(not seen[i].running for i in opens))
+    reports = name == "doctor" and bool(words)           # it asks, and only one question can be open
+    return name in BY_NAME and (BY_NAME[name].alone or reports or any(not seen[i].running for i in opens))
 
 
 def logs(words: list[str], out: Out) -> bool:
@@ -553,23 +557,29 @@ def init(words: list[str], out: Out) -> bool:
 
 
 def doctor(words: list[str], out: Out) -> bool:
-    """Whether each part works, one line each as it is known."""
+    """Whether each part works, one line each as it is known; and, when asked,
+    a report of it for AutomatU's maker (t-3e03f3fbe1)."""
     from . import doctor as doctors
-    if words:
-        out.line("wrong", "off", text="/doctor takes no words: it looks at every part.")
+    if words and words[0].lower().lstrip("-") != "report":
+        out.line("wrong", "off", text="/doctor looks at every part. /doctor report also sends what it finds to AutomatU's maker.")
         return False
-    bad, stopped = [], []
+    bad, stopped, found = [], [], []
     out.line("end", "busy", text="Looking at each part.")
     for name, works, said in doctors.checks():
         out.line(name, "on" if works else "off", name, said)
+        found.append((name, works, said))
         if works is False:
             bad.append(name)
         elif works is None:
             stopped.append(name)
     if bad:
-        out.line("sum", "off", text=f"{names(bad)} {'needs' if len(bad) == 1 else 'need'} a look: what to do is beside {'it' if len(bad) == 1 else 'each'}.")
+        out.line("sum", "off", text=f"{names(bad)} {'needs' if len(bad) == 1 else 'need'} a look: what to do is beside {'it' if len(bad) == 1 else 'each'}."
+                 + ("" if words else " If that does not help, /doctor report sends it to AutomatU's maker."))
     else:
         out.line("sum", "on", text="Everything that runs works." + (f" Not in use: {names(stopped)}." if stopped else ""))
+    if words:
+        from . import report
+        return report.send(found, " ".join(words[1:]), out)
     return not bad
 
 
@@ -590,7 +600,7 @@ COMMANDS = (
     Command("model", "choose the search model", model, "model", True),
     Command("agents", "connect Claude Code or Antigravity", agents, "agent", True, "connect"),
     Command("init", "put the workflow into a project", init, "folder", True),
-    Command("doctor", "check that every part works", doctor),
+    Command("doctor", "check that every part works", doctor, "report"),
     Command("update", "bring the newest AutomatU, or go back", update, "version", True),
     Command("clear", "empty this screen"),
     Command("quit", "close this window; the servers keep running"),
@@ -602,7 +612,7 @@ def parse(text: str) -> tuple[str, list[str]]:
     words = text.strip().removeprefix("/").split()
     name = words[0].lower() if words else ""
     asked = BY_NAME.get(name)
-    return name, words[1:] if asked and asked.about == "folder" else [w.lower() for w in words[1:]]
+    return name, words[1:] if asked and asked.about in ("folder", "report") else [w.lower() for w in words[1:]]
 
 
 def run(text: str, out: Out) -> bool:
@@ -636,12 +646,15 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return []
     verb, gap, rest = typed[1:].partition(" ")
     if not gap:
-        return [Option("/" + c.name, c.does, f"/{c.name}" + (" " if c.about else ""), bool(c.about)) for c in COMMANDS if c.name.startswith(verb.lower())]
+        asks = {c.name: c.about not in ("", "report") for c in COMMANDS}           # /doctor is whole as it is
+        return [Option("/" + c.name, c.does, f"/{c.name}" + (" " if asks[c.name] else ""), asks[c.name]) for c in COMMANDS if c.name.startswith(verb.lower())]
     c = BY_NAME.get(verb.lower())
     if c is None or not c.about:
         return []
     if c.about == "model":
         return [Option(name, f"{does}, {_size(mb)}", f"/model {name}") for name, does, mb in setup.MODELS if name.startswith(rest.strip().lower())]
+    if c.about == "report":
+        return [Option("report", "send what is wrong to AutomatU's maker; you see it first", "/doctor report")] if "report".startswith(rest.strip().lower()) else []
     if c.about == "folder":
         return [Option("sample", "make a small finished project to look at", "/init sample")] if "sample".startswith(rest.strip().lower()) else []
     if c.about == "version":
@@ -668,7 +681,7 @@ class Lines:
     """An Out that prints: a line once for each thing it says, and a bar only as it passes a quarter."""
     marks = {"on": "■", "off": "□", "busy": "·", "": " "}
 
-    def __init__(self, yes: bool = False, folder: str = ""):
+    def __init__(self, yes: bool | None = False, folder: str = ""):         # None: this command cannot be answered beforehand
         self.yes, self.given, self.gave = yes, folder, ""
         self.last: dict[str, tuple] = {}
 
@@ -686,7 +699,7 @@ class Lines:
         try:
             said = input(f"  {question} [y/N{f' / {other[0]}: {other[1]}' if other else ''}] ").strip().lower()
         except EOFError:         # nobody to answer
-            print("\n  Nobody answered; add --yes to say yes.")
+            print("\n  Nobody answered" + ("." if self.yes is None else "; add --yes to say yes."))
             return False
         return other[0] if other and said == other[0] else said in ("y", "yes")
 
@@ -710,3 +723,6 @@ class Lines:
 
     def reopen(self) -> None:
         pass
+
+    def screen(self) -> list[str]:
+        return []

@@ -31,7 +31,8 @@ The first time, type there:
 4. `/init sample` - makes a small finished project; `/open automatu` shows its map.
 5. `/agents claude` or `/agents antigravity` - gives your agent AutomatU, GitX and
    NoteX.
-6. `/doctor` - checks that every part works.
+6. `/doctor` - checks that every part works. If something does not and its advice
+   does not help, `/doctor report` sends it to AutomatU's maker.
 
 | What setup installs | Why |
 |---|---|
@@ -57,6 +58,19 @@ folder. AutomatU's settings stay in `.automatu` there, so it can find the rest.
 AutomatU is made for Windows. It does not run on macOS yet. Knowledge Desk, chat
 groups and agents at desks need Work Desks, which is not public yet, so they are
 not in this version.
+
+### When something does not work
+
+`/doctor` says beside each part what to do. If that does not help, type
+`/doctor report`, and after it what you were doing. AutomatU writes what the doctor
+found and the newest lines of its logs into a file, and takes out the names of
+people, projects, canvases and folders, and passwords and keys, as far as it can
+tell them. You can read the file first, and take out more. Only after your yes does
+anything leave your PC: the report is locked, so that only AutomatU's maker and the
+people who help fix it can read it, and GitHub opens in your browser with it filled
+in. You send it there with your own account, and the answer comes to that page.
+Everybody can see that page, but on it only the version, your system and which parts
+need a look. Without a GitHub account, hand the file to whoever helps you.
 
 ### A newer version, a fixed one, and taking it away
 
@@ -108,6 +122,7 @@ automatu logs automatu                     what it last said
 automatu model [name]                      the search models, or choose RAGX's
 automatu connect claude | antigravity      give the agent AutomatU, GitX and NoteX
 automatu doctor                            check that every part works
+automatu doctor report <what you did>      the same, and send what is wrong to AutomatU's maker
 automatu update [back]                     the newest version, or the one before
 ```
 

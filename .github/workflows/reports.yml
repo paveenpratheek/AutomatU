@@ -1,0 +1,38 @@
+name: Reports
+
+# A report that /doctor report locked comes in as an issue anybody can open. This
+# opens it into the private repository and closes the issue. The issue's words
+# are read from the event's file by the script, and never put into a command here.
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  receive:
+    if: contains(github.event.issue.body, '```automatu-report')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install "cryptography>=43"
+
+      - name: Open it into the private repository
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPORTS_KEY: ${{ secrets.REPORTS_KEY }}
+          REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+          REPORTS_TO: ${{ github.repository_owner }}/Reports
+        run: python .github/reports/receive.py

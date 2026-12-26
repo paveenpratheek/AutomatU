@@ -19,6 +19,7 @@ dependencies = [
     "httpx>=0.27",
     "agent-client-protocol>=1.0,<2",
     "psutil>=5.9",
+    "cryptography>=43",      # locks a report of /doctor report (report.py)
     # AutomatU's own Postgres 18 with pgvector (localdb.py). Only its programs are
     # used, so the version is pinned (t-3609e85ad5). On Windows it comes with
     # AutomatU; elsewhere, the cloud image included, only with [local] (t-ca92f3357c).
@@ -52,7 +53,7 @@ automatu = "automatu"
 "automatu.web" = "web"
 
 [tool.setuptools.package-data]
-automatu = ["calibration.json", "gitx_bridge.mjs", "migrations/*.sql", "starter/*"]
+automatu = ["calibration.json", "report_key.txt", "gitx_bridge.mjs", "migrations/*.sql", "starter/*"]
 "automatu.web" = ["*.html", "*.css", "*.js"]
 
 [tool.setuptools.exclude-package-data]
