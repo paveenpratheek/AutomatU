@@ -64,7 +64,7 @@ def place(text: str) -> Path:
 def canvases() -> dict[str, dict]:
     """The canvases NoteX has, by name. Raises saying what to do when it has nowhere to keep them yet."""
     if not servers.engine_api("notex", "GET", "/api/state").get("workspace"):
-        raise RuntimeError("no folder is chosen for canvases yet: /open studio, and choose it there")
+        raise RuntimeError("no folder is chosen for canvases yet: /open canvasx, and choose it there")
     return {f["name"]: f for f in servers.engine_api("notex", "GET", "/api/fabrics").get("fabrics") or []}
 
 

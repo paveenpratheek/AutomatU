@@ -130,7 +130,7 @@ def test_the_whole_home_folder_is_no_project(pc, tmp_path):
 def test_before_canvases_have_a_folder_it_says_to_choose_one(pc, tmp_path):
     pc.up.remove("notex")
     out = Out()
-    assert not commands.run(f"/init {tmp_path}", out) and out.lines["wrong"][1] == commands.CHOOSE and out.typed == "/open studio"
+    assert not commands.run(f"/init {tmp_path}", out) and out.lines["wrong"][1] == commands.CHOOSE and out.typed == "/open canvasx"
 
 
 # ------------------------------------------------------------------ the sample

@@ -10,11 +10,12 @@ import subprocess
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import psycopg
 
-from . import connect, servers, settings, setup, versions
+from . import connect, place, servers, settings, setup, versions
 from .servers import BY_ID, SERVERS, Seen
 
 IDS = [s.id for s in SERVERS]
@@ -27,7 +28,11 @@ class Out(Protocol):
         """Writes a line, or the one with this key over. mark is on, off, busy or
         nothing; bar draws how far it is, from 0 to 1."""
 
-    def ask(self, question: str) -> bool: ...
+    def ask(self, question: str, other: tuple[str, str] | None = None) -> bool | str:
+        """True for yes, False for no. other is a third answer, its key and its words: the key comes back."""
+
+    def folder(self, question: str, start: str) -> str:
+        """A folder the user types or looks for, with one to begin from; nothing when they give none."""
 
     def moving(self, id: str, how: str) -> None:
         """A server is starting or stopping, or, with nothing, is done with it."""
@@ -74,7 +79,7 @@ def _under(id: str, seen: dict[str, Seen]) -> list[str]:
 
 # ------------------------------------------------------------------ start, stop, restart
 
-CHOOSE = "CanvasX Studio is new here: /open studio, and choose the folder your canvases are kept in."
+CHOOSE = "CanvasX Studio is new here: /open canvasx, and choose the folder your canvases are kept in."
 
 
 def _one(id: str, how: str, do: Callable[[str], None], done: Callable[[], str], out: Out) -> bool:
@@ -128,7 +133,7 @@ def start(words: list[str], out: Out) -> bool:
     done = _start_these(todo, out)
     if "studio" in todo and servers.canvases_have_no_folder():
         out.line("first", "off", text=CHOOSE)
-        out.next("/open studio")
+        out.next("/open canvasx")
     return done
 
 
@@ -203,7 +208,20 @@ def restart(words: list[str], out: Out) -> bool:
 
 # ------------------------------------------------------------------ open, logs, status
 
+def _start_canvasx(out: Out) -> bool:
+    """CanvasX Studio started, so that CanvasX can be opened. The first time
+    Ollama too, which its setup looks for."""
+    seen = servers.look()
+    if place.studio_is_new() and not seen["ollama"].running:
+        _start_these(["ollama"], out)               # without it the setup says itself what is missing
+    return _start_these(["canvasx" if seen["studio"].running else "studio"], out)
+
+
 def open_page(words: list[str], out: Out) -> bool:
+    """A server's page in the browser. CanvasX Studio is started for it when it
+    is stopped, and shows its own setup in CanvasX's place until that is done
+    (t-90f0be6bdb)."""
+    words = ["studio"] if words == ["canvasx", "studio"] else words          # its name, as people say it
     pages = [s.id for s in SERVERS if s.page]
     if len(words) != 1 or words[0] not in BY_ID:
         out.line("which", "off", text=f"Say which one: {names(pages)[::-1].replace(' and '[::-1], ' or '[::-1], 1)[::-1]}.")
@@ -213,11 +231,25 @@ def open_page(words: list[str], out: Out) -> bool:
         out.line("which", "off", text=f"{id} has no page of its own.")
         return False
     if not servers.look()[id].running:
-        out.line("which", "off", text=f"{id} is stopped. /start {id} first.")
-        return False
-    webbrowser.open(servers.url(id))
-    out.line("open", "on", text=f"Opened {servers.url(id)} in your browser.")
+        if id not in ("studio", "canvasx"):
+            out.line("which", "off", text=f"{id} is stopped. /start {id} first.")
+            return False
+        if not _start_canvasx(out):
+            return False
+    new = id == "canvasx" and servers.canvases_have_no_folder()
+    page = servers.url("studio" if new else id)
+    webbrowser.open(page)
+    out.line("open", "on", text=f"Opened {page} in your browser.")
+    if new:
+        out.line("first", "on", text="It is CanvasX Studio's own setup: go on there, and choose the folder your canvases are kept in. When it is done, /start all starts the rest.")
+        out.next("/start all")
     return True
+
+
+def changes(name: str, words: list[str], seen: dict[str, Seen]) -> bool:
+    """Whether a command changes things as it is typed now, and so waits for one that does."""
+    opens = [i for i in ("canvasx", "studio") if i in words] if name == "open" else []
+    return name in BY_NAME and (BY_NAME[name].alone or any(not seen[i].running for i in opens))
 
 
 def logs(words: list[str], out: Out) -> bool:
@@ -241,7 +273,19 @@ def status(words: list[str], out: Out) -> bool:
         now = seen[s.id]
         text = f"running on port {servers.port(s.id)}, {s.does}" + ("" if now.ours else "; started by something else") if now.running else "stopped"
         out.line(s.id, "on" if now.running else "off", s.id, text)
+    for key, name, at in _kept():
+        out.line(key, "", name, at)
     return True
+
+
+def _kept() -> list[tuple[str, str, str]]:
+    """Where things are on this PC: the folder with most of it, what is elsewhere, and the canvases."""
+    home = settings.home()
+    apps = {id: at for id in place.NAME if (at := Path(settings.get(id))).is_dir()}
+    inside = [place.NAME[id] for id, at in apps.items() if at.is_relative_to(home)]
+    said = [("kept home", "folder", f"{home}, with {names([*inside, "AutomatU's own files"])}")]
+    said += [(f"kept {id}", f"{id} folder", str(at)) for id, at in apps.items() if not at.is_relative_to(home)]
+    return said + ([("kept canvases", "canvas folder", str(Path(at)))] if (at := place.canvases()) else [])
 
 
 # ------------------------------------------------------------------ setup and the search model
@@ -250,12 +294,10 @@ def _size(mb: int) -> str:
     return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb} MB"
 
 
-def set_up(words: list[str], out: Out) -> bool:
-    """Everything AutomatU needs, looked for one by one, and what is missing
-    installed after a yes."""
-    if words:
-        out.line("wrong", "off", text="/setup takes no words: it looks at everything AutomatU needs.")
-        return False
+APPS = {"gitx": "gitx", "canvasx studio": "studio"}      # what /setup calls the two, and what the settings do
+
+
+def _look_through(out: Out) -> tuple[list[setup.Part], set[str]]:
     todo, have = [], set()
     for p in setup.parts():
         out.line(p.id, "busy", p.id, "looking")
@@ -263,34 +305,136 @@ def set_up(words: list[str], out: Out) -> bool:
         out.line(p.id, "on" if here else "off", p.id, said or ("here" if here else "not on this PC"))
         have.update([p.id] if here else [])
         todo += [] if here else [p]
+    return todo, have
+
+
+def _use_found(todo: list[setup.Part], out: Out) -> bool:
+    """The GitX and the CanvasX Studio the user has already, used after a yes
+    (t-547c8e3503). True when one is, so that everything is looked through again."""
+    used = False
+    for id in (APPS[p.id] for p in todo if p.id in APPS):
+        if setup.waiting(id) or not (at := place.found(id)):
+            continue
+        name = place.NAME[id]
+        canvases = place.canvases(at) if id == "studio" else ""
+        if out.ask(f"{name} is on this PC already, in {at}{f', with your canvases in {canvases}' if canvases else ''}. Use it? Nothing of it is downloaded, moved or changed."):
+            settings.save(**{id: str(at)})
+            used = True
+        else:
+            out.line(f"own {id}", text=f"AutomatU gets a {name} of its own, then. Only one of the two can run at a time.")
+    return used
+
+
+def _point_to_one(out: Out) -> None:
+    """One that was not found, named by the user."""
+    question = "Which folder is your GitX or your CanvasX Studio in?"
+    while given := out.folder(question, ""):
+        try:
+            one = place.which(place.typed(given))
+        except (ValueError, OSError):
+            one = None
+        if one:
+            settings.save(**{one[0]: str(one[1])})
+            out.line(f"own {one[0]}", "on", text=f"{place.NAME[one[0]]} in {one[1]} is used from now on.")
+            return
+        question = f"Neither of them is in {given}. Which folder is it in?"
+
+
+def _choose_folder(programs: list[str], out: Out) -> bool:
+    """Where everything goes, asked once the downloads are done (t-609cfc1dee)."""
+    need, start = setup.size_of_downloads(), str(settings.home())
+    question = ("The downloads are done. " if programs else "") + f"Which folder should {names([*programs, "AutomatU's own files"])} go in?"
+    while given := out.folder(question, start):
+        try:
+            at = place.meant(place.typed(given), need)
+        except ValueError as e:
+            start, question = given, f"{e} Which folder instead?"
+            continue
+        if at != place.typed(given):               # not what was typed, so it is said before it is used
+            start, question = str(at), f"{at.parent} has other things in it, so AutomatU gets a folder of its own there. Is this right?"
+            continue
+        # What was started from here is known by a note in the present folder, so it starts again from the new one.
+        seen = servers.look()
+        ours = [i for i in IDS if seen[i].running and seen[i].ours] if at != settings.home() else []
+        if not _stop_these(_going(ours, seen), out):
+            return False
+        settings.save(home=str(at))
+        out.line("home", "on", "folder", str(at))
+        _start_these(ours, out)
+        return True
+    return False
+
+
+def set_up(words: list[str], out: Out) -> bool:
+    """Everything AutomatU needs, looked for one by one, and what is missing
+    installed after a yes: all of it downloaded first, and then moved into the
+    folder the user chooses."""
+    if words:
+        out.line("wrong", "off", text="/setup takes no words: it looks at everything AutomatU needs.")
+        return False
+    if drive := place.gone():
+        out.line("end", "off", text=f"AutomatU's folder is {settings.home()}, and the drive {drive} is not there now. Connect it, and try again.")
+        return False
+    todo, have = _look_through(out)
+    if _use_found(todo, out):
+        todo, have = _look_through(out)
     if not todo:
         out.line("end", "on", text="Everything is here.")
         return True
     mb = sum(p.mb for p in todo)
     if mb and setup.room() < 3 * mb:           # what is downloaded takes more room once it is unpacked
-        out.line("end", "off", text=f"There is not enough room: {_size(3 * mb)} is needed and {_size(setup.room())} is free where {settings.home()} is.")
+        out.line("end", "off", text=f"There is not enough room: {_size(3 * mb)} is needed and {_size(setup.room())} is free where {place.downloads().parent} is.")
         return False
     said = f"Install {names([p.id for p in todo])}?" + (f" That downloads about {_size(mb)}." if mb else "")
     if licences := [p.id for p in todo if p.winget]:
         said += f" {names(licences)} {'comes' if len(licences) == 1 else 'come'} from Windows' own installer, and a yes accepts {'its licence' if len(licences) == 1 else 'their licences'}."
-    if not out.ask(said):
+    mine = any(p.id in APPS for p in todo)
+    answer = out.ask(said, ("h", "I have GitX or CanvasX Studio")) if mine else out.ask(said)
+    if answer == "h":
+        _point_to_one(out)
+        return set_up([], out)
+    if not answer:
         out.line("end", "off", text="Nothing was installed.")
         return False
+
+    def done(p: setup.Part, do: Callable[[setup.Say], None]) -> bool:
+        try:
+            do(lambda text, bar=None: out.line(p.id, "busy", p.id, text, bar))
+            servers.programs_in_path()
+            return True
+        except FAILS as e:
+            out.line(p.id, "off", p.id, " ".join(str(e).split()))
+            return False
+
+    def is_here(p: setup.Part) -> None:
+        here, now = p.look()
+        out.line(p.id, "on" if here else "off", p.id, now or ("here" if here else "it was installed, but is not found; close this window, open a new one and try /setup again"))
+        have.update([p.id] if here else [])
+
+    ready = []                                 # what goes into AutomatU's folder, once it is known
     for p in todo:
         if lacking := [n for n in p.needs if n not in have]:
             out.line(p.id, "off", p.id, f"waits for {names(lacking)}")
-            continue
-        try:
-            p.install(lambda text, bar=None: out.line(p.id, "busy", p.id, text, bar))
-            servers.programs_in_path()
-            here, now = p.look()
-        except FAILS as e:
-            here, now = False, " ".join(str(e).split())
-        out.line(p.id, "on" if here else "off", p.id, now or ("here" if here else "it was installed, but is not found; close this window, open a new one and try /setup again"))
-        have.update([p.id] if here else [])
+        elif p.install is None or done(p, p.install):
+            if p.put is None:
+                is_here(p)
+            else:
+                ready.append(p)
+                if p.install:
+                    out.line(p.id, "busy", p.id, "downloaded")
+    if ready and not place.settled() and not _choose_folder([place.NAME[APPS[p.id]] for p in ready if p.id in APPS], out):
+        out.line("end", "off", text="No folder was chosen, so nothing was moved. What is downloaded waits: /setup again asks for the folder.")
+        return False
+    for p in ready:
+        if done(p, p.put):
+            is_here(p)
     if len(have) < len(setup.parts()):
         out.line("end", "off", text="Not everything is here yet. /setup again goes on from here.")
         return False
+    if place.studio_is_new():
+        out.line("end", "on", text="Everything is here. CanvasX Studio has a setup of its own, where you choose the folder for your canvases: /open canvasx starts it and shows it.")
+        out.next("/open canvasx")
+        return True
     out.line("end", "on", text="Everything is here. /start all starts the servers and lights the name.")
     out.next("/start all")
     return True
@@ -371,7 +515,7 @@ def init(words: list[str], out: Out) -> bool:
     from . import project, sample
     if servers.canvases_have_no_folder():
         out.line("wrong", "off", text=CHOOSE)
-        out.next("/open studio")
+        out.next("/open canvasx")
         return False
     if not servers.look()["notex"].running:
         out.line("wrong", "off", text="The project's canvas is made through notex, and it is stopped. /start notex first.")
@@ -505,7 +649,7 @@ def options(typed: str, seen: dict[str, Seen]) -> list[Option]:
         return [o for o in these if o.name.startswith(rest.strip().lower())]
     if c.about == "agent":
         return [Option(a.id, f"connect {a.name}", f"/agents {a.id}") for a in connect.AGENTS if a.id.startswith(rest.strip().lower())]
-    fit = {"start": lambda s: not seen[s.id].running, "open": lambda s: s.page and seen[s.id].running, "logs": lambda s: s.id != "canvasx"}
+    fit = {"start": lambda s: not seen[s.id].running, "open": lambda s: s.page and (seen[s.id].running or s.id in ("studio", "canvasx")), "logs": lambda s: s.id != "canvasx"}
     these = [s for s in SERVERS if fit.get(c.name, lambda s: seen[s.id].running)(s)]
     out = [Option(s.id, s.does, f"/{c.name} {s.id}") for s in these]
     if c.name in ("start", "stop", "restart") and len(these) > 1:
@@ -520,8 +664,8 @@ class Lines:
     """An Out that prints: a line once for each thing it says, and a bar only as it passes a quarter."""
     marks = {"on": "■", "off": "□", "busy": "·", "": " "}
 
-    def __init__(self, yes: bool = False):
-        self.yes = yes
+    def __init__(self, yes: bool = False, folder: str = ""):
+        self.yes, self.given, self.gave = yes, folder, ""
         self.last: dict[str, tuple] = {}
 
     def line(self, key: str, mark: str = "", name: str = "", text: str = "", bar: float | None = None) -> None:
@@ -532,14 +676,27 @@ class Lines:
         text += f" {quarter * 25}%" if quarter else ""
         print(f"{self.marks[mark]} {name + ' ':<{WIDE}}{text}" if name else f"{self.marks[mark]} {text}", flush=True)
 
-    def ask(self, question: str) -> bool:
+    def ask(self, question: str, other: tuple[str, str] | None = None) -> bool | str:
         if self.yes:
             return True
         try:
-            return input(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
+            said = input(f"  {question} [y/N{f' / {other[0]}: {other[1]}' if other else ''}] ").strip().lower()
         except EOFError:         # nobody to answer
             print("\n  Nobody answered; add --yes to say yes.")
             return False
+        return other[0] if other and said == other[0] else said in ("y", "yes")
+
+    def folder(self, question: str, start: str) -> str:
+        if self.yes or self.given:       # the one given with the command, or the one suggested
+            said = start if self.gave else self.given or start
+            print(f"  {question} {said}", flush=True)
+            said, self.gave = "" if said == self.gave else said, said          # asked about the same one again, it cannot be used
+            return said
+        try:
+            return input(f"  {question}\n  {f'[{start}] ' if start else ''}").strip() or start
+        except EOFError:
+            print("\n  Nobody answered; add --folder and the folder.")
+            return ""
 
     def moving(self, id: str, how: str) -> None:
         pass

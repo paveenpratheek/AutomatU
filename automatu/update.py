@@ -498,8 +498,8 @@ def _bring(out: commands.Out) -> bool:
         out.line(f"news {n}", text=ln)
     data = _data()
     need = ROOM + (3 * _megabytes() if data else 0)
-    if setup.room() < need:
-        out.line("end", "off", text=f"There is not enough room: {commands._size(need)} is needed for a while and {commands._size(setup.room())} is free where {settings.home()} is.")
+    if setup.room(settings.home()) < need:
+        out.line("end", "off", text=f"There is not enough room: {commands._size(need)} is needed for a while and {commands._size(setup.room(settings.home()))} is free where {settings.home()} is.")
         return False
     if not out.ask(_asks(f"Bring AutomatU {new.version}?" + (" Your data is saved first, and the new version is tried on a copy of it." if data else "") + " The servers stop only for the last part.",
                          ["automatu", *(i for id in APPS if _fetched_here(id) for i in WITH[id])])):

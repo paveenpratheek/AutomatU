@@ -3,9 +3,10 @@ the search model RAGX uses (/model). What is there already is used as it is.
 
 Git, Node.js and Ollama come from winget, Windows' own installer. GitX and
 CanvasX Studio, which brings NoteX, RAGX and CanvasX, come from GitHub at the
-versions this AutomatU was tried with (t-56be86281f), into AutomatU's own
-folder; each is made ready beside its place and moved in when it is whole, so
-half a download is never taken for the program.
+versions this AutomatU was tried with (t-56be86281f), unless the user has them
+already. Each is made ready where downloads wait, and moved to its place when it
+is whole and the user has said where that is (place.py), so half a download is
+never taken for the program.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import servers, settings
+from . import place, servers, settings
 
 GITX = ("https://github.com/paveenpratheek/Project-GitX.git", "35fd0c949bf0214b800a609adc926c6a33f76cc3")
 STUDIO = ("https://github.com/paveenpratheek/CanvasX-Studio.git", "d99b759e03691bee40f9f8aae229e61f11efb764")
@@ -51,9 +52,10 @@ class Part:
     id: str
     mb: int                                       # megabytes to download
     look: Callable[[], tuple[bool, str]]          # whether it is here, and which it is or what is wrong
-    install: Callable[[Say], None]
+    install: Callable[[Say], None] | None = None  # what is done first: the program installed, or downloaded
     needs: tuple[str, ...] = ()
     winget: bool = False
+    put: Callable[[Say], None] | None = None      # what is done in AutomatU's folder, once it is known
 
 
 # ------------------------------------------------------------------ running programs
@@ -176,29 +178,69 @@ def patiently(do: Callable[[], None]) -> None:
             time.sleep(0.5)
 
 
-def _fetch(place: Path, repo: tuple[str, str], say: Say, ready: Callable[[Path], None]) -> None:
-    """A repository at one commit, made ready beside its place and moved there whole."""
-    if place.exists() and any(place.iterdir()):
-        raise RuntimeError(f"{place} holds something else, so nothing was put there")
+def _fetch(at: Path, repo: tuple[str, str], say: Say, ready: Callable[[Path], None]) -> None:
+    """A repository at one commit, made ready beside this folder and given its name when it is whole."""
+    if at.exists() and any(at.iterdir()):
+        raise RuntimeError(f"{at} holds something else, so nothing was put there")
     git, (url, commit) = servers.program("git"), repo
-    part = place.with_name(place.name + ".part")
+    part = at.with_name(at.name + ".part")
     patiently(lambda: remove(part))
     part.mkdir(parents=True)
-    _run([git, "init", "--quiet"], say, "fetching", cwd=part)
-    _run([git, "config", "core.longpaths", "true"], say, "fetching", cwd=part)
-    _run([git, "remote", "add", "origin", url], say, "fetching", cwd=part)
-    _run([git, "fetch", "--depth", "1", "--progress", "origin", commit], say, "fetching", cwd=part, bar="Receiving objects:")
-    _run([git, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"], say, "fetching", cwd=part)
+    _run([git, "init", "--quiet"], say, "downloading", cwd=part)
+    _run([git, "config", "core.longpaths", "true"], say, "downloading", cwd=part)
+    _run([git, "remote", "add", "origin", url], say, "downloading", cwd=part)
+    _run([git, "fetch", "--depth", "1", "--progress", "origin", commit], say, "downloading", cwd=part, bar="Receiving objects:")
+    _run([git, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"], say, "downloading", cwd=part)
     ready(part)
-    if place.exists():
-        place.rmdir()                       # empty, as looked at above
-    patiently(lambda: os.replace(part, place))
+    if at.exists():
+        at.rmdir()                          # empty, as looked at above
+    patiently(lambda: os.replace(part, at))
+
+
+def _app(id: str) -> tuple[tuple[str, str], Callable[..., None]]:
+    """Where GitX or CanvasX Studio comes from, and how it is got."""
+    return {"gitx": (GITX, get_gitx), "studio": (STUDIO, get_studio)}[id]
+
+
+def waiting(id: str) -> bool:
+    """Whether it is downloaded, at the commit wanted, and not in its place yet (t-813708dd14)."""
+    at = place.downloads() / id
+    try:
+        return at.is_dir() and commit_of(at) == _app(id)[0][1]
+    except (OSError, RuntimeError):               # not whole after all: it is downloaded again
+        return False
+
+
+def fetch(id: str, say: Say) -> None:
+    """GitX or CanvasX Studio downloaded, to where downloads wait. One that a
+    /setup before this one downloaded, and could not put in its place, is used."""
+    to = Path(settings.get(id))
+    if to.exists() and any(to.iterdir()):         # said before anything is downloaded for nothing
+        raise RuntimeError(f"{to} holds something else, so nothing was put there")
+    if waiting(id):
+        return
+    at = place.downloads() / id
+    patiently(lambda: remove(at))
+    _app(id)[1](say, at)
+
+
+def put(id: str, say: Say) -> None:
+    place.move(place.downloads() / id, Path(settings.get(id)), say)
+    if place.downloads().is_dir() and not any(place.downloads().iterdir()):
+        place.downloads().rmdir()
+
+
+def _not_here(id: str) -> tuple[bool, str]:
+    if waiting(id):
+        return False, "downloaded, and not in its place yet"
+    at = place.found(id)
+    return False, f"found in {at}" if at else ""
 
 
 def _gitx() -> tuple[bool, str]:
     at = Path(settings.get("gitx"))
     if not (at / "mcp" / "server.js").is_file():
-        return False, ""
+        return _not_here("gitx")
     if not (at / "node_modules" / "ws").is_dir():
         return False, f"in {at}, without its packages: run npm install there"
     return True, _package_version(at)
@@ -230,14 +272,14 @@ def aside(id: str, commit: str) -> Path:
     return at.with_name(f"{at.name}.{commit[:8]}")
 
 
-def get_gitx(say: Say, place: Path | None = None) -> None:
-    _fetch(place or Path(settings.get("gitx")), GITX, say, lambda at: _npm(at, say, "adding its packages"))
+def get_gitx(say: Say, at: Path) -> None:
+    _fetch(at, GITX, say, lambda part: _npm(part, say, "adding its packages"))
 
 
 def _studio() -> tuple[bool, str]:
     at = Path(settings.get("studio"))
     if not (at / "studio" / "start.js").is_file():
-        return False, ""
+        return _not_here("studio")
     named = servers.studio_config().get("projects") or {}
     for id, folder, marker in (("rag", "ragx", "pdfjs-dist"), ("notex", "notex", "yjs")):
         repo = Path(named.get(id) or at / folder)
@@ -246,13 +288,13 @@ def _studio() -> tuple[bool, str]:
     return True, _package_version(at)
 
 
-def get_studio(say: Say, place: Path | None = None) -> None:
-    def ready(at: Path) -> None:
+def get_studio(say: Say, at: Path) -> None:
+    def ready(part: Path) -> None:
         _run([servers.program("git"), "-c", "core.longpaths=true", "submodule", "update", "--init", "--depth", "1", "--progress"], say,
-             "fetching NoteX, RAGX and CanvasX", cwd=at, bar="Receiving objects:")
+             "downloading NoteX, RAGX and CanvasX", cwd=part, bar="Receiving objects:")
         for folder, name in (("ragx", "RAGX"), ("notex", "NoteX")):
-            _npm(at / folder, say, f"adding {name}'s packages")
-    _fetch(place or Path(settings.get("studio")), STUDIO, say, ready)
+            _npm(part / folder, say, f"adding {name}'s packages")
+    _fetch(at, STUDIO, say, ready)
 
 
 # ------------------------------------------------------------------ the database
@@ -341,9 +383,9 @@ def parts() -> tuple[Part, ...]:
         Part("git", 75, _git, _winget("Git.Git", "git-scm.com"), winget=True),
         Part("node.js", 37, _node, _winget("OpenJS.NodeJS.LTS", "nodejs.org"), winget=True),
         Part("ollama", 2109, _ollama, _winget("Ollama.Ollama", "ollama.com/download"), winget=True),
-        Part("gitx", 5, _gitx, get_gitx, ("git", "node.js")),
-        Part("canvasx studio", 80, _studio, get_studio, ("git", "node.js")),
-        Part("database", 0, _database, _make_database, ("git",)),
+        Part("gitx", 0 if waiting("gitx") else 5, _gitx, lambda say: fetch("gitx", say), ("git", "node.js"), put=lambda say: put("gitx", say)),
+        Part("canvasx studio", 0 if waiting("studio") else 80, _studio, lambda say: fetch("studio", say), ("git", "node.js"), put=lambda say: put("studio", say)),
+        Part("database", 0, _database, None, ("git",), put=_make_database),
         Part(OWN_MODEL, MB[OWN_MODEL], _model(lambda: OWN_MODEL), lambda say: download(OWN_MODEL, say), ("ollama",)),
     ]
     if ragx != OWN_MODEL:
@@ -356,9 +398,14 @@ def missing() -> list[tuple[Part, bool, str]]:
     return [(p, *p.look()) for p in parts()]
 
 
-def room() -> int:
-    """Megabytes free where AutomatU keeps things."""
-    at = settings.home()
-    while not at.exists():
+def room(at: Path | None = None) -> int:
+    """Megabytes free in a folder, or where downloads wait."""
+    at = at or place.downloads()
+    while not at.exists() and at != at.parent:
         at = at.parent
     return shutil.disk_usage(at).free // 1_000_000
+
+
+def size_of_downloads() -> int:
+    """Bytes that go into AutomatU's folder now, with half a gigabyte for the database and what comes later."""
+    return sum(f.stat().st_size for f in place.downloads().rglob("*") if f.is_file()) + 500_000_000

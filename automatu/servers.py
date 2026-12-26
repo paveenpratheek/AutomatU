@@ -67,9 +67,10 @@ class NotHere(RuntimeError):
 
 # ------------------------------------------------------------------ where each is
 
-def studio_config() -> dict:
+def studio_config(at: Path | None = None) -> dict:
+    """CanvasX Studio's own settings: those of the one in use, or of the one in this folder."""
     try:
-        got = json.loads((Path(settings.get("studio")) / "studio.config.json").read_text(encoding="utf-8-sig"))
+        got = json.loads(((at or Path(settings.get("studio"))) / "studio.config.json").read_text(encoding="utf-8-sig"))
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -92,9 +93,9 @@ def url(id: str) -> str:
     return f"http://127.0.0.1:{port(id)}"
 
 
-def studio_data() -> Path:
+def studio_data(at: Path | None = None) -> Path:
     """CanvasX Studio's data folder, as its own settings give it."""
-    if named := studio_config().get("dataDir"):
+    if named := studio_config(at).get("dataDir"):
         return Path(named)
     now, before = Path.home() / "CanvasX Studio", Path.home() / "NoteX Studio"
     return before if before.exists() and not now.exists() else now

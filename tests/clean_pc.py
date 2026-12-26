@@ -1,6 +1,7 @@
 """AutomatU used on a Windows PC that has nothing it needs, by typing what a new
-user types after the one line that installs it, in a folder of no project: setup,
-start, choose the canvas folder, the sample, the doctor, stop. And then, as
+user types after the one line that installs it, in a folder of no project: setup
+with a folder chosen on another drive, CanvasX and the canvas folder, start, the
+sample, the doctor, stop. With 0.1.0 it types what the first release knew. And then,
 
     python clean_pc.py update
 
@@ -34,7 +35,7 @@ WINDOW = """import sys
 from automatu import cli, commands, servers
 servers.programs_in_path()
 for line in sys.stdin:
-    print("<done>" if commands.run(line, commands.Lines(yes=True)) else "<failed>", flush=True)
+    print("<done>" if commands.run(line, commands.Lines(True, *sys.argv[1:])) else "<failed>", flush=True)
 """
 sys.stdout.reconfigure(encoding="utf-8")            # GitHub's Windows gives a program an older alphabet, without the squares
 
@@ -61,10 +62,18 @@ def typed(*words: str, minutes: float = 3, says: str = "", fails: bool = False) 
     return "\n".join(said)
 
 
+def another_drive() -> Path:
+    """A folder with a space in its name, on a drive Windows is not on when there is one."""
+    import ctypes
+    kind = ctypes.windll.kernel32.GetDriveTypeW
+    drives = [d for d in "DEFGH" if kind(f"{d}:\\") == 3]
+    return Path(f"{drives[0]}:\\" if drives else str(Path.home()), "My programs", "AutomatU")
+
+
 class Window:
-    def __init__(self):
+    def __init__(self, *folder: str):
         tools = subprocess.run([shutil.which("uv") or sys.exit("uv is not here"), "tool", "dir"], capture_output=True, text=True, check=True).stdout.strip()
-        self.p = subprocess.Popen([Path(tools) / "automatu" / "Scripts" / "python.exe", "-c", WINDOW], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([Path(tools) / "automatu" / "Scripts" / "python.exe", "-c", WINDOW, *folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
 
     def typed(self, line: str, minutes: float = 3, says: str = "") -> None:
@@ -102,11 +111,21 @@ def choose_canvas_folder(folder: Path) -> str:
         return json.load(r)["workspace"]
 
 
-def main() -> None:
-    window = Window()
+def main(first_release: bool = False) -> None:
+    at = Path.home() / ".automatu" if first_release else another_drive()
+    window = Window(*([] if first_release else [str(at)]))
     window.typed("/setup", minutes=45, says="Everything is here.")
-    window.typed("/start all", minutes=6, says="/open studio")       # it says where the canvas folder is chosen
+    if missing := [f for f in ("apps/gitx/mcp/server.js", "apps/canvasx-studio/studio/start.js", "db/PG_VERSION") if not (at / f).is_file()]:
+        raise SystemExit(f"{at} was chosen, and has no {missing}")
+    if first_release:
+        window.typed("/start all", minutes=6, says="/open studio")   # it says where the canvas folder is chosen
+    else:
+        if left := {f.name for f in (Path.home() / ".automatu").iterdir()} - {"settings.json", "logs", "run"}:
+            raise SystemExit(f"left behind where the downloads waited: {left}")
+        window.typed("/open canvasx", minutes=6, says="CanvasX Studio's own setup")
     print("\nThe canvas folder:", choose_canvas_folder(Path.home() / "Canvases"))
+    if not first_release:
+        window.typed("/open canvasx", minutes=6, says="Opened http://127.0.0.1:9075")
     window.typed("/start all", minutes=6)
     window.typed("/init sample", minutes=6, says="One box is behind its code")
     window.close()
@@ -218,8 +237,8 @@ if __name__ == "__main__":
     if os.environ.get("GITHUB_ACTIONS") != "true" or sys.platform != "win32":
         sys.exit("This installs programs and stops every server: it runs only on GitHub's own Windows machines.")
     try:
-        update() if sys.argv[1:] == ["update"] else main()
+        update() if sys.argv[1:] == ["update"] else main(sys.argv[1:] == ["0.1.0"])
     finally:
         if at := os.environ.get("GITHUB_STEP_SUMMARY"):
-            head = "Typed to bring new versions" if sys.argv[1:] else "Typed on a PC with nothing of AutomatU"
+            head = "Typed to bring new versions" if sys.argv[1:] == ["update"] else "Typed on a PC with nothing of AutomatU"
             Path(at).write_text("\n".join([f"| {head} | Took |", "|---|---|", *DONE]) + "\n", encoding="utf-8")

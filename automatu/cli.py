@@ -84,7 +84,7 @@ def _command(a) -> None:
     from . import commands
     if not sys.stdout.isatty() and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")      # into a file or a pipe, Windows' own letters have no ■
-    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(yes=getattr(a, "yes", False))):
+    if not commands.run(" ".join([a.command, *getattr(a, "about", [])]), commands.Lines(getattr(a, "yes", False), getattr(a, "folder", ""))):
         sys.exit(1)
 
 
@@ -374,6 +374,8 @@ def main(argv: list[str] | None = None) -> int:
                            "back, to return to the version before" if c.about == "version" else "one of those it lists when none is named")
         if c.alone:
             t.add_argument("--yes", action="store_true", help="answer its questions with yes")
+        if c.name == "setup":
+            t.add_argument("--folder", default="", help="where GitX, CanvasX Studio and AutomatU's own files go, instead of asking")
         t.set_defaults(fn=_command, command=c.name)
     b = sub.add_parser("bind", help="bind a repository to the canvas that plans it")
     b.add_argument("repo"); b.add_argument("canvas")

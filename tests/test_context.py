@@ -75,6 +75,7 @@ def test_since_a_map_needs_a_map_that_exists(monkeypatch):
     class DB:
         def execute(self, *a):
             return Row()
+    import automatu.notices       # noqa: F401 - loaded with the stand-in, it would keep it for every later test
     import automatu.store as store
     monkeypatch.setattr(store, "db", lambda: DB())
     with pytest.raises(ValueError, match="there is no map 7"):

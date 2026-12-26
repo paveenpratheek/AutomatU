@@ -282,7 +282,7 @@ def pc(tmp_path_factory):
     pc = PC(tmp_path_factory.mktemp("a pc"))
     try:
         pc.typed("db", "create")
-        pc.runs("from automatu import setup, store; setup.get_gitx(lambda *a: None); store.migrate()")
+        pc.runs("from automatu import settings, setup, store; setup.get_gitx(lambda *a: None, settings.apps() / 'gitx'); store.migrate()")
         (pc.home / "apps" / "gitx" / ".gitx").mkdir()
         (pc.home / "apps" / "gitx" / ".gitx" / "mine.txt").write_text("of the user")
         pc.card("first")

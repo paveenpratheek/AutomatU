@@ -12,21 +12,28 @@ from pathlib import Path
 
 import pytest
 
-from automatu import commands, servers, settings, setup
+from automatu import commands, place, servers, settings, setup
 
 
 class Out:
-    def __init__(self, yes=True):
+    def __init__(self, yes=True, folders=()):
         self.yes, self.lines, self.asked, self.bars, self.typed = yes, {}, [], [], ""
+        self.folders, self.started_from = list(folders), []
 
     def line(self, key, mark="", name="", text="", bar=None):
         self.lines[key] = (mark, text)
         if bar is not None:
             self.bars.append(bar)
 
-    def ask(self, question):
+    def ask(self, question, other=None):
         self.asked.append(question)
-        return self.yes
+        return self.yes(question) if callable(self.yes) else self.yes
+
+    def folder(self, question, start):
+        self.asked.append(question)
+        self.started_from.append(start)
+        given = self.folders.pop(0)
+        return start if given is None else str(given)
 
     def moving(self, id, how):
         pass
@@ -42,6 +49,11 @@ def pc(tmp_path, monkeypatch):
     monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "models"))
     for name in ("AUTOMATU_HOME", "GITX_DIR", "AUTOMATU_STUDIO", "AUTOMATU_DB_URL", "OLLAMA_URL"):
         monkeypatch.delenv(name, raising=False)
+    for name in ("USERPROFILE", "HOME"):               # nothing of the PC the tests run on is found
+        monkeypatch.setenv(name, str(tmp_path / "user"))
+    for name in ("CLAUDE_CONFIG_DIR", "OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(place, "_start_link", lambda: "")
     settings.save(home=str(tmp_path / "home"))
     monkeypatch.setattr(servers, "_listening", lambda: {})
     return monkeypatch
@@ -132,7 +144,7 @@ def test_setup_asks_once_and_one_that_fails_holds_back_only_what_needs_it(pc):
     out = Out()
     assert commands.run("/setup", out) and not out.asked and out.lines["end"] == ("on", "Everything is here.")
     here.remove("gitx")
-    assert commands.run("/setup", out) and out.typed == "/start all"
+    assert commands.run("/setup", out) and out.typed == "/open canvasx", "where the canvases are kept is still to be chosen"
 
 
 def test_setup_stops_before_the_disk_is_full(pc):
@@ -146,17 +158,20 @@ def test_setup_stops_before_the_disk_is_full(pc):
 def test_gitx_is_fetched_at_its_commit_and_moved_in_whole(pc, tmp_path):
     repo = repository(tmp_path / "from" / "gitx", {"mcp/server.js": "", "package.json": '{"version": "1.2.3"}'})
     pc.setattr(setup, "GITX", repo)
-    place = Path(settings.get("gitx"))
-    assert place == tmp_path / "home" / "apps" / "gitx"
-    npm = lambda folder, say, doing: pytest.fail("npm ran") if folder == place else (_ for _ in ()).throw(RuntimeError("npm had no connection"))
-    pc.setattr(setup, "_npm", npm)
+    at, ran = Path(settings.get("gitx")), []
+    assert at == tmp_path / "home" / "apps" / "gitx"
+    pc.setattr(setup, "_npm", lambda folder, say, doing: (_ for _ in ()).throw(RuntimeError("npm had no connection")))
     with pytest.raises(RuntimeError, match="no connection"):
         part("gitx").install(lambda *a: None)
-    assert not place.exists() and setup._gitx() == (False, ""), "half of it is never taken for GitX"
-    pc.setattr(setup, "_npm", lambda folder, say, doing: (folder / "node_modules" / "ws").mkdir(parents=True))
+    assert not setup.waiting("gitx") and setup._gitx() == (False, ""), "half of it is never taken for GitX"
+    pc.setattr(setup, "_npm", lambda folder, say, doing: (ran.append(folder), (folder / "node_modules" / "ws").mkdir(parents=True)))
     part("gitx").install(lambda *a: None)
-    assert setup._gitx() == (True, "1.2.3") and not (place / "later.txt").exists()
-    assert not place.with_name("gitx.part").exists()
+    assert [f.name for f in place.downloads().iterdir()] == ["gitx"], "the half that was there is gone"
+    assert not at.exists() and setup._gitx() == (False, "downloaded, and not in its place yet") and part("gitx").mb == 0
+    part("gitx").install(lambda *a: None)
+    assert len(ran) == 1, "what is downloaded is not downloaded again"
+    part("gitx").put(lambda *a: None)
+    assert setup._gitx() == (True, "1.2.3") and not (at / "later.txt").exists() and not place.downloads().exists()
     with pytest.raises(RuntimeError, match="holds something else"):
         part("gitx").install(lambda *a: None)
 
@@ -182,9 +197,10 @@ def test_canvasx_studio_is_fetched_with_what_comes_in_it(pc, tmp_path):
     pc.setattr(setup, "_npm", lambda folder, say, doing: (folder / "node_modules" / marks[folder.name]).mkdir(parents=True))
     said = []
     part("canvasx studio").install(lambda text, bar=None: said.append(text))
+    part("canvasx studio").put(lambda *a: None)
     at = Path(settings.get("studio"))
     assert setup._studio()[0] and (at / "ragx" / "engine" / "cli.js").is_file() and not (at / "notex" / "later.txt").exists()
-    assert list(dict.fromkeys(said)) == ["fetching", "fetching NoteX, RAGX and CanvasX"]
+    assert list(dict.fromkeys(said)) == ["downloading", "downloading NoteX, RAGX and CanvasX"]
     assert git(at / "ragx", "rev-parse", "HEAD") == inner["ragx"][1], "its parts still know where they belong after the move"
 
 
@@ -193,10 +209,10 @@ def test_a_new_database_gets_a_password_of_its_own_kept_in_the_settings(pc):
     made = []
     pc.setattr(localdb, "programs", lambda: Path("."))
     pc.setattr(localdb, "create", made.append)
-    part("database").install(lambda *a: None)
+    part("database").put(lambda *a: None)
     url = settings.get("database")
     assert made == [url] and url.endswith("@127.0.0.1:5433/automatu") and len(url.split(":")[2].split("@")[0]) >= 32
-    part("database").install(lambda *a: None)
+    part("database").put(lambda *a: None)
     assert made == [url, url], "a database the settings name already keeps its address and password"
 
 
@@ -208,7 +224,7 @@ def test_what_setup_makes_is_known_at_once_in_the_window_it_ran_in(pc):
     pc.setattr(localdb, "create", lambda url: None)
     pc.setattr(store, "_connect", lambda url: asked.append(url) or (_ for _ in ()).throw(RuntimeError("asked")))
     pc.setattr(store, "_local", threading.local())
-    part("database").install(lambda *a: None)
+    part("database").put(lambda *a: None)
     with pytest.raises(RuntimeError, match="asked"):
         store.db()
     assert asked == [settings.get("database")] and "automatu:automatu@" not in asked[0]

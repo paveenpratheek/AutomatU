@@ -7,6 +7,7 @@ The servers are looked at every two seconds, whoever starts or stops them.
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -20,7 +21,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, Static
 
-from . import commands, lettering, servers, setup, versions
+from . import commands, lettering, place, servers, setup, versions
 from .lettering import ACCENT, INK, SOFT
 from .servers import LETTERS, SERVERS, Seen
 
@@ -34,6 +35,7 @@ SQUARES = len(lettering.WORD)      # of the loading animation: one for each lett
 LIGHT = [Color.parse(LINE).blend(Color.parse(ACCENT), part).hex for part in (1, 0.65, 0.35)]
 TIGHT = 30           # lines of a window that has none to spare
 BLINK = 0.25         # seconds: what is done sooner needs no animation
+WINDOWS = sys.platform == "win32"      # which has a window to choose a folder in
 
 
 class Name(Static):
@@ -170,7 +172,10 @@ class Said:
         self.terminal = terminal
         self.lines: dict[str, Static] = {}
         self.answered = threading.Event()
-        self.yes = False
+        self.yes: bool | str = False
+        self.questions = 0
+        self.other: tuple[str, str] | None = None      # the third answer to the question that is open
+        self.start: str | None = None                  # the folder suggested, when it is a folder that is asked for
 
     def _to_screen(self, do, *args) -> None:
         if self.terminal.is_running:
@@ -198,8 +203,17 @@ class Said:
         else:
             self.lines[key] = self.terminal.write(t)
 
-    def ask(self, question: str) -> bool:
+    def ask(self, question: str, other: tuple[str, str] | None = None) -> bool | str:
+        self.other, self.start = other, None
+        return self._answer(question)
+
+    def folder(self, question: str, start: str) -> str:
+        self.other, self.start = None, start
+        return str(self._answer(question) or "")
+
+    def _answer(self, question: str) -> bool | str:
         self.answered.clear()
+        self.questions += 1
         self._to_screen(self.terminal.question, self, question)
         while not self.answered.wait(0.2):
             if not self.terminal.is_running:       # closed with the question open: nothing is stopped
@@ -266,6 +280,7 @@ class Terminal(App):
         self.welcomed = False
         self.up = False                                    # its parts are in place
         self.again = False                                 # closing, to open as another version
+        self.window_open = False                           # Windows' folder window
         self._looking = self._look_again = False
 
     def compose(self) -> ComposeResult:
@@ -445,8 +460,10 @@ class Terminal(App):
         return [("Restart", "r", "restart"), ("Stop", "x", "stop"), *([("Open", "o", "open")] if s.page else []), ("Logs", "l", "logs")]
 
     def draw_hints(self) -> None:
-        if self.asking:
-            keys = [("y", "yes"), ("n", "no")]
+        if self.asking and self.asking.start is not None:
+            keys = [("Enter", "use this folder"), *([("Tab", "browse")] if WINDOWS else []), ("Esc", "none")]
+        elif self.asking:
+            keys = [("y", "yes"), ("n", "no"), *([self.asking.other] if self.asking.other else [])]
         elif self.opts:
             below = self.query_one(Options).below
             keys = [("↑ ↓", f"choose, {below} more below" if below else "choose"), ("Tab", "fill in"), ("Enter", "run"), ("Esc", "close")]
@@ -513,8 +530,16 @@ class Terminal(App):
         typed = self.prompt.value
         if typed != self.opts_for:       # keys come faster than the word that the line changed
             self.choices()
-        if self.asking and not typed and char and char.lower() in "yn":
+        if self.asking and self.asking.start is not None and key in ("enter", "tab", "up", "down") and not self.opts:
+            if key == "enter" and typed.strip():
+                self.fill_in("")
+                self.answer(typed.strip())
+            elif key == "tab":
+                self.action_look_for_folder()
+        elif self.asking and self.asking.start is None and not typed and char and char.lower() in "yn":
             self.answer(char.lower() == "y")
+        elif self.asking and self.asking.other and not typed and char and char.lower() == self.asking.other[0]:
+            self.answer(self.asking.other[0])
         elif key == "escape":
             if self.asking:
                 self.answer(False)
@@ -550,6 +575,8 @@ class Terminal(App):
     # -------------------------------------------------------------- the mouse
 
     def on_name_picked(self, event: Name.Picked) -> None:
+        if self.asking and self.asking.start is not None:       # a folder is on the line
+            return
         if event.at == len(LETTERS):         # the U: the user
             self.picked = None
             self.fill_in("/")
@@ -574,9 +601,39 @@ class Terminal(App):
             self.run_typed(f"/{verb} {LETTERS[self.picked].id}")
         self.prompt.focus()
 
-    def action_answer(self, yes: bool) -> None:
-        self.answer(yes)
+    def action_answer(self, given: bool | str) -> None:
+        self.answer(given)
         self.prompt.focus()
+
+    def action_use_folder(self) -> None:
+        self.key("enter", None)
+        self.prompt.focus()
+
+    def action_look_for_folder(self) -> None:
+        """Windows' own folder window. What is chosen there goes on the line, to be looked at before it is used."""
+        if self.window_open or not self.asking:
+            return
+        self.window_open, for_, start = True, self.asking, self.prompt.value
+
+        def look() -> None:
+            try:
+                at, why = place.pick("The folder for AutomatU" if for_.start else "The folder of your GitX or CanvasX Studio", start), ""
+            except RuntimeError as e:
+                at, why = "", str(e)
+            if self.is_running:
+                self.call_from_thread(self.looked_for_folder, for_, at, why)
+        threading.Thread(target=look, daemon=True, name="folder window").start()
+
+    def looked_for_folder(self, for_: Said, at: str, why: str) -> None:
+        self.window_open = False
+        if self.asking is not for_:          # answered meanwhile
+            return
+        if why:
+            for_._line("window", "off", "", why)
+        if at:
+            self.fill_in(at)
+        self.prompt.focus()
+        self.draw()
 
     def action_leave(self) -> None:
         """Ctrl+C copies what is marked with the mouse; with nothing marked it closes the terminal."""
@@ -614,7 +671,7 @@ class Terminal(App):
             return
         self.write(Text("> " + text), "command")
         said = Said(self)
-        changes = name in commands.BY_NAME and commands.BY_NAME[name].alone
+        changes = commands.changes(name, words, self.seen)
         if self.working and changes:
             said._line("wait", "off", "", "Still working on the last one. Try again in a moment.")
             return
@@ -648,13 +705,19 @@ class Terminal(App):
             self.exit()
 
     def question(self, said: Said, question: str) -> None:
-        said._line("question", "busy", "", question)
+        said._line(f"question {said.questions}", "busy", "", question)       # each on a line of its own, above its answers
         self.asking = said
         self.asked = self.write(Text(""), "ask")
-        self.asked.update(f"[@click=app.answer(True)] Yes [{ACCENT}]y[/] [/]  [@click=app.answer(False)] No [{ACCENT}]n[/] [/]")
+        if said.start is None:
+            answers = [("answer(True)", "Yes", "y"), ("answer(False)", "No", "n"), *([(f"answer('{said.other[0]}')", said.other[1], said.other[0])] if said.other else [])]
+        else:
+            answers = [("use_folder", "Use this folder", "Enter"), *([("look_for_folder", "Browse", "Tab")] if WINDOWS else []), ("answer(False)", "None", "Esc")]
+            self.fill_in(said.start)
+            self.prompt.action_select_all()      # Enter takes it, and typing puts another in its place
+        self.asked.update("  ".join(f"[@click=app.{do}] {word} [{ACCENT}]{key}[/] [/]" for do, word, key in answers))
         self.draw()
 
-    def answer(self, yes: bool) -> None:
+    def answer(self, yes: bool | str) -> None:
         said, self.asking = self.asking, None
         if self.asked:
             self.asked.remove()
