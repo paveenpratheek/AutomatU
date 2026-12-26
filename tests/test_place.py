@@ -251,7 +251,10 @@ def test_a_folder_the_database_is_not_safe_in_is_refused_with_the_reason(new_pc,
             place.meant(place.typed(at))
         return str(e.value)
     assert "formatted as exFAT" in why(r"E:\AutomatU") and "can be taken out" in why(r"F:\AutomatU") and "a network drive" in why(r"N:\AutomatU")
-    assert why("X:") == "There is no drive X: on this PC." and "on another computer" in why(r"\\nas\share\AutomatU")
+    assert why("X:") == "There is no drive X: on this PC."
+    with new_pc.context() as m:
+        m.setattr(Path, "stat", lambda *a, **k: pytest.fail("the other computer was asked"))
+        assert "on another computer" in why(r"\\nas\share\AutomatU")
     assert "in OneDrive" in why(r"C:\Users\someone\OneDrive\AutomatU") and "Windows' own place" in why(os.path.join(os.environ["ProgramFiles"], "AutomatU"))
     assert "too long" in why("C:\\" + "x" * 100)
 

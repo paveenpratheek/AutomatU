@@ -191,7 +191,7 @@ class Said:
         t = Text()
         t.append(MARKS[mark][0] + " ", MARKS[mark][1])
         if name:
-            t.append(f"{name:<{commands.WIDE}}", INK)
+            t.append(f"{name + ' ':<{commands.WIDE}}", INK)
         if bar is not None:
             full = round(BAR * min(1.0, max(0.0, bar)))
             t.append("━" * full, ACCENT)

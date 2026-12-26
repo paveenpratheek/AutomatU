@@ -155,6 +155,19 @@ async def ask(question: str, only: str | None = "built", transport=None) -> dict
             "sentences": answer.get("sentences") or [], "passages": answer.get("passages") or []}
 
 
+async def made(transport=None) -> dict:
+    """The desks the user made, each with its flows, the steps they are made from
+    and its runs - or why they could not be read. The boxes they track are not
+    asked for: that is the slow part, and is not about how a desk works."""
+    code, j = await _get("/knowledge/desks", None, transport)
+    if code != 200:
+        return {"error": _older(code) or j.get("error") or j.get("detail") or f"Knowledge Desk answered {code}"}
+    these = j.get("desks") or []
+    got = await asyncio.gather(*(flows(str(d.get("slug") or ""), transport) for d in these))
+    return {"desks": [{**d, "flows": f.get("flows") or [], "steps": f.get("steps") or {}, "runs": f.get("runs") or [], "problem": f.get("error") or ""}
+                      for d, f in zip(these, got)]}
+
+
 async def flows(desk: str, transport=None) -> dict:
     """A created desk's flows, the steps they are made from, the rules, and its runs (K5)."""
     code, j = await _get("/knowledge/flows", {"desk": desk}, transport)
