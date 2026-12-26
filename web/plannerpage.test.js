@@ -257,7 +257,7 @@ test('the list of repos and cards folds in the normal view and in the full scree
 });
 
 /* The page loaded anew, last in this file as each load listens to the same stand-in browser. */
-test('the fold is there after a reload from the first draw on, but never with no design, where no button could undo it', async () => {
+test('the fold is there after a reload from the first draw on, and with no design too, as the list\'s edge is always there to undo it', async () => {
   const on = new Set(), folds = [], page = $('.plpage');
   page.classList = { ...page.classList, toggle: (c, yes) => { yes ? on.add(c) : on.delete(c); if (c === 'tucked') folds.push(on.has(c)); } };
   kept.set('automatu.planner.side.page', 'folded');
@@ -271,7 +271,9 @@ test('the fold is there after a reload from the first draw on, but never with no
   assert.ok(S.asked.length && folds.length > 1 && folds.every(Boolean), 'folded while the design is read, and after');
   const none = (await import('./plannerpage.js?none')).planner, fetchWas = globalThis.fetch;
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ cards: [], designs: [], repos: [] }) });
+  const side = $('[data-pl=side]'), said = {};
+  side.setAttribute = (k, v) => { said[k] = String(v); };
   await none.load();
-  assert.equal(on.has('tucked'), false);
+  assert.deepEqual([on.has('tucked'), said['aria-expanded'], side.title], [true, 'false', 'Open the list of repos and cards'], 'folded with no design, and its edge offers to open it');
   globalThis.fetch = fetchWas; document.querySelector = $;
 });

@@ -35,6 +35,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand .name { font-family: var(--serif); font-size: 20px; font-weight: 500; }
 .sidebtn { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin: 0 -4px 0 auto; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer; }
 .sidebtn:hover { background: var(--paper-3); color: var(--ink); }
+/* A sidebar folds by a click on its edge (t-3d880d736f): a thin strip just past its border, a button
+   itself (t-476192c423), where the cursor points the way the sidebar will go (t-8bfbc01862). Folded,
+   a small arrow on the edge says a sidebar is there and opens it (t-4a4e70063b). */
+.grip { position: relative; z-index: 4; flex: none; align-self: stretch; width: 0; padding: 0; border: 0; background: none; color: var(--ink-3); }
+.grip::before { content: ''; position: absolute; top: 0; bottom: 0; left: -1px; width: 8px; cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6v12M18 12H9.5M13 8.5 9.5 12l3.5 3.5' stroke='%23FFFFFF' stroke-width='4.5'/%3E%3Cpath d='M6 6v12M18 12H9.5M13 8.5 9.5 12l3.5 3.5' stroke='%231F1E1D' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E") 12 12, w-resize; }
+.grip::after { content: ''; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--ink-4); opacity: 0; transition: opacity 0.15s; pointer-events: none; }
+.grip:hover::after, .grip:focus-visible::after { opacity: 1; }
+.grip:focus-visible { outline: none; }
+.gtab { position: absolute; left: 0; display: none; place-items: center; width: 14px; height: 30px; border: 1px solid var(--line); border-left: 0; border-radius: 0 8px 8px 0; background: var(--paper-2); color: var(--ink-3); }
+.gtab, .folded #sidegrip::before { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6v12M8.5 12H18M14.5 8.5 18 12l-3.5 3.5' stroke='%23FFFFFF' stroke-width='4.5'/%3E%3Cpath d='M6 6v12M8.5 12H18M14.5 8.5 18 12l-3.5 3.5' stroke='%231F1E1D' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E") 12 12, e-resize; }
+.grip:hover .gtab { background: var(--paper-3); color: var(--ink); }
+.grip:focus-visible .gtab { outline: 2px solid var(--ink); outline-offset: 1px; }
 .tabs { display: flex; flex-direction: column; gap: 2px; }
 .tab { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink-2); font-size: 14px; text-align: left; cursor: pointer; }
 .tab svg { flex: none; }
@@ -399,12 +411,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .drop .hot { color: #A33A3A; }
 .drop .foot { font-size: 12px; margin-top: 12px; }
 .drop code { font-family: var(--mono); font-size: 11.5px; background: var(--paper-3); padding: 1px 5px; border-radius: 4px; }
-@media (max-width: 900px) { .drop { left: 16px; right: 16px; width: auto; } .sidebtn { display: none; } }
+@media (max-width: 900px) { .drop { left: 16px; right: 16px; width: auto; } #sidegrip { display: none; } }
 /* Folded, the sidebar is its icons. The names stay for a screen reader. */
 @media (min-width: 901px) {
   .folded .side { width: 60px; }
   .folded .brand { flex-direction: column; gap: 14px; padding: 4px 0; }
-  .folded .sidebtn { margin: 0; }
+  .folded #sidegrip .gtab { display: grid; top: 15px; }
   .folded .brand .name, .folded .side .tx { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .folded .sidelist { display: none; }
   .folded .tab, .folded .sbtn, .folded .kdup { justify-content: center; padding: 0; }
@@ -1036,10 +1048,14 @@ ul.tk-steps li.working::before { background: var(--hot); }
 .app[data-tab="plan"] .panel, .app[data-tab="plan"] .searchbar, .app[data-tab="plan"] .kwf { display: none; }
 .plpage { position: absolute; inset: 0; display: flex; }
 .plpage.full { position: fixed; z-index: 20; background: #FFFFFF; }
-.app:has(.plpage.full) :is(.side, .head, .repbar) { visibility: hidden; }
+.app:has(.plpage.full) :is(.side, #sidegrip, .head, .repbar) { visibility: hidden; }
 .plpage.tucked .pl-left { display: none; }
+/* Folded, the list's edge is only its arrow, halfway down, clear of the bar (t-4a4e70063b). */
+.plpage.tucked .pl-grip::before { display: none; }
+.plpage.tucked .pl-grip::after { left: 0; }
+.plpage.tucked .pl-grip .gtab { display: grid; top: 50%; translate: 0 -50%; background: #FFFFFF; }
+.plpage.tucked .pl-grip:hover .gtab { background: var(--paper-2); }
 .plpage:not(.full) :is(.pl-name, .pl-more) { display: none; }
-.pl-bar .pl-side { display: grid; margin: 0 2px 0 -4px; }
 .pl-bar .pl-more { margin: 0 6px 0 -4px; }
 .pl-name { font-family: var(--serif); font-size: 18px; font-weight: 400; }
 .pl-bar [data-pl=full] { display: inline-flex; align-items: center; gap: 7px; }

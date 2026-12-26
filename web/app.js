@@ -2219,20 +2219,23 @@ addEventListener('keydown', (e) => {
   else if (S.tab === 'code' && (S.cg != null || S.cc != null)) { S.cg = null; S.cc = null; render(); }
 });
 
-/* The sidebar folds to its icons and stays as it was left. On a narrow screen
+/* The sidebar folds to its icons and stays as it was left. A click on its edge
+   folds it, and folded, the arrow on that edge opens it (t-3d880d736f); the edge
+   is a button, so the keyboard folds it too (t-476192c423). On a narrow screen
    it lies across the top, where app.css takes no notice of the fold. */
 function foldSide(on, keep = true) {
   S.folded = on;
   document.querySelector('.app').classList.toggle('folded', on);
-  const b = $('sidebtn');
+  const b = $('sidegrip');
   b.title = on ? 'Open the sidebar' : 'Fold the sidebar';
   b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-expanded', !on);
   if (!keep) return;
   try { localStorage.setItem('automatu.side', on ? 'folded' : ''); } catch (_) { /* a private window keeps none */ }
   renderChrome();
   dispatchEvent(new Event('resize'));   // the maps are drawn to the room they have
 }
-$('sidebtn').addEventListener('click', () => foldSide(!S.folded));
+$('sidegrip').addEventListener('click', () => foldSide(!S.folded));
 try { foldSide(localStorage.getItem('automatu.side') === 'folded', false); } catch (_) { foldSide(false, false); }
 
 let resizing = null;

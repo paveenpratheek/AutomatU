@@ -716,13 +716,13 @@ function drawFrame() {
   const page = $('.plpage'), side = $('[data-pl=side]'), full = $('[data-pl=full]'), fold = P.tucked[viewOf()];
   if (!page) return;
   page.classList.toggle('full', P.full);
-  /* With no design there is no bar, and so no button to bring the list back; one still being read keeps the fold. */
-  page.classList.toggle('tucked', fold && (!!P.d || (!P.failed && !(P.designs && !P.designs.length))));
-  if (!full || !P.d) return;
-  $('.pl-name').textContent = P.d.name;
+  /* The list's edge is there with a design or without, so the fold is kept either way (t-da60df8ee0). */
+  page.classList.toggle('tucked', fold);
   side.title = fold ? 'Open the list of repos and cards' : 'Fold the list of repos and cards';
   side.setAttribute('aria-label', side.title);
   side.setAttribute('aria-expanded', !fold);
+  if (!full || !P.d) return;
+  $('.pl-name').textContent = P.d.name;
   full.title = P.full ? 'Leave the full screen (Esc)' : 'The design over the whole screen';
   full.querySelector('span').textContent = P.full ? 'Exit full screen' : 'Full screen';
 }
@@ -882,8 +882,9 @@ function draw() {
   const stage = $('#stage');
   if ($('.app').dataset.tab !== 'plan') return;
   if (!$('.plpage')) {
-    stage.innerHTML = '<div class="plpage"><aside class="pl-left" aria-label="Repos, protocols and cards"><label class="pl-find"><span class="vh">Find a card or a tool</span>' +
+    stage.innerHTML = '<div class="plpage"><aside id="plleft" class="pl-left" aria-label="Repos, protocols and cards"><label class="pl-find"><span class="vh">Find a card or a tool</span>' +
       `<input id="plq" type="search" autocomplete="off" placeholder="Find a card or a tool" value="${esc(P.q)}"></label><div class="pl-cards"></div></aside>` +
+      `<button type="button" class="grip pl-grip" data-pl="side" aria-controls="plleft"><span class="gtab" aria-hidden="true">${CHEVRON}</span></button>` +
       '<div class="pl-mid"></div><div class="pl-over"></div></div>';
   }
   drawLeft();
@@ -918,7 +919,8 @@ function drawWindow() {
   say(P.said, P.bad);
   if (document.activeElement === document.body) win.focus({ preventScroll: true });
 }
-const PANEL = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2.75" width="12" height="10.5" rx="2"/><path d="M6.25 2.75v10.5"/></svg>';
+/* The list folds by a click on its edge, and folded, this arrow on the edge brings it back (t-3d880d736f). */
+const CHEVRON = '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M3.75 2 6.75 5l-3 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const TURN = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3 2.5 6l3 3M2.5 6H10a3.5 3.5 0 0 1 0 7H6.5"/></svg>';
 const CORNERS = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
 function drawMid() {
@@ -931,7 +933,7 @@ function drawMid() {
   }
   if (!$('#plspace')) {
     const b = (pl, label, more = '') => `<button type="button" class="kbtn quiet" data-pl="${pl}"${more}>${label}</button>`;
-    mid.innerHTML = `<div class="pl-bar"><button type="button" class="sidebtn pl-side" data-pl="side">${PANEL}</button><b class="pl-name"></b><span class="pl-more"></span><button type="button" class="sidebtn pl-step" data-pl="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${TURN}</button><button type="button" class="sidebtn pl-step again" data-pl="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${TURN}</button>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
+    mid.innerHTML = `<div class="pl-bar"><b class="pl-name"></b><span class="pl-more"></span><button type="button" class="sidebtn pl-step" data-pl="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${TURN}</button><button type="button" class="sidebtn pl-step again" data-pl="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${TURN}</button>${b('ask', 'Ask an agent', ' title="Copies a request to paste to Claude or Gemini"')}` +
       `<span class="pl-said" role="status"></span>${b('reload', 'Open the newest', ' hidden')}${b('full', `${CORNERS}<span></span>`)}</div>` +
       '<div id="plspace" class="pl-space"><div id="plworld" class="pl-world"><div class="pl-regions"></div><svg class="pl-lines" width="1" height="1"></svg><div class="pl-set"></div><svg class="pl-nums" width="1" height="1" aria-hidden="true"></svg></div><div id="pllayers" class="pl-layers" hidden></div>' +
       '<div class="pl-kit" role="toolbar" aria-label="Tools"></div><div class="pl-hint"></div><aside class="pl-legend" aria-label="Flows, and lines with what they mean" hidden></aside><div class="pl-at"></div><div class="pl-zoom"><button type="button" data-pl="zoom" data-by="-1" aria-label="Zoom out" title="Zoom out">−</button>' +
